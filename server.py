@@ -3746,6 +3746,62 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     },
                 )
 
+            m_rev_q_del = re.match(r"^/api/topics/([a-zA-Z0-9_-]+)/review-question/delete$", path)
+            if m_rev_q_del:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                tid = m_rev_q_del.group(1)
+                kind = str(body.get("kind") or "").strip()
+                qid = str(body.get("question_id") or "").strip()
+                if kind not in ("mcq", "true_false", "short_answer") or not qid:
+                    return self.send_json(400, {"error": "Dữ liệu câu hỏi cần xoá không hợp lệ."})
+
+                row = conn.execute("SELECT * FROM topics WHERE id = ?", (tid,)).fetchone()
+                if not row:
+                    return self.send_json(404, {"error": "Không tìm thấy chủ đề."})
+
+                try:
+                    content = json.loads(row["content_json"]) or {}
+                except Exception:
+                    return self.send_json(500, {"error": "Dữ liệu chủ đề trong CSDL bị lỗi."})
+
+                review = content.setdefault("review", {"mcq": [], "true_false": [], "short_answer": []})
+                q_list = review.get(kind)
+                if not isinstance(q_list, list):
+                    return self.send_json(404, {"error": "Không tìm thấy danh sách câu hỏi tương ứng."})
+
+                before_len = len(q_list)
+                new_list = [x for x in q_list if not (isinstance(x, dict) and str(x.get("id") or "") == qid)]
+                if len(new_list) == before_len:
+                    return self.send_json(404, {"error": "Không tìm thấy câu hỏi cần xoá trong ngân hàng ôn tập."})
+
+                review[kind] = new_list
+                ts = now_iso()
+                conn.execute(
+                    """
+                    UPDATE topics
+                    SET content_json = ?, updated_by = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (json.dumps(content, ensure_ascii=False), staff["id"], ts, tid),
+                )
+                conn.commit()
+                app_cache.invalidate_topics(tid)
+                content["updated_at"] = ts
+                content["can_view_review_keys"] = True
+                return self.send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "deleted_kind": kind,
+                        "deleted_id": qid,
+                        "topic": content,
+                        "updated_at": ts,
+                        "message": "Đã xoá câu hỏi khỏi ngân hàng ôn tập!",
+                    },
+                )
+
             return self.send_json(404, {"error": "API endpoint không tồn tại."})
 
     # ---------------------- PUT ROUTES ----------------------

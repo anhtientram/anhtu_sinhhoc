@@ -1008,6 +1008,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
             `;
           }).join("")}
           <button type="button" class="q-edit-btn" data-open-q-editor="${kind}" data-edit-q-id="${escapeHtml(q.id)}" title="${editTitle}">✎ Sửa câu hỏi</button>
+          <button type="button" class="q-delete-btn" data-delete-q-kind="${kind}" data-delete-q-id="${escapeHtml(q.id)}" title="Xoá câu hỏi này khỏi ngân hàng ôn tập">✕ Xoá câu hỏi</button>
         </div>
       </div>
     `;
@@ -1548,6 +1549,66 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     container.querySelectorAll("[data-open-q-editor]").forEach((btn) => {
       btn.addEventListener("click", () => {
         openQuestionEditorModal(btn.dataset.openQEditor, btn.dataset.editQId);
+      });
+    });
+
+    container.querySelectorAll("[data-delete-q-kind]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const kind = btn.dataset.deleteQKind;
+        const qId = btn.dataset.deleteQId;
+        const q = (review[kind] || []).find((x) => String(x.id) === String(qId));
+        if (!q) return;
+
+        const kindLabel =
+          kind === "true_false"
+            ? "Đúng / Sai"
+            : kind === "short_answer"
+            ? "Trả lời ngắn"
+            : "Trắc nghiệm 4 đáp án";
+        const rawText = String(kind === "true_false" ? (q.stem || q.question || "") : (q.question || ""))
+          .replace(/\s+/g, " ")
+          .trim();
+        const snippet = rawText.length > 110 ? `${rawText.slice(0, 110)}...` : rawText;
+        const confirmed = window.confirm(
+          `Xác nhận xoá câu hỏi ${kindLabel} này khỏi ngân hàng ôn tập?\n\n"${snippet}"\n\nThao tác này sẽ xoá vĩnh viễn câu hỏi khỏi cơ sở dữ liệu.`
+        );
+        if (!confirmed) return;
+
+        const prevScrollY = typeof window !== "undefined" ? window.scrollY : 0;
+        btn.disabled = true;
+        btn.textContent = "Đang xoá...";
+        try {
+          const res = await api.deleteReviewQuestion(topic.id, {
+            kind,
+            question_id: q.id,
+          });
+          if (Array.isArray(review[kind])) {
+            review[kind] = review[kind].filter((x) => String(x.id) !== String(qId));
+          }
+          if (Array.isArray(activeLists[kind])) {
+            activeLists[kind] = activeLists[kind].filter((x) => String(x.id) !== String(qId));
+          }
+          if (kind === "mcq") delete answers.mcq[qId];
+          else if (kind === "short_answer") delete answers.short_answer[qId];
+          else if (kind === "true_false") {
+            Object.keys(answers.true_false).forEach((k) => {
+              if (k.startsWith(`${qId}:`)) delete answers.true_false[k];
+            });
+          }
+          if (res.topic) {
+            onTopicUpdated(res.topic);
+          }
+          clientCache.invalidateTeacherData();
+          showToast(res.message || "Đã xoá câu hỏi khỏi ngân hàng ôn tập!", "success");
+          render();
+          if (typeof window !== "undefined") {
+            requestAnimationFrame(() => window.scrollTo(0, prevScrollY));
+          }
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "✕ Xoá câu hỏi";
+          showToast(err.message || "Không thể xoá câu hỏi. Vui lòng thử lại.", "error");
+        }
       });
     });
 

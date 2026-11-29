@@ -5069,6 +5069,34 @@ body.sh12-protected img {
   color: #ffffff;
 }
 
+.q-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #dc2626;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.q-delete-btn:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #f87171;
+  color: #b91c1c;
+}
+
+.q-delete-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .q-editor-modal {
   max-width: 780px;
   width: 95vw;

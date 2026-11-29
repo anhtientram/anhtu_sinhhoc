@@ -303,6 +303,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  deleteReviewQuestion: (topicId, payload) =>
+    apiRequest(`/api/topics/${encodeURIComponent(topicId)}/review-question/delete`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   updateTopicMeta: (id, payload) =>
     apiRequest(`/api/topics/${encodeURIComponent(id)}/meta`, {
       method: "PUT",
