@@ -5864,9 +5864,24 @@ body.sh12-protected img {
 }
 
 .hb-sort-tab.active {
-  background: #0f766e;
+  background: var(--brand-navy, #0B252B);
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(15, 118, 110, 0.22);
+  box-shadow: 0 4px 12px rgba(11, 37, 43, 0.22);
+}
+
+.hb-sort-tab[data-hb-sort="points"].active {
+  background: linear-gradient(135deg, #0B252B 0%, #15464E 100%);
+  box-shadow: 0 4px 14px rgba(11, 37, 43, 0.24), inset 0 1px 0 rgba(249, 223, 139, 0.35);
+}
+
+.hb-sort-tab[data-hb-sort="streak"].active {
+  background: linear-gradient(135deg, #9A3412 0%, #C2410C 100%);
+  box-shadow: 0 4px 14px rgba(154, 52, 18, 0.24);
+}
+
+.hb-sort-tab[data-hb-sort="badges"].active {
+  background: linear-gradient(135deg, #0E5A58 0%, #107C78 100%);
+  box-shadow: 0 4px 14px rgba(16, 124, 120, 0.24);
 }
 
 .hb-lb-filters {
@@ -5875,118 +5890,543 @@ body.sh12-protected img {
   flex-wrap: wrap;
 }
 
+/* ---------- PREMIUM AWARD PODIUM (GOLD · PLATINUM SILVER · PREMIUM BRONZE) ---------- */
+.hb-podium-stage {
+  position: relative;
+  padding: 22px 18px 18px;
+  margin-bottom: 20px;
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse 60% 55% at 50% 0%, rgba(234, 179, 46, 0.10) 0%, transparent 68%),
+    linear-gradient(180deg, #F8FBFA 0%, #FFFFFF 100%);
+  border: 1px solid #E3ECE9;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
 .hb-podium-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 18px;
   align-items: end;
-  margin-bottom: 18px;
+}
+
+@keyframes hbPodiumReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes hbPodiumRevealTop1 {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1);
+  }
+}
+
+@keyframes hbGoldSheenOnce {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
 }
 
 .hb-podium-card {
+  position: relative;
   width: 100%;
-  border-radius: 15px;
-  padding: 16px 12px;
-  border: 1.5px solid var(--border);
-  background: #ffffff;
+  border-radius: 20px;
+  padding: 20px 16px 18px;
+  border: 2px solid transparent;
+  background-clip: padding-box, border-box;
+  background-origin: padding-box, border-box;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 10px;
   cursor: pointer;
   font-family: inherit;
-  transition: transform 0.16s ease, box-shadow 0.16s ease;
-}
-
-.hb-podium-card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 12px 26px rgba(15, 23, 42, 0.1);
-}
-
-.hb-podium-card.podium-1 {
-  background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
-  border-color: #f59e0b;
-  padding-top: 22px;
-  padding-bottom: 20px;
-  box-shadow: 0 8px 24px rgba(245, 158, 11, 0.2);
+  overflow: hidden;
+  isolation: isolate;
+  will-change: transform;
+  transition:
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.3s ease;
+  animation: hbPodiumReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .hb-podium-card.podium-2 {
-  background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
-  border-color: #94a3b8;
+  animation-delay: 0.04s;
 }
 
 .hb-podium-card.podium-3 {
-  background: linear-gradient(180deg, #fff7ed 0%, #ffedd5 100%);
-  border-color: #fb923c;
+  animation-delay: 0.08s;
 }
 
-.hb-podium-crown {
-  font-size: 0.74rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: #92400e;
+/* Subtle diagonal sheen layer (pure transform/opacity) */
+.hb-podium-sheen {
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 252, 235, 0.55) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: translateX(-160%) skewX(-22deg);
+  opacity: 0;
+}
+
+/* === TOP 1 — CHAMPAGNE GOLD === */
+.hb-podium-card.podium-1 {
+  padding: 26px 18px 22px;
+  transform: translateY(-8px);
+  animation: hbPodiumRevealTop1 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  background-image:
+    radial-gradient(ellipse 85% 58% at 50% 0%, rgba(255, 249, 214, 0.96) 0%, rgba(254, 243, 199, 0.45) 48%, rgba(255, 255, 255, 0) 100%),
+    linear-gradient(160deg, #FFFDF4 0%, #FDF2C8 46%, #F6DC8C 100%),
+    linear-gradient(135deg, #FFF5BA 0%, #EAB32E 30%, #B3740D 62%, #FCE392 100%);
+  background-origin: padding-box, padding-box, border-box;
+  background-clip: padding-box, padding-box, border-box;
+  box-shadow:
+    0 20px 40px -14px rgba(180, 118, 14, 0.32),
+    0 8px 20px -6px rgba(11, 37, 43, 0.10),
+    0 0 0 1px rgba(255, 248, 214, 0.65) inset,
+    0 0 28px -4px rgba(234, 179, 46, 0.22);
+}
+
+.hb-podium-card.podium-1::before {
+  content: "";
+  position: absolute;
+  top: -36px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 190px;
+  height: 110px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(250, 204, 21, 0.34) 0%, rgba(250, 204, 21, 0) 72%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.hb-podium-card.podium-1 .hb-podium-sheen {
+  animation: hbGoldSheenOnce 1.15s cubic-bezier(0.22, 1, 0.36, 1) 0.28s 1 both;
+}
+
+.hb-podium-card.podium-1:hover {
+  transform: translateY(-14px);
+  box-shadow:
+    0 26px 48px -12px rgba(180, 118, 14, 0.40),
+    0 12px 24px -6px rgba(11, 37, 43, 0.12),
+    0 0 0 1px rgba(255, 250, 224, 0.9) inset,
+    0 0 36px -2px rgba(234, 179, 46, 0.32);
+}
+
+.hb-podium-card.podium-1:hover .hb-podium-sheen {
+  animation: none;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+  transform: translateX(240%) skewX(-22deg);
+  opacity: 0.78;
+}
+
+/* === TOP 2 — PLATINUM SILVER === */
+.hb-podium-card.podium-2 {
+  background-image:
+    radial-gradient(ellipse 80% 52% at 50% 0%, rgba(255, 255, 255, 0.96) 0%, rgba(226, 234, 244, 0.42) 50%, rgba(255, 255, 255, 0) 100%),
+    linear-gradient(160deg, #FFFFFF 0%, #F1F5FA 48%, #DEE7F2 100%),
+    linear-gradient(135deg, #FFFFFF 0%, #B8C7D9 34%, #677E99 66%, #DAE4F0 100%);
+  background-origin: padding-box, padding-box, border-box;
+  background-clip: padding-box, padding-box, border-box;
+  box-shadow:
+    0 14px 30px -12px rgba(71, 95, 122, 0.22),
+    0 5px 14px -4px rgba(11, 37, 43, 0.07),
+    0 0 0 1px rgba(255, 255, 255, 0.85) inset;
+}
+
+.hb-podium-card.podium-2:hover {
+  transform: translateY(-6px);
+  box-shadow:
+    0 20px 38px -10px rgba(71, 95, 122, 0.30),
+    0 8px 18px -4px rgba(11, 37, 43, 0.10),
+    0 0 0 1px rgba(255, 255, 255, 0.95) inset;
+}
+
+/* === TOP 3 — PREMIUM BRONZE (COPPER CHAMPAGNE) === */
+.hb-podium-card.podium-3 {
+  background-image:
+    radial-gradient(ellipse 80% 52% at 50% 0%, rgba(255, 247, 237, 0.96) 0%, rgba(253, 224, 198, 0.42) 50%, rgba(255, 255, 255, 0) 100%),
+    linear-gradient(160deg, #FFFBF7 0%, #FBECE0 48%, #F3D2B6 100%),
+    linear-gradient(135deg, #FDE2C8 0%, #D98448 34%, #9A4E20 66%, #EBB68A 100%);
+  background-origin: padding-box, padding-box, border-box;
+  background-clip: padding-box, padding-box, border-box;
+  box-shadow:
+    0 14px 28px -12px rgba(154, 78, 32, 0.22),
+    0 5px 14px -4px rgba(11, 37, 43, 0.07),
+    0 0 0 1px rgba(255, 245, 235, 0.8) inset;
+}
+
+.hb-podium-card.podium-3:hover {
+  transform: translateY(-6px);
+  box-shadow:
+    0 20px 36px -10px rgba(154, 78, 32, 0.30),
+    0 8px 18px -4px rgba(11, 37, 43, 0.10),
+    0 0 0 1px rgba(255, 248, 240, 0.95) inset;
+}
+
+.hb-podium-card > *:not(.hb-podium-sheen):not(.hb-podium-pedestal-bar) {
+  position: relative;
+  z-index: 2;
+}
+
+/* Metallic Rank Header Pill */
+.hb-podium-rank-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.15;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 
-.hb-podium-card.podium-2 .hb-podium-crown { color: #475569; }
-.hb-podium-card.podium-3 .hb-podium-crown { color: #c2410c; }
+.hb-podium-medal-svg {
+  flex-shrink: 0;
+  display: block;
+}
 
-.hb-podium-avatar {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 1.08rem;
+.hb-podium-rank-sep {
+  opacity: 0.45;
+}
+
+.hb-podium-card.podium-1 .hb-podium-rank-badge {
+  background: linear-gradient(135deg, rgba(255, 250, 224, 0.92) 0%, rgba(252, 226, 134, 0.72) 100%);
+  border: 1px solid rgba(196, 134, 16, 0.45);
+  color: #7C4704;
+  box-shadow: 0 2px 8px rgba(180, 118, 14, 0.14);
+}
+
+.hb-podium-card.podium-2 .hb-podium-rank-badge {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.92) 0%, rgba(217, 228, 240, 0.78) 100%);
+  border: 1px solid rgba(100, 122, 148, 0.38);
+  color: #31445A;
+  box-shadow: 0 2px 8px rgba(71, 95, 122, 0.10);
+}
+
+.hb-podium-card.podium-3 .hb-podium-rank-badge {
+  background: linear-gradient(135deg, rgba(255, 247, 240, 0.92) 0%, rgba(246, 208, 178, 0.74) 100%);
+  border: 1px solid rgba(176, 94, 42, 0.40);
+  color: #7D3611;
+  box-shadow: 0 2px 8px rgba(154, 78, 32, 0.12);
+}
+
+/* Avatar Stage with Crown, Minimalist Laurels & Multi-layer Metallic Halo Ring */
+.hb-podium-avatar-stage {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 5px 14px rgba(15, 23, 42, 0.18);
-  margin: 4px 0 2px;
+  margin-top: 6px;
+}
+
+.hb-podium-card.podium-1 .hb-podium-avatar-stage {
+  margin-top: 16px;
+  padding: 0 18px;
+}
+
+.hb-podium-top-crown {
+  position: absolute;
+  top: -19px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  filter: drop-shadow(0 3px 6px rgba(180, 118, 14, 0.34));
+}
+
+.hb-podium-laurel {
+  position: absolute;
+  top: 50%;
+  color: #C48A18;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.hb-podium-laurel.is-left {
+  left: -4px;
+  transform: translateY(-50%);
+}
+
+.hb-podium-laurel.is-right {
+  right: -4px;
+  transform: translateY(-50%) scaleX(-1);
+}
+
+.hb-podium-halo {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: 50%;
+  z-index: 2;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s ease;
+}
+
+.hb-podium-card:hover .hb-podium-halo {
+  transform: scale(1.04);
+}
+
+.hb-podium-card.podium-1 .hb-podium-halo {
+  padding: 5px;
+  background: linear-gradient(135deg, #FFF7C2 0%, #EAB32E 38%, #A86B0A 72%, #FDE68A 100%);
+  box-shadow:
+    0 0 0 4px rgba(250, 204, 21, 0.24),
+    0 0 22px rgba(234, 179, 46, 0.36),
+    0 8px 18px rgba(146, 91, 6, 0.22);
+}
+
+.hb-podium-card.podium-2 .hb-podium-halo {
+  background: linear-gradient(135deg, #FFFFFF 0%, #C0CFE0 38%, #677E99 74%, #E2EBF5 100%);
+  box-shadow:
+    0 0 0 3px rgba(148, 169, 194, 0.22),
+    0 6px 15px rgba(71, 95, 122, 0.20);
+}
+
+.hb-podium-card.podium-3 .hb-podium-halo {
+  background: linear-gradient(135deg, #FDE2C8 0%, #D98448 38%, #954A1E 74%, #F2C096 100%);
+  box-shadow:
+    0 0 0 3px rgba(217, 132, 72, 0.20),
+    0 6px 15px rgba(154, 78, 32, 0.20);
+}
+
+.hb-podium-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 1.12rem;
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2.5px solid #ffffff;
+  box-shadow: inset 0 2px 6px rgba(11, 37, 43, 0.16);
 }
 
 .hb-podium-card.podium-1 .hb-podium-avatar {
-  width: 60px;
-  height: 60px;
-  font-size: 1.2rem;
-  box-shadow: 0 0 0 3px #f59e0b, 0 6px 16px rgba(245, 158, 11, 0.35);
+  width: 68px;
+  height: 68px;
+  font-size: 1.32rem;
+  border-width: 3px;
+}
+
+.hb-podium-rank-pin {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 900;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(11, 37, 43, 0.22);
+}
+
+.hb-podium-card.podium-1 .hb-podium-rank-pin {
+  width: 25px;
+  height: 25px;
+  font-size: 0.78rem;
+  background: linear-gradient(135deg, #FDE047 0%, #CA8A04 100%);
+  color: #422006;
+}
+
+.hb-podium-card.podium-2 .hb-podium-rank-pin {
+  background: linear-gradient(135deg, #F1F5F9 0%, #64748B 100%);
+  color: #FFFFFF;
+}
+
+.hb-podium-card.podium-3 .hb-podium-rank-pin {
+  background: linear-gradient(135deg, #FDBA74 0%, #9A3412 100%);
+  color: #FFFFFF;
+}
+
+/* Identity & High-Contrast Typography */
+.hb-podium-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
 }
 
 .hb-podium-name {
   font-weight: 800;
-  font-size: 0.94rem;
-  color: var(--text);
+  font-size: 0.96rem;
+  color: #0B252B;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hb-podium-card.podium-1 .hb-podium-name {
+  font-size: 1.04rem;
 }
 
 .hb-podium-class {
   font-size: 0.76rem;
-  color: var(--text-muted);
+  font-weight: 600;
+  color: #475569;
+}
+
+/* Frosted Glass Metric Capsule */
+.hb-podium-score-box {
+  width: 100%;
+  max-width: 210px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.hb-podium-card.podium-1 .hb-podium-score-box {
+  border: 1px solid rgba(202, 138, 4, 0.28);
+  box-shadow: 0 2px 10px rgba(180, 118, 14, 0.08);
+}
+
+.hb-podium-card.podium-2 .hb-podium-score-box {
+  border: 1px solid rgba(100, 116, 139, 0.24);
+}
+
+.hb-podium-card.podium-3 .hb-podium-score-box {
+  border: 1px solid rgba(180, 83, 9, 0.24);
+}
+
+.hb-podium-score-label {
+  font-size: 0.67rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #64748B;
 }
 
 .hb-podium-score {
-  font-size: 1rem;
+  font-size: 1.06rem;
   font-weight: 800;
-  color: #0f766e;
-  margin-top: 2px;
+  line-height: 1.2;
+}
+
+.hb-podium-card.podium-1 .hb-podium-score {
+  font-size: 1.14rem;
+  color: #8A5204;
+}
+
+.hb-podium-card.podium-2 .hb-podium-score {
+  color: #2B425B;
+}
+
+.hb-podium-card.podium-3 .hb-podium-score {
+  color: #8C3B12;
+}
+
+.hb-podium-sub {
+  margin-top: 1px;
+}
+
+/* Bottom Metallic Pedestal Accent Trim */
+.hb-podium-pedestal-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.hb-podium-card.podium-1 .hb-podium-pedestal-bar {
+  height: 5px;
+  background: linear-gradient(90deg, #EAB32E 0%, #FFF3A8 50%, #B3740D 100%);
+}
+
+.hb-podium-card.podium-2 .hb-podium-pedestal-bar {
+  background: linear-gradient(90deg, #94A3B8 0%, #F1F5F9 50%, #64748B 100%);
+}
+
+.hb-podium-card.podium-3 .hb-podium-pedestal-bar {
+  background: linear-gradient(90deg, #D98448 0%, #FDE2C8 50%, #9A4E20 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hb-podium-card,
+  .hb-podium-card.podium-1,
+  .hb-podium-card.podium-1 .hb-podium-sheen {
+    animation: none !important;
+  }
 }
 
 .hb-rank-medal {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 3px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   font-size: 0.78rem;
   font-weight: 800;
+  border: 1px solid transparent;
 }
 
-.hb-rank-medal.rank-1 { background: #fef3c7; color: #92400e; }
-.hb-rank-medal.rank-2 { background: #e2e8f0; color: #334155; }
-.hb-rank-medal.rank-3 { background: #ffedd5; color: #9a3412; }
+.hb-rank-medal.rank-1 {
+  background: linear-gradient(135deg, #FEF9C3 0%, #FDE68A 100%);
+  color: #7C4704;
+  border-color: rgba(202, 138, 4, 0.42);
+}
+
+.hb-rank-medal.rank-2 {
+  background: linear-gradient(135deg, #F8FAFC 0%, #DCE5F0 100%);
+  color: #31445A;
+  border-color: rgba(100, 116, 139, 0.35);
+}
+
+.hb-rank-medal.rank-3 {
+  background: linear-gradient(135deg, #FFF7ED 0%, #FBD6B6 100%);
+  color: #7D3611;
+  border-color: rgba(180, 83, 9, 0.35);
+}
 
 .hb-rank-num {
   font-weight: 700;
@@ -6213,6 +6653,22 @@ body.sh12-protected img {
   .hb-prof-kpis {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .hb-podium-stage {
+    padding: 18px 14px 16px;
+  }
+  .hb-podium-grid {
+    gap: 12px;
+  }
+  .hb-podium-card {
+    padding: 16px 12px 16px;
+  }
+  .hb-podium-card.podium-1 {
+    padding: 22px 14px 18px;
+  }
+  .hb-podium-rank-badge {
+    padding: 4px 9px;
+    font-size: 0.68rem;
+  }
 }
 
 @media (max-width: 680px) {
@@ -6226,8 +6682,20 @@ body.sh12-protected img {
   .hb-collection-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .hb-podium-stage {
+    padding: 14px 12px 14px;
+  }
   .hb-podium-grid {
     grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .hb-podium-card.podium-1 {
+    order: -1;
+    transform: none;
+    animation: hbPodiumReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .hb-podium-card.podium-1:hover {
+    transform: translateY(-4px);
   }
   .hb-ms-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));

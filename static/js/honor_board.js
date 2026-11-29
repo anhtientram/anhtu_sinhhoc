@@ -450,10 +450,98 @@ export function mountHonorBoardSection(container, { currentUser, showToast, onNa
     }
   }
 
+  function renderPodiumMedalSvg(pos) {
+    if (pos === 1) {
+      return `
+        <svg class="hb-podium-medal-svg" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <defs>
+            <linearGradient id="hbGoldMedalGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#FFF5B8"/>
+              <stop offset="45%" stop-color="#EAB32E"/>
+              <stop offset="100%" stop-color="#9A6208"/>
+            </linearGradient>
+          </defs>
+          <path d="M8 2h3.2l1.6 4.4H9.6L8 2zm8 0h-3.2l-1.6 4.4h3.2L16 2z" fill="#B45309" opacity="0.88"/>
+          <circle cx="12" cy="14" r="7.5" fill="url(#hbGoldMedalGrad)" stroke="#78350F" stroke-width="1"/>
+          <circle cx="12" cy="14" r="5.3" fill="none" stroke="#FFFBEB" stroke-width="0.9" opacity="0.85"/>
+          <path d="M12 10.3l1.05 2.15 2.38.34-1.72 1.67.41 2.37L12 15.7l-2.12 1.13.41-2.37-1.72-1.67 2.38-.34z" fill="#78350F"/>
+        </svg>
+      `;
+    }
+    if (pos === 2) {
+      return `
+        <svg class="hb-podium-medal-svg" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+          <defs>
+            <linearGradient id="hbSilverMedalGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#FFFFFF"/>
+              <stop offset="48%" stop-color="#CBD7E6"/>
+              <stop offset="100%" stop-color="#5B708B"/>
+            </linearGradient>
+          </defs>
+          <path d="M8 2h3.2l1.6 4.4H9.6L8 2zm8 0h-3.2l-1.6 4.4h3.2L16 2z" fill="#475569" opacity="0.85"/>
+          <circle cx="12" cy="14" r="7.5" fill="url(#hbSilverMedalGrad)" stroke="#475569" stroke-width="1"/>
+          <circle cx="12" cy="14" r="5.3" fill="none" stroke="#FFFFFF" stroke-width="0.95" opacity="0.9"/>
+          <path d="M12 10.5l1 2.05 2.25.33-1.62 1.58.38 2.24L12 15.65l-2.01 1.05.38-2.24-1.62-1.58 2.25-.33z" fill="#334155"/>
+        </svg>
+      `;
+    }
+    return `
+      <svg class="hb-podium-medal-svg" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+        <defs>
+          <linearGradient id="hbBronzeMedalGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#FDE4CC"/>
+            <stop offset="48%" stop-color="#D98245"/>
+            <stop offset="100%" stop-color="#8A3E16"/>
+          </linearGradient>
+        </defs>
+        <path d="M8 2h3.2l1.6 4.4H9.6L8 2zm8 0h-3.2l-1.6 4.4h3.2L16 2z" fill="#9A3412" opacity="0.85"/>
+        <circle cx="12" cy="14" r="7.5" fill="url(#hbBronzeMedalGrad)" stroke="#7C2D12" stroke-width="1"/>
+        <circle cx="12" cy="14" r="5.3" fill="none" stroke="#FFF7ED" stroke-width="0.9" opacity="0.85"/>
+        <path d="M12 10.5l1 2.05 2.25.33-1.62 1.58.38 2.24L12 15.65l-2.01 1.05.38-2.24-1.62-1.58 2.25-.33z" fill="#7C2D12"/>
+      </svg>
+    `;
+  }
+
+  function renderTop1CrownSvg() {
+    return `
+      <svg class="hb-podium-top-crown" width="32" height="22" viewBox="0 0 36 24" aria-hidden="true">
+        <defs>
+          <linearGradient id="hbCrownGold" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#FFF4B0"/>
+            <stop offset="50%" stop-color="#E6AE2B"/>
+            <stop offset="100%" stop-color="#A66A0B"/>
+          </linearGradient>
+        </defs>
+        <path d="M4 19L2 7l8.5 5.5L18 3l7.5 9.5L34 7l-2 12H4z" fill="url(#hbCrownGold)" stroke="#925B06" stroke-width="1.3" stroke-linejoin="round"/>
+        <rect x="4" y="19.5" width="28" height="2.8" rx="1.4" fill="#B4760E"/>
+        <circle cx="18" cy="2.6" r="1.8" fill="#FEF08A" stroke="#925B06" stroke-width="0.9"/>
+        <circle cx="2.5" cy="6.6" r="1.4" fill="#FEF08A" stroke="#925B06" stroke-width="0.8"/>
+        <circle cx="33.5" cy="6.6" r="1.4" fill="#FEF08A" stroke="#925B06" stroke-width="0.8"/>
+      </svg>
+    `;
+  }
+
+  function renderTop1LaurelSvg(side) {
+    return `
+      <svg class="hb-podium-laurel is-${side}" width="26" height="58" viewBox="0 0 28 64" fill="none" aria-hidden="true">
+        <path d="M22 58C11 49 7 37 9 22C10 15 13 9 18 5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity="0.65"/>
+        <path d="M10 18C6 16 4 12 6 9C9 10 11 13 10 18Z" fill="currentColor" opacity="0.78"/>
+        <path d="M8 29C3.5 27.5 2 23.5 4 20.5C7.5 21.5 9.5 24.5 8 29Z" fill="currentColor" opacity="0.72"/>
+        <path d="M10 40C5.5 39.5 3.5 36 5 32.5C8.5 33 10.5 36 10 40Z" fill="currentColor" opacity="0.68"/>
+        <path d="M15 50C10.5 50.5 8 47.5 9.5 44C13 44 15.5 46.5 15 50Z" fill="currentColor" opacity="0.62"/>
+      </svg>
+    `;
+  }
+
   function renderPodiumCard(item, pos) {
-    const medal = pos === 1 ? "🥇" : pos === 2 ? "🥈" : "🥉";
     const cls = pos === 1 ? "podium-1" : pos === 2 ? "podium-2" : "podium-3";
     const rankLabel = pos === 1 ? "HẠNG NHẤT" : pos === 2 ? "HẠNG NHÌ" : "HẠNG BA";
+    const metricLabel =
+      st.sortBy === "streak"
+        ? "Chuỗi học tập"
+        : st.sortBy === "badges"
+          ? "Tổng thành tích"
+          : "Tổng điểm thưởng";
     const mainMetric =
       st.sortBy === "streak"
         ? `🔥 ${item.current_streak} ngày`
@@ -461,17 +549,37 @@ export function mountHonorBoardSection(container, { currentUser, showToast, onNa
           ? `🏆 ${item.total_badges} huy hiệu`
           : `⭐ ${fmtVNNum(item.total_reward_points, 1)} điểm`;
     return `
-      <button type="button" class="hb-podium-card ${cls} ${item.is_me ? "is-me" : ""}" data-open-honor-student="${item.user_id}" title="Nhấn để xem hồ sơ thành tích của ${escapeHtml(item.full_name)}">
-        <div class="hb-podium-crown">${medal} <span>${rankLabel}</span></div>
-        <span class="hb-podium-avatar" style="background:${escapeHtml(item.avatar_color || "#0f766e")};">
-          ${escapeHtml(initialsOf(item.full_name || item.username))}
-        </span>
-        <div class="hb-podium-name">${escapeHtml(item.full_name)}</div>
-        <div class="hb-podium-class">${item.class_name ? `Lớp ${escapeHtml(item.class_name)}` : `@${escapeHtml(item.username)}`}</div>
-        <div class="hb-podium-score">${mainMetric}</div>
+      <button type="button" class="hb-podium-card ${cls} ${item.is_me ? "is-me" : ""}" data-open-honor-student="${item.user_id}" data-rank-pos="${pos}" title="Nhấn để xem hồ sơ thành tích của ${escapeHtml(item.full_name)}">
+        <span class="hb-podium-sheen" aria-hidden="true"></span>
+        <div class="hb-podium-rank-badge">
+          ${renderPodiumMedalSvg(pos)}
+          <span class="hb-podium-rank-code">TOP ${pos}</span>
+          <span class="hb-podium-rank-sep" aria-hidden="true">·</span>
+          <span class="hb-podium-rank-text">${rankLabel}</span>
+        </div>
+        <div class="hb-podium-avatar-stage">
+          ${pos === 1 ? renderTop1CrownSvg() : ""}
+          ${pos === 1 ? renderTop1LaurelSvg("left") : ""}
+          <span class="hb-podium-halo">
+            <span class="hb-podium-avatar" style="background:${escapeHtml(item.avatar_color || "#0f766e")};">
+              ${escapeHtml(initialsOf(item.full_name || item.username))}
+            </span>
+            <span class="hb-podium-rank-pin" aria-hidden="true">${pos}</span>
+          </span>
+          ${pos === 1 ? renderTop1LaurelSvg("right") : ""}
+        </div>
+        <div class="hb-podium-identity">
+          <div class="hb-podium-name">${escapeHtml(item.full_name)}${item.is_me ? ` <span class="hb-you-tag">Bạn</span>` : ""}</div>
+          <div class="hb-podium-class">${item.class_name ? `Lớp ${escapeHtml(item.class_name)}` : `@${escapeHtml(item.username)}`}</div>
+        </div>
+        <div class="hb-podium-score-box">
+          <span class="hb-podium-score-label">${metricLabel}</span>
+          <strong class="hb-podium-score">${mainMetric}</strong>
+        </div>
         <div class="hb-podium-sub">
           ${item.highest_badge ? renderBadgePillHtml(item.highest_badge.code) : `<span class="hb-badge-pill tier-none">Đang nỗ lực</span>`}
         </div>
+        <span class="hb-podium-pedestal-bar" aria-hidden="true"></span>
       </button>
     `;
   }
@@ -808,11 +916,13 @@ export function mountHonorBoardSection(container, { currentUser, showToast, onNa
             </div>
           </div>
 
-          <!-- TOP 3 BỤC VINH QUANG (VÀNG - BẠC - ĐỒNG) -->
+          <!-- TOP 3 BỤC VINH QUANG (PREMIUM AWARD: GOLD - SILVER - BRONZE) -->
           ${podiumOrdered.length
         ? `
-                <div class="hb-podium-grid">
-                  ${podiumOrdered.map(({ item, pos }) => renderPodiumCard(item, pos)).join("")}
+                <div class="hb-podium-stage" data-sort-mode="${escapeHtml(st.sortBy)}">
+                  <div class="hb-podium-grid" data-sort-mode="${escapeHtml(st.sortBy)}">
+                    ${podiumOrdered.map(({ item, pos }) => renderPodiumCard(item, pos)).join("")}
+                  </div>
                 </div>
               `
         : ""

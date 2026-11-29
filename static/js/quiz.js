@@ -7,7 +7,7 @@
 import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./api.js";
 import { resolveTopicImageUrl } from "./brand.js?v=20261129-v24";
 import { escapeHtml, formatBioHtml } from "./format.js";
-import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v24";
+import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v29";
 
 const LEVEL_MAP = {
   nhan_biet: { label: "Nhận biết", shortLabel: "Nhận biết", fullLabel: "Nhận biết", cls: "pill-muted" },
