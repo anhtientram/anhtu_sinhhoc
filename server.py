@@ -3056,11 +3056,11 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     },
                 )
 
-            # Admin: Cập nhật đề thi thử Tốt nghiệp THPT đã tải lên
+            # Admin & Teacher: Cập nhật đề thi thử Tốt nghiệp THPT đã tải lên (sửa lệnh hỏi, nội dung, đáp án)
             m_me_put = re.match(r"^/api/mock-exams/(\d+)$", path)
             if m_me_put:
-                admin = self.require_admin(conn, qs, body)
-                if not admin:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
                     return
                 exam_id = int(m_me_put.group(1))
                 row = conn.execute("SELECT * FROM mock_exams WHERE id = ?", (exam_id,)).fetchone()
@@ -3100,6 +3100,157 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     {
                         "ok": True,
                         "message": f"Đã cập nhật Đề số {row['order_number']} ({total_q} câu).",
+                    },
+                )
+
+            # Admin & Teacher: Sửa trực tiếp nội dung (lệnh hỏi, phương án/phát biểu, đáp án, giải thích, mức độ) của 1 câu hỏi Ôn tập
+            m_rev_q = re.match(r"^/api/topics/([a-zA-Z0-9_-]+)/review-question$", path)
+            if m_rev_q:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                tid = m_rev_q.group(1)
+                kind = str(body.get("kind") or "").strip()
+                qid = str(body.get("question_id") or "").strip()
+                patch = body.get("patch")
+                if kind not in ("mcq", "true_false", "short_answer") or not qid or not isinstance(patch, dict):
+                    return self.send_json(400, {"error": "Dữ liệu câu hỏi cần chỉnh sửa không hợp lệ."})
+
+                row = conn.execute("SELECT * FROM topics WHERE id = ?", (tid,)).fetchone()
+                if not row:
+                    return self.send_json(404, {"error": "Không tìm thấy chủ đề."})
+
+                try:
+                    content = json.loads(row["content_json"]) or {}
+                except Exception:
+                    return self.send_json(500, {"error": "Dữ liệu chủ đề trong CSDL bị lỗi."})
+
+                review = content.setdefault("review", {"mcq": [], "true_false": [], "short_answer": []})
+                q_list = review.get(kind)
+                if not isinstance(q_list, list):
+                    return self.send_json(404, {"error": "Không tìm thấy danh sách câu hỏi tương ứng."})
+
+                target_q = next((x for x in q_list if isinstance(x, dict) and str(x.get("id") or "") == qid), None)
+                if not target_q:
+                    return self.send_json(404, {"error": "Không tìm thấy câu hỏi cần chỉnh sửa."})
+
+                if "cognitive_level" in patch:
+                    lvl = str(patch.get("cognitive_level") or "").strip()
+                    if lvl in ("nhan_biet", "thong_hieu", "van_dung"):
+                        target_q["cognitive_level"] = lvl
+
+                if "explanation" in patch:
+                    target_q["explanation"] = str(patch.get("explanation") or "").strip()
+
+                if kind == "mcq":
+                    if "question" in patch:
+                        q_txt = str(patch.get("question") or "").strip()
+                        if not q_txt:
+                            return self.send_json(400, {"error": "Nội dung lệnh hỏi không được để trống."})
+                        target_q["question"] = q_txt
+                    if "options" in patch:
+                        raw_opts = patch.get("options")
+                        if not isinstance(raw_opts, list):
+                            return self.send_json(400, {"error": "Danh sách phương án không hợp lệ."})
+                        clean_opts = [str(o or "").strip() for o in raw_opts if str(o or "").strip()]
+                        if len(clean_opts) < 2:
+                            return self.send_json(400, {"error": "Câu trắc nghiệm cần ít nhất 2 phương án trả lời."})
+                        target_q["options"] = clean_opts
+                    if "correct_index" in patch:
+                        cidx = patch.get("correct_index")
+                        cur_opts = target_q.get("options") or []
+                        if cidx is None or cidx == "":
+                            target_q["correct_index"] = None
+                            target_q["answer_key_ready"] = False
+                        else:
+                            try:
+                                cidx_int = int(cidx)
+                            except (TypeError, ValueError):
+                                return self.send_json(400, {"error": "Chỉ số đáp án đúng không hợp lệ."})
+                            if cidx_int < 0 or cidx_int >= len(cur_opts):
+                                return self.send_json(400, {"error": "Đáp án đúng nằm ngoài danh sách phương án."})
+                            target_q["correct_index"] = cidx_int
+                            target_q["answer_key_ready"] = True
+
+                elif kind == "true_false":
+                    if "stem" in patch or "question" in patch:
+                        stem_txt = str(patch.get("stem") if "stem" in patch else patch.get("question") or "").strip()
+                        if not stem_txt:
+                            return self.send_json(400, {"error": "Nội dung lệnh hỏi Đúng/Sai không được để trống."})
+                        target_q["stem"] = stem_txt
+                    if "statements" in patch:
+                        raw_stmts = patch.get("statements")
+                        if not isinstance(raw_stmts, list) or not raw_stmts:
+                            return self.send_json(400, {"error": "Câu Đúng/Sai cần ít nhất 1 phát biểu."})
+                        letters = "abcdefgh"
+                        new_stmts = []
+                        for idx_s, st_in in enumerate(raw_stmts):
+                            if not isinstance(st_in, dict):
+                                continue
+                            st_txt = str(st_in.get("text") or "").strip()
+                            if not st_txt:
+                                continue
+                            st_key = str(st_in.get("key") or letters[min(len(new_stmts), len(letters) - 1)]).strip().lower()
+                            raw_ans = st_in.get("answer")
+                            ans_val = True if raw_ans is True else False if raw_ans is False else None
+                            new_stmts.append(
+                                {
+                                    "key": st_key,
+                                    "text": st_txt,
+                                    "answer": ans_val,
+                                    "explanation": str(st_in.get("explanation") or "").strip(),
+                                }
+                            )
+                        if not new_stmts:
+                            return self.send_json(400, {"error": "Nội dung các phát biểu Đúng/Sai không được để trống."})
+                        target_q["statements"] = new_stmts
+                        target_q["answer_key_ready"] = all(s.get("answer") is not None for s in new_stmts)
+
+                else:  # short_answer
+                    if "question" in patch:
+                        q_txt = str(patch.get("question") or "").strip()
+                        if not q_txt:
+                            return self.send_json(400, {"error": "Nội dung câu hỏi trả lời ngắn không được để trống."})
+                        target_q["question"] = q_txt
+                    if "accepted_answers" in patch:
+                        raw_acc = patch.get("accepted_answers")
+                        if isinstance(raw_acc, str):
+                            raw_list = [x.strip() for x in re.split(r"[;|]", raw_acc) if x.strip()]
+                        elif isinstance(raw_acc, list):
+                            raw_list = [str(x or "").strip() for x in raw_acc if str(x or "").strip()]
+                        else:
+                            raw_list = []
+                        norm_acc = []
+                        seen_acc = set()
+                        for v in raw_list:
+                            for cand in (v, v.replace(",", ".") if "," in v else (v.replace(".", ",") if "." in v else v)):
+                                if cand and cand not in seen_acc:
+                                    seen_acc.add(cand)
+                                    norm_acc.append(cand)
+                        target_q["accepted_answers"] = norm_acc
+                        target_q["accepted"] = list(norm_acc)
+                        target_q["answer_key_ready"] = len(norm_acc) > 0
+
+                ts = now_iso()
+                conn.execute(
+                    """
+                    UPDATE topics
+                    SET content_json = ?, updated_by = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (json.dumps(content, ensure_ascii=False), staff["id"], ts, tid),
+                )
+                conn.commit()
+                app_cache.invalidate_topics(tid)
+                content["updated_at"] = ts
+                return self.send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "question": target_q,
+                        "topic": content,
+                        "updated_at": ts,
+                        "message": "Đã lưu chỉnh sửa câu hỏi thành công!",
                     },
                 )
 

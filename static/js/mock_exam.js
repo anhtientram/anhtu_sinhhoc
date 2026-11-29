@@ -282,7 +282,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
   const isAdmin = role === "admin";
   const isTeacher = role === "teacher";
   const canAdd = isAdmin || isTeacher;
-  const canEditPublished = isAdmin;
+  const canEditPublished = isAdmin || isTeacher;
   const canDelete = isAdmin;
 
   const st = {

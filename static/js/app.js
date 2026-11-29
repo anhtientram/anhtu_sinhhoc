@@ -21,8 +21,8 @@ import {
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
 } from "./interactive_blocks.js";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js";
-import { mountQuizSection } from "./quiz.js";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v14";
+import { mountQuizSection } from "./quiz.js?v=20261129-v14";
 import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js";
 import { mountTeacherDashboard } from "./teacher.js";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
@@ -1721,11 +1721,16 @@ function renderReviewTab(container) {
     container.innerHTML = `<div class="empty-state"><div class="empty-state-title">Chưa có câu hỏi ôn tập</div></div>`;
     return;
   }
-  const canEditKeys = state.user?.role === "admin" && !state.teacherPreviewAsStudent;
+  const canEditKeys = isStaffRole(state.user?.role) && !state.teacherPreviewAsStudent;
   mountQuizSection(container, topic, state.user, showToast, {
     canEditKeys,
     onTopicUpdated: (updated) => {
+      if (!updated) return;
       state.activeTopic = updated;
+      if (updated.id) {
+        state.topicCache[updated.id] = updated;
+        clientCache.setTopic(updated.id, updated);
+      }
     },
   });
 }

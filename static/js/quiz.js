@@ -206,17 +206,434 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     }
   }
 
-  async function saveTopicKeysToServer(msg) {
-    try {
-      const res = await api.updateTopic(topic.id, topic);
-      onTopicUpdated(res.topic);
-      showToast(msg || "Đã lưu chỉnh sửa câu hỏi.", "success");
-      // Đồng bộ lại hiển thị sau khi lưu đáp án/mức độ
-      buildActiveLists(false);
-      render();
-    } catch (err) {
-      showToast(err.message, "error");
+  async function saveSingleQuestionToServer(kind, qId, patch, msg) {
+    const prevScrollY = typeof window !== "undefined" ? window.scrollY : 0;
+    const res = await api.updateReviewQuestion(topic.id, {
+      kind,
+      question_id: qId,
+      patch,
+    });
+    const updatedQ = res.question;
+    if (updatedQ && Array.isArray(review[kind])) {
+      const idxInRev = review[kind].findIndex((x) => x.id === qId);
+      if (idxInRev >= 0) review[kind][idxInRev] = updatedQ;
+      if (Array.isArray(activeLists[kind])) {
+        const idxInAct = activeLists[kind].findIndex((x) => x.id === qId);
+        if (idxInAct >= 0) {
+          activeLists[kind][idxInAct] = kind === "mcq" ? prepareMcqForDisplay(updatedQ, false) : updatedQ;
+        }
+      }
     }
+    if (res.topic) {
+      onTopicUpdated(res.topic);
+    }
+    clientCache.invalidateTeacherData();
+    showToast(msg || res.message || "Đã lưu chỉnh sửa câu hỏi.", "success");
+    render();
+    if (typeof window !== "undefined") {
+      requestAnimationFrame(() => window.scrollTo(0, prevScrollY));
+    }
+    return res;
+  }
+
+  function formatShortAnswersForInput(list) {
+    const raw = Array.isArray(list) ? list.filter(Boolean) : [];
+    const seen = new Set();
+    const out = [];
+    for (const v of raw) {
+      const norm = String(v).trim().replace(/\./g, ",");
+      if (!seen.has(norm)) {
+        seen.add(norm);
+        out.push(String(v).trim());
+      }
+    }
+    return out.join("; ");
+  }
+
+  function openQuestionEditorModal(kind, qId) {
+    const q = (review[kind] || []).find((x) => x.id === qId);
+    if (!q) return;
+    const modalRoot = document.getElementById("modal-root");
+    if (!modalRoot) return;
+
+    const kindMeta = {
+      mcq: { title: "Trắc nghiệm 4 đáp án", badge: "3.1 TN" },
+      true_false: { title: "Trắc nghiệm Đúng / Sai", badge: "3.2 Đ/S" },
+      short_answer: { title: "Trắc nghiệm Trả lời ngắn", badge: "3.3 TLN" },
+    }[kind] || { title: "Câu hỏi ôn tập", badge: "Câu hỏi" };
+
+    const draft = {
+      prompt: kind === "true_false" ? String(q.stem || q.question || "") : String(q.question || ""),
+      options: kind === "mcq" ? [...(q.options || ["", "", "", ""])] : [],
+      correct_index: kind === "mcq" ? (q.correct_index ?? null) : null,
+      statements:
+        kind === "true_false"
+          ? (q.statements || []).map((s, i) => ({
+            key: s.key || String.fromCharCode(97 + i),
+            text: String(s.text || ""),
+            answer: s.answer === true ? true : s.answer === false ? false : null,
+            explanation: String(s.explanation || ""),
+          }))
+          : [],
+      acceptedText: kind === "short_answer" ? formatShortAnswersForInput(q.accepted_answers || q.accepted || []) : "",
+      explanation: String(q.explanation || ""),
+      cognitive_level: q.cognitive_level || "thong_hieu",
+    };
+
+    if (kind === "mcq" && draft.options.length < 2) {
+      while (draft.options.length < 4) draft.options.push("");
+    }
+    if (kind === "true_false" && draft.statements.length === 0) {
+      ["a", "b", "c", "d"].forEach((k) => draft.statements.push({ key: k, text: "", answer: null, explanation: "" }));
+    }
+
+    const BIO_SYMBOLS = ["→", "×", "°C", "5' → 3'", "3' → 5'", "≡", "μm", "Å", "±", "≥", "≤"];
+    let lastFocusedEl = null;
+    let saving = false;
+
+    const closeModal = () => {
+      document.removeEventListener("keydown", onEsc);
+      modalRoot.innerHTML = "";
+    };
+    const onEsc = (e) => {
+      if (e.key === "Escape" && !saving) closeModal();
+    };
+    document.addEventListener("keydown", onEsc);
+
+    const syncDomToDraft = () => {
+      const promptEl = modalRoot.querySelector("#qe-prompt");
+      if (promptEl) draft.prompt = promptEl.value;
+      const expEl = modalRoot.querySelector("#qe-explanation");
+      if (expEl) draft.explanation = expEl.value;
+      const lvlEl = modalRoot.querySelector("#qe-level");
+      if (lvlEl) draft.cognitive_level = lvlEl.value;
+
+      if (kind === "mcq") {
+        modalRoot.querySelectorAll("[data-qe-opt-idx]").forEach((ta) => {
+          draft.options[Number(ta.dataset.qeOptIdx)] = ta.value;
+        });
+      } else if (kind === "true_false") {
+        modalRoot.querySelectorAll("[data-qe-tf-idx]").forEach((ta) => {
+          const i = Number(ta.dataset.qeTfIdx);
+          if (draft.statements[i]) draft.statements[i].text = ta.value;
+        });
+        modalRoot.querySelectorAll("[data-qe-tf-exp-idx]").forEach((inp) => {
+          const i = Number(inp.dataset.qeTfExpIdx);
+          if (draft.statements[i]) draft.statements[i].explanation = inp.value;
+        });
+      } else if (kind === "short_answer") {
+        const saEl = modalRoot.querySelector("#qe-sa-input");
+        if (saEl) draft.acceptedText = saEl.value;
+      }
+    };
+
+    const renderAnswerSection = () => {
+      if (kind === "mcq") {
+        return `
+          <div class="form-group">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+              <label style="margin:0;">Các phương án trả lời &amp; Chọn đáp án đúng</label>
+              ${draft.options.length < 6
+            ? `<button type="button" class="btn btn-soft btn-sm" id="qe-add-opt">+ Thêm phương án</button>`
+            : ""
+          }
+            </div>
+            <div class="q-editor-list">
+              ${draft.options
+            .map((optTxt, i) => {
+              const letter = String.fromCharCode(65 + i);
+              const isCorr = draft.correct_index === i;
+              return `
+                    <div class="q-editor-opt-row ${isCorr ? "is-correct" : ""}">
+                      <button type="button" class="q-editor-key-pick ${isCorr ? "active" : ""}" data-qe-pick-corr="${i}" title="Đặt phương án ${letter} là đáp án đúng">
+                        <span>${letter}</span>
+                        <small>${isCorr ? "Đúng" : "Chọn"}</small>
+                      </button>
+                      <textarea class="form-control q-editor-ta" rows="2" data-qe-opt-idx="${i}" placeholder="Nhập nội dung phương án ${letter}...">${escapeHtml(optTxt)}</textarea>
+                      ${draft.options.length > 2
+                  ? `<button type="button" class="btn btn-ghost btn-sm q-editor-del" data-qe-del-opt="${i}" title="Xoá phương án ${letter}">✕</button>`
+                  : ""
+                }
+                    </div>
+                  `;
+            })
+            .join("")}
+            </div>
+          </div>
+        `;
+      }
+
+      if (kind === "true_false") {
+        return `
+          <div class="form-group">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+              <label style="margin:0;">Các phát biểu (a, b, c, d) &amp; Đáp án Đúng/Sai</label>
+              ${draft.statements.length < 6
+            ? `<button type="button" class="btn btn-soft btn-sm" id="qe-add-tf">+ Thêm phát biểu</button>`
+            : ""
+          }
+            </div>
+            <div class="q-editor-list">
+              ${draft.statements
+            .map(
+              (st, i) => `
+                  <div class="q-editor-tf-row">
+                    <div class="q-editor-tf-top">
+                      <span class="q-editor-tf-letter">${escapeHtml(st.key)})</span>
+                      <div class="q-editor-tf-btns">
+                        <button type="button" class="btn btn-sm ${st.answer === true ? "btn-primary" : "btn-secondary"}" data-qe-tf-ans="${i}" data-qe-tf-val="true">Đúng</button>
+                        <button type="button" class="btn btn-sm ${st.answer === false ? "btn-danger" : "btn-secondary"}" data-qe-tf-ans="${i}" data-qe-tf-val="false">Sai</button>
+                      </div>
+                      ${draft.statements.length > 1
+                  ? `<button type="button" class="btn btn-ghost btn-sm q-editor-del" data-qe-del-tf="${i}" title="Xoá ý ${escapeHtml(st.key)}">✕</button>`
+                  : ""
+                }
+                    </div>
+                    <textarea class="form-control q-editor-ta" rows="2" data-qe-tf-idx="${i}" placeholder="Nhập nội dung phát biểu ${escapeHtml(st.key)})...">${escapeHtml(st.text)}</textarea>
+                    <input type="text" class="form-control form-control-sm" data-qe-tf-exp-idx="${i}" value="${escapeHtml(st.explanation)}" placeholder="Giải thích ngắn cho ý ${escapeHtml(st.key)}) (không bắt buộc)..." />
+                  </div>
+                `
+            )
+            .join("")}
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="form-group">
+          <label for="qe-sa-input">Đáp án chuẩn (Trả lời ngắn)</label>
+          <input type="text" id="qe-sa-input" class="form-control" style="font-weight:700;font-size:1rem;"
+                 value="${escapeHtml(draft.acceptedText)}" placeholder="VD: 12,5 hoặc 4 (nhiều đáp án cách nhau bằng dấu ;)" />
+          <div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">
+            Hệ thống tự động chấp nhận cả dấu phẩy (<code>,</code>) và dấu chấm (<code>.</code>) cho số thập phân.
+          </div>
+        </div>
+      `;
+    };
+
+    const drawModal = () => {
+      modalRoot.innerHTML = `
+        <div class="modal-backdrop open" id="qe-backdrop" style="z-index:2100;">
+          <div class="modal-dialog q-editor-modal" role="dialog" aria-modal="true" aria-labelledby="qe-title">
+            <div class="modal-header">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span class="pill pill-primary">${kindMeta.badge}</span>
+                  ${q.lesson ? `<span class="pill pill-muted">Bài ${escapeHtml(q.lesson)}</span>` : ""}
+                  <span style="font-size:0.78rem;color:var(--text-muted);">ID: ${escapeHtml(q.id)}</span>
+                </div>
+                <h3 id="qe-title" style="margin:6px 0 0;font-size:1.06rem;">Chỉnh sửa nội dung &amp; đáp án — ${kindMeta.title}</h3>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="qe-close-btn">Đóng ✕</button>
+            </div>
+
+            <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+              <div class="q-editor-symbol-bar">
+                <span style="font-size:0.76rem;font-weight:700;color:var(--text-muted);">Chèn nhanh ký hiệu:</span>
+                ${BIO_SYMBOLS.map((sym) => `<button type="button" class="q-sym-chip" data-qe-sym="${escapeHtml(sym)}">${escapeHtml(sym)}</button>`).join("")}
+              </div>
+
+              <div class="form-group" style="margin:0;">
+                <label for="qe-prompt">Lệnh hỏi / Nội dung câu hỏi</label>
+                <textarea id="qe-prompt" class="form-control q-editor-ta" rows="4" placeholder="Nhập nội dung lệnh hỏi câu hỏi...">${escapeHtml(draft.prompt)}</textarea>
+                <div class="q-editor-preview">
+                  <div class="q-editor-preview-lbl">Xem trước hiển thị:</div>
+                  <div id="qe-prompt-preview">${formatBioHtml(draft.prompt)}</div>
+                </div>
+              </div>
+
+              ${renderAnswerSection()}
+
+              <div style="display:grid;grid-template-columns:minmax(180px, 240px) 1fr;gap:12px;align-items:start;" class="q-editor-meta-grid">
+                <div class="form-group" style="margin:0;">
+                  <label for="qe-level">Mức độ nhận thức</label>
+                  <select id="qe-level" class="form-control">
+                    <option value="nhan_biet" ${draft.cognitive_level === "nhan_biet" ? "selected" : ""}>Nhận biết</option>
+                    <option value="thong_hieu" ${draft.cognitive_level === "thong_hieu" ? "selected" : ""}>Hiểu</option>
+                    <option value="van_dung" ${draft.cognitive_level === "van_dung" ? "selected" : ""}>Vận dụng</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label for="qe-explanation">Lời giải / giải thích chi tiết (hiện sau khi nộp bài)</label>
+                  <textarea id="qe-explanation" class="form-control q-editor-ta" rows="2" placeholder="Nhập hướng dẫn giải hoặc ghi chú đáp án (không bắt buộc)...">${escapeHtml(draft.explanation)}</textarea>
+                </div>
+              </div>
+            </div>
+
+            <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:10px;padding:14px 20px;border-top:1px solid var(--border);background:var(--surface-muted,#f8fafc);">
+              <button type="button" class="btn btn-secondary" id="qe-cancel-btn">Huỷ</button>
+              <button type="button" class="btn btn-primary" id="qe-save-btn">${saving ? "Đang lưu..." : "Lưu thay đổi"}</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      modalRoot.querySelectorAll("textarea, input[type='text']").forEach((el) => {
+        el.addEventListener("focus", () => {
+          lastFocusedEl = el;
+        });
+      });
+
+      const promptTa = modalRoot.querySelector("#qe-prompt");
+      const previewBox = modalRoot.querySelector("#qe-prompt-preview");
+      if (promptTa) {
+        lastFocusedEl = promptTa;
+        promptTa.addEventListener("input", () => {
+          draft.prompt = promptTa.value;
+          if (previewBox) previewBox.innerHTML = formatBioHtml(draft.prompt);
+        });
+      }
+
+      modalRoot.querySelectorAll("[data-qe-sym]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const sym = btn.dataset.qeSym || "";
+          const target = lastFocusedEl && modalRoot.contains(lastFocusedEl) ? lastFocusedEl : modalRoot.querySelector("#qe-prompt");
+          if (!target) return;
+          const start = target.selectionStart ?? target.value.length;
+          const end = target.selectionEnd ?? target.value.length;
+          target.value = target.value.slice(0, start) + sym + target.value.slice(end);
+          target.focus();
+          const pos = start + sym.length;
+          try {
+            target.setSelectionRange(pos, pos);
+          } catch {}
+          target.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      });
+
+      modalRoot.querySelector("#qe-close-btn")?.addEventListener("click", () => !saving && closeModal());
+      modalRoot.querySelector("#qe-cancel-btn")?.addEventListener("click", () => !saving && closeModal());
+      modalRoot.querySelector("#qe-backdrop")?.addEventListener("click", (e) => {
+        if (e.target.id === "qe-backdrop" && !saving) closeModal();
+      });
+
+      if (kind === "mcq") {
+        modalRoot.querySelectorAll("[data-qe-pick-corr]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            syncDomToDraft();
+            draft.correct_index = Number(btn.dataset.qePickCorr);
+            drawModal();
+          });
+        });
+        modalRoot.querySelectorAll("[data-qe-del-opt]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            syncDomToDraft();
+            const delIdx = Number(btn.dataset.qeDelOpt);
+            draft.options.splice(delIdx, 1);
+            if (draft.correct_index === delIdx) draft.correct_index = null;
+            else if (draft.correct_index !== null && draft.correct_index > delIdx) draft.correct_index -= 1;
+            drawModal();
+          });
+        });
+        modalRoot.querySelector("#qe-add-opt")?.addEventListener("click", () => {
+          syncDomToDraft();
+          draft.options.push("");
+          drawModal();
+        });
+      } else if (kind === "true_false") {
+        modalRoot.querySelectorAll("[data-qe-tf-ans]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            syncDomToDraft();
+            const i = Number(btn.dataset.qeTfAns);
+            if (draft.statements[i]) draft.statements[i].answer = btn.dataset.qeTfVal === "true";
+            drawModal();
+          });
+        });
+        modalRoot.querySelectorAll("[data-qe-del-tf]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            syncDomToDraft();
+            draft.statements.splice(Number(btn.dataset.qeDelTf), 1);
+            draft.statements.forEach((s, idx) => {
+              s.key = String.fromCharCode(97 + idx);
+            });
+            drawModal();
+          });
+        });
+        modalRoot.querySelector("#qe-add-tf")?.addEventListener("click", () => {
+          syncDomToDraft();
+          const nextKey = String.fromCharCode(97 + draft.statements.length);
+          draft.statements.push({ key: nextKey, text: "", answer: null, explanation: "" });
+          drawModal();
+        });
+      }
+
+      modalRoot.querySelector("#qe-save-btn")?.addEventListener("click", async () => {
+        if (saving) return;
+        syncDomToDraft();
+
+        const promptClean = draft.prompt.trim();
+        if (!promptClean) {
+          showToast("Vui lòng nhập nội dung lệnh hỏi câu hỏi.", "error");
+          return;
+        }
+
+        const patch = {
+          cognitive_level: draft.cognitive_level,
+          explanation: draft.explanation.trim(),
+        };
+
+        if (kind === "mcq") {
+          const cleanOpts = draft.options.map((o) => String(o || "").trim());
+          if (cleanOpts.some((o) => !o)) {
+            showToast("Vui lòng nhập đầy đủ nội dung các phương án (hoặc xoá phương án trống).", "error");
+            return;
+          }
+          if (cleanOpts.length < 2) {
+            showToast("Câu trắc nghiệm cần ít nhất 2 phương án.", "error");
+            return;
+          }
+          patch.question = promptClean;
+          patch.options = cleanOpts;
+          patch.correct_index =
+            draft.correct_index !== null && draft.correct_index >= 0 && draft.correct_index < cleanOpts.length
+              ? draft.correct_index
+              : null;
+        } else if (kind === "true_false") {
+          const cleanStmts = draft.statements
+            .filter((s) => String(s.text || "").trim())
+            .map((s, idx) => ({
+              key: String.fromCharCode(97 + idx),
+              text: String(s.text || "").trim(),
+              answer: s.answer === true ? true : s.answer === false ? false : null,
+              explanation: String(s.explanation || "").trim(),
+            }));
+          if (!cleanStmts.length) {
+            showToast("Câu Đúng/Sai cần ít nhất 1 phát biểu có nội dung.", "error");
+            return;
+          }
+          patch.stem = promptClean;
+          patch.statements = cleanStmts;
+        } else {
+          const acc = draft.acceptedText
+            .split(/[;|]/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          patch.question = promptClean;
+          patch.accepted_answers = acc;
+        }
+
+        saving = true;
+        const saveBtn = modalRoot.querySelector("#qe-save-btn");
+        if (saveBtn) {
+          saveBtn.disabled = true;
+          saveBtn.textContent = "Đang lưu...";
+        }
+        try {
+          await saveSingleQuestionToServer(kind, q.id, patch, "Đã lưu chỉnh sửa nội dung & đáp án câu hỏi!");
+          closeModal();
+        } catch (err) {
+          saving = false;
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = "Lưu thay đổi";
+          }
+          showToast(err.message || "Không thể lưu câu hỏi.", "error");
+        }
+      });
+    };
+
+    drawModal();
   }
 
   async function handleSubmit() {
@@ -485,9 +902,13 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
             <div class="question-card">
               <div class="q-header">
                 <span class="q-num">Câu ${idx + 1} · ${escapeHtml(q.lesson || "")}</span>
-                <div style="display:flex;gap:6px;align-items:center;">
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                   ${renderLevelBadge(q)}
                   ${!hasKey ? `<span class="pill pill-muted">Chưa có đáp án</span>` : ""}
+                  ${canEditKeys
+              ? `<button type="button" class="q-edit-btn" data-open-q-editor="mcq" data-edit-q-id="${escapeHtml(q.id)}" title="Sửa lệnh hỏi, các phương án & đáp án">✎ Sửa câu hỏi</button>`
+              : ""
+            }
                 </div>
               </div>
               <div class="q-stem">${formatBioHtml(q.question)}</div>
@@ -567,13 +988,17 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
             <div class="question-card">
               <div class="q-header">
                 <span class="q-num">Câu ${idx + 1} · ${escapeHtml(q.lesson || "")}</span>
-                <div style="display:flex;gap:6px;align-items:center;">
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                   ${renderLevelBadge(q)}
                   ${submitted && hasKey
               ? `<span class="pill ${rightCount === stmts.length ? "pill-green" : "pill-amber"}">Đúng ${rightCount}/${stmts.length} ý (+${gradeTrueFalseProgressive(rightCount)}đ)</span>`
               : !hasKey
                 ? `<span class="pill pill-muted">Chưa có đáp án</span>`
                 : ""
+            }
+                  ${canEditKeys
+              ? `<button type="button" class="q-edit-btn" data-open-q-editor="true_false" data-edit-q-id="${escapeHtml(q.id)}" title="Sửa lệnh hỏi, các phát biểu & đáp án Đúng/Sai">✎ Sửa câu hỏi</button>`
+              : ""
             }
                 </div>
               </div>
@@ -643,13 +1068,17 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
             <div class="question-card" style="${submitted && hasKey ? `border-color:${isCorrect ? "#16a34a" : "#dc2626"};` : ""}">
               <div class="q-header">
                 <span class="q-num">Câu ${idx + 1} · ${escapeHtml(q.lesson || "")}</span>
-                <div style="display:flex;gap:6px;align-items:center;">
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                   ${renderLevelBadge(q)}
                   ${submitted && hasKey
               ? `<span class="pill ${isCorrect ? "pill-green" : "pill-red"}">${isCorrect ? "Đúng (+0,25đ)" : "Chưa đúng"}</span>`
               : !hasKey
                 ? `<span class="pill pill-muted">Chưa có đáp án</span>`
                 : ""
+            }
+                  ${canEditKeys
+              ? `<button type="button" class="q-edit-btn" data-open-q-editor="short_answer" data-edit-q-id="${escapeHtml(q.id)}" title="Sửa lệnh hỏi & đáp án Trả lời ngắn">✎ Sửa câu hỏi</button>`
+              : ""
             }
                 </div>
               </div>
@@ -755,7 +1184,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
         ${canEditKeys
         ? `
               <button class="btn btn-sm ${keyEditMode ? "btn-primary" : "btn-secondary"}" id="toggle-key-edit" style="position:relative;z-index:1;">
-                ${keyEditMode ? "Hoàn tất chỉnh sửa đáp án" : "Chỉnh sửa đáp án & mức độ"}
+                ${keyEditMode ? "Hoàn tất sửa nhanh đáp án" : "Sửa nhanh đáp án & mức độ"}
               </button>
             `
         : ""
@@ -920,50 +1349,87 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       });
     });
 
-    container.querySelectorAll("[data-set-mcq-key]").forEach((btn) => {
+    container.querySelectorAll("[data-open-q-editor]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        openQuestionEditorModal(btn.dataset.openQEditor, btn.dataset.editQId);
+      });
+    });
+
+    container.querySelectorAll("[data-set-mcq-key]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
         const q = (review.mcq || []).find((x) => x.id === btn.dataset.setMcqKey);
         if (!q) return;
-        q.correct_index = Number(btn.dataset.keyIdx);
-        q.answer_key_ready = true;
-        saveTopicKeysToServer(`Đã lưu đáp án ${String.fromCharCode(65 + q.correct_index)}`);
+        const nextIdx = Number(btn.dataset.keyIdx);
+        try {
+          await saveSingleQuestionToServer(
+            "mcq",
+            q.id,
+            { correct_index: nextIdx },
+            `Đã lưu đáp án ${String.fromCharCode(65 + nextIdx)}`
+          );
+        } catch (err) {
+          showToast(err.message, "error");
+        }
       });
     });
 
     container.querySelectorAll("[data-set-tf-key]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         const q = (review.true_false || []).find((x) => x.id === btn.dataset.setTfKey);
         if (!q) return;
-        const st = (q.statements || []).find((s) => s.key === btn.dataset.stmtKey);
-        if (!st) return;
-        st.answer = btn.dataset.tfVal === "true";
-        q.answer_key_ready = (q.statements || []).every((s) => s.answer !== null && s.answer !== undefined);
-        saveTopicKeysToServer(`Đã lưu đáp án ý ${st.key})`);
+        const nextStmts = (q.statements || []).map((s) =>
+          s.key === btn.dataset.stmtKey ? { ...s, answer: btn.dataset.tfVal === "true" } : { ...s }
+        );
+        try {
+          await saveSingleQuestionToServer(
+            "true_false",
+            q.id,
+            { statements: nextStmts },
+            `Đã lưu đáp án ý ${btn.dataset.stmtKey})`
+          );
+        } catch (err) {
+          showToast(err.message, "error");
+        }
       });
     });
 
     container.querySelectorAll("[data-save-sa-key]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         const q = (review.short_answer || []).find((x) => x.id === btn.dataset.saveSaKey);
         const inp = container.querySelector(`[data-sa-key-input="${btn.dataset.saveSaKey}"]`);
         if (!q || !inp) return;
         const parts = inp.value
           .split(/[;|]/)
-          .map((s) => sanitizeShortAnswerInput(s.trim()))
+          .map((s) => s.trim())
           .filter(Boolean);
-        q.accepted_answers = parts;
-        q.answer_key_ready = parts.length > 0;
-        saveTopicKeysToServer("Đã lưu đáp án trả lời ngắn");
+        try {
+          await saveSingleQuestionToServer(
+            "short_answer",
+            q.id,
+            { accepted_answers: parts },
+            "Đã lưu đáp án trả lời ngắn"
+          );
+        } catch (err) {
+          showToast(err.message, "error");
+        }
       });
     });
 
     container.querySelectorAll("[data-set-level-id]").forEach((sel) => {
-      sel.addEventListener("change", () => {
+      sel.addEventListener("change", async () => {
         const kind = sel.dataset.setLevelKind;
         const q = (review[kind] || []).find((x) => x.id === sel.dataset.setLevelId);
         if (!q) return;
-        q.cognitive_level = sel.value;
-        saveTopicKeysToServer(`Đã cập nhật mức độ: ${(LEVEL_MAP[sel.value] || {}).label || sel.value}`);
+        try {
+          await saveSingleQuestionToServer(
+            kind,
+            q.id,
+            { cognitive_level: sel.value },
+            `Đã cập nhật mức độ: ${(LEVEL_MAP[sel.value] || {}).label || sel.value}`
+          );
+        } catch (err) {
+          showToast(err.message, "error");
+        }
       });
     });
 

@@ -298,6 +298,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ content }),
     }),
+  updateReviewQuestion: (topicId, payload) =>
+    apiRequest(`/api/topics/${encodeURIComponent(topicId)}/review-question`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   updateTopicMeta: (id, payload) =>
     apiRequest(`/api/topics/${encodeURIComponent(id)}/meta`, {
       method: "PUT",
