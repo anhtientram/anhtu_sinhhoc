@@ -1,0 +1,827 @@
+/* ==========================================================================
+   GLOBAL UI STANDARD — SINH HỌC 12 · HỆ THỐNG GIẢNG DẠY & ÔN TẬP
+   Chuẩn hóa đồng bộ toàn bộ ứng dụng:
+   Typography · Spacing · Alignment · Components · Modules · Responsive
+   Bảo toàn 100% nghiệp vụ, dữ liệu và bản sắc riêng của từng phân hệ.
+   ========================================================================== */
+
+/* ---------- 1. GLOBAL TYPOGRAPHY, AXIS ALIGNMENT & READING RHYTHM ---------- */
+html {
+  scroll-behavior: smooth;
+  text-size-adjust: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--lh-base);
+  color: var(--text);
+  text-rendering: optimizeLegibility;
+}
+
+/* Chuẩn hóa phân cấp tiêu đề toàn hệ thống (không ảnh hưởng banner nền tối) */
+h1, h2, h3, h4 {
+  font-family: var(--font-sans);
+  letter-spacing: -0.015em;
+  line-height: var(--lh-snug);
+}
+
+.card-title,
+.hb-sec-title,
+.pd-section-card h3,
+.modal-header h3,
+.analytics-modal-head h3 {
+  font-size: var(--text-md);
+  font-weight: var(--fw-extrabold);
+  color: var(--text);
+  line-height: var(--lh-snug);
+  letter-spacing: -0.012em;
+}
+
+.page-header:not(.has-banner) h1,
+.mock-hero-title {
+  font-size: clamp(1.2rem, 1.9vw, 1.44rem);
+  font-weight: var(--fw-extrabold);
+  color: var(--text);
+  line-height: var(--lh-tight);
+  letter-spacing: -0.018em;
+}
+
+.page-header:not(.has-banner) p,
+.mock-hero-sub {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: var(--lh-base);
+}
+
+/* Số liệu, điểm số, bộ đếm & bảng dữ liệu dùng chữ số thẳng hàng (tabular-nums) */
+.stat-value,
+.pd-kpi-pct,
+.hb-kpi-val,
+.hb-hero-stat strong,
+.mock-score-big,
+.mock-rubric-score,
+.mock-clock-val,
+.ks-stat-box strong,
+.rev-brief-item strong,
+.rev-brief-stat strong,
+.data-table,
+.rt-table,
+.antd-pagination {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Chống tràn chữ dài / công thức / đường dẫn trong mọi thẻ nội dung */
+.card,
+.question-card,
+.mock-q-card,
+.prose-article,
+.modal-body,
+.analytics-modal-body {
+  overflow-wrap: break-word;
+}
+
+/* ---------- 2. UNIFIED INTERACTIVE CONTROLS (BUTTONS · INPUTS · SELECTS · FOCUS) ---------- */
+.btn,
+.form-control,
+select.form-control,
+textarea.form-control {
+  font-family: var(--font-sans);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard),
+    transform var(--dur-fast) var(--ease-standard);
+}
+
+/* Đồng bộ chiều cao trục ngang giữa Button và Input/Select ở cả 3 kích thước */
+.btn {
+  min-height: var(--control-h);
+  padding: 6px 15px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+}
+
+.btn-sm {
+  min-height: var(--control-h-sm);
+  padding: 4px 12px;
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.btn-lg {
+  min-height: var(--control-h-lg);
+  padding: 8px 22px;
+  border-radius: 10px;
+  font-size: var(--text-base);
+  font-weight: var(--fw-bold);
+}
+
+.btn-primary {
+  box-shadow: 0 2px 6px rgba(16, 124, 120, 0.20);
+}
+
+.btn-primary:hover:not(:disabled) {
+  box-shadow: 0 4px 12px rgba(16, 124, 120, 0.28);
+  transform: translateY(-1px);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.form-group {
+  margin-bottom: var(--space-4);
+}
+
+.form-group label {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: var(--fw-bold);
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+  line-height: 1.35;
+}
+
+.form-control:not(.ex-table-input):not(.mock-geno-mini-inp):not(.mock-geno-mini-sel) {
+  min-height: var(--control-h);
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.form-control-sm:not(.ex-table-input):not(.mock-geno-mini-inp):not(.mock-geno-mini-sel) {
+  min-height: var(--control-h-sm);
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+}
+
+textarea.form-control {
+  min-height: 84px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.form-control:hover:not(:disabled):not(:focus) {
+  border-color: #9BBDB4;
+}
+
+.form-control:focus {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+.form-control:disabled {
+  background-color: var(--surface-subtle);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+/* Chuẩn hóa Focus Visible đồng bộ toàn ứng dụng (hỗ trợ bàn phím & khả năng tiếp cận) */
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ---------- 3. UNIFIED SURFACES, CARDS, KPI TILES & EMPTY STATES ---------- */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--card-pad);
+  box-shadow: var(--shadow-xs);
+}
+
+.stat-card,
+.pd-kpi-card,
+.hb-kpi-tile,
+.analytics-topic-box,
+.ex-block-card,
+.sim-box {
+  border-color: var(--border);
+  box-shadow: var(--shadow-xs);
+}
+
+.stat-card {
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.stat-card:hover {
+  border-color: var(--primary-border);
+  box-shadow: var(--shadow-sm);
+}
+
+.stat-label {
+  font-size: var(--text-xs);
+  font-weight: var(--fw-bold);
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+}
+
+.stat-value {
+  font-size: 1.55rem;
+  font-weight: var(--fw-extrabold);
+  color: var(--text);
+  line-height: var(--lh-tight);
+}
+
+.mock-hero-card {
+  border-radius: var(--radius-lg);
+  padding: var(--card-pad);
+  border-color: var(--primary-border);
+  box-shadow: var(--shadow-xs);
+}
+
+.mock-exam-card {
+  border-radius: var(--radius-lg);
+  border-color: var(--border);
+  box-shadow: var(--shadow-xs);
+}
+
+.mock-exam-card:hover {
+  box-shadow: var(--shadow-md);
+}
+
+.empty-state {
+  border-radius: var(--radius-lg);
+  border: 1.5px dashed var(--border-strong);
+  background: var(--surface);
+  padding: 36px 24px;
+}
+
+/* Đồng bộ pill / badge căn trục giữa tuyệt đối */
+.pill,
+.badge {
+  line-height: 1.3;
+  vertical-align: middle;
+}
+
+/* ---------- 4. UNIFIED NAVIGATION, TABS, SEGMENTED CONTROLS & FILTER BARS ---------- */
+.filter-bar,
+.rt-toolbar,
+.rt-card-head,
+.hb-lb-controls,
+.yt-toolbar,
+.ex-master-toolbar,
+.staff-review-switcher {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.filter-bar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  box-shadow: var(--shadow-xs);
+}
+
+.rt-card-head {
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+
+.admin-subpills {
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  gap: 6px;
+}
+
+.admin-subpill {
+  min-height: 34px;
+  padding: 5px 13px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-bold);
+  color: var(--text-secondary);
+}
+
+.admin-subpill.active {
+  background: var(--brand-navy);
+  border-color: var(--brand-navy);
+  color: #FFFFFF;
+  box-shadow: 0 3px 10px rgba(11, 37, 43, 0.18);
+}
+
+.admin-nav-tab {
+  border-radius: var(--radius);
+  border-color: var(--border);
+  box-shadow: var(--shadow-xs);
+}
+
+.segmented:not(.bio-mode-segmented) {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.segmented:not(.bio-mode-segmented) .seg-btn {
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: 7px;
+  font-size: var(--text-xs);
+  font-weight: var(--fw-bold);
+}
+
+.lesson-tabs-bar {
+  gap: 8px;
+  margin-bottom: var(--space-4);
+}
+
+.lesson-pill-tab {
+  min-height: 34px;
+  padding: 5px 13px;
+  border-radius: 9px;
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.quiz-mode-strip {
+  gap: 12px;
+  margin-bottom: var(--space-4);
+}
+
+.quiz-mode-tab {
+  border-radius: var(--radius);
+  border: 1.5px solid var(--border);
+  padding: 13px 15px;
+  box-shadow: var(--shadow-xs);
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard),
+    transform var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.quiz-mode-tab:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.quiz-mode-tab.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: 0 4px 12px rgba(16, 124, 120, 0.12);
+}
+
+.hb-sort-tabs {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px;
+}
+
+/* ---------- 5. UNIFIED DATA TABLES & LISTS (ALL MODULES) ---------- */
+.data-table-wrap,
+.rt-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.data-table th,
+.rt-table thead th {
+  background: #F2F8F6;
+  color: #1D3E44;
+  border-bottom: 1.5px solid var(--border);
+  font-weight: var(--fw-bold);
+}
+
+.data-table td,
+.rt-table tbody td {
+  border-bottom: 1px solid #EEF5F2;
+  color: var(--text-secondary);
+}
+
+.data-table tbody tr:hover td,
+.rt-table tbody tr:hover td {
+  background-color: var(--surface-subtle);
+}
+
+.rt-primary,
+.rt-primary-link {
+  color: var(--text);
+}
+
+.rt-sub {
+  color: var(--text-muted);
+}
+
+/* ---------- 6. UNIFIED QUESTION, ANSWER, EXPLANATION & EXAM SURFACES ---------- */
+.question-card,
+.mock-q-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  margin-bottom: var(--space-4);
+  box-shadow: var(--shadow-xs);
+}
+
+.q-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.q-stem {
+  font-size: var(--text-base);
+  line-height: 1.62;
+  color: var(--text);
+}
+
+.option-btn {
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  font-size: var(--text-sm);
+  line-height: 1.52;
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.option-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--surface-subtle);
+}
+
+.tf-row {
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  gap: 12px;
+}
+
+.tf-choice {
+  min-height: 30px;
+  padding: 4px 13px;
+  border-radius: 7px;
+  transition: all var(--dur-fast) var(--ease-standard);
+}
+
+.explanation-box,
+.admin-expl-box,
+.sa-admin-key-box {
+  border-radius: 10px;
+  line-height: 1.58;
+}
+
+/* Căn đúng độ dính dưới topbar 58px cho các thanh đồng hồ & công cụ làm bài */
+.mock-sticky-clock-bar,
+.rev-sticky-bar,
+.mock-geno-toolbar {
+  top: var(--topbar-h);
+}
+
+/* ---------- 7. UNIFIED MODALS, DIALOGS, POPUPS & TOAST NOTIFICATIONS ---------- */
+.modal-backdrop,
+.analytics-modal-backdrop {
+  background: var(--backdrop-scrim);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  padding: var(--space-4);
+}
+
+.modal-dialog,
+.analytics-modal-box {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  background: var(--surface);
+  color: var(--text);
+  animation: modalDialogPop var(--dur-base) var(--ease-standard);
+}
+
+@keyframes modalDialogPop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-header,
+.analytics-modal-head {
+  padding: 16px 20px;
+  background: linear-gradient(135deg, #F3FBF8 0%, #FFFFFF 100%);
+  border-bottom: 1px solid var(--border);
+  align-items: center;
+}
+
+.modal-body,
+.analytics-modal-body {
+  padding: 18px 20px;
+}
+
+.modal-footer {
+  padding: 13px 20px;
+  background: var(--surface-subtle);
+  border-top: 1px solid var(--border);
+  gap: 10px;
+}
+
+.toast-container {
+  z-index: var(--z-toast);
+  gap: 8px;
+}
+
+.toast {
+  background: var(--brand-navy);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius);
+  padding: 11px 16px;
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semibold);
+  line-height: 1.45;
+  max-width: min(390px, calc(100vw - 24px));
+  box-shadow: var(--shadow-md);
+}
+
+.toast.success {
+  background: var(--brand-teal);
+}
+
+.toast.error {
+  background: var(--red);
+}
+
+/* ---------- 8. UNIFIED DASHBOARD, PROFILE & FORM LAYOUTS ---------- */
+.workspace-main,
+.center-content-wrap,
+.pd-root,
+.hb-wrap,
+.rev-questions-col,
+.mock-exam-layout > * {
+  min-width: 0;
+}
+
+.pd-root,
+.hb-wrap {
+  gap: var(--section-gap);
+}
+
+.pd-section-card {
+  padding: var(--card-pad);
+}
+
+.pd-kpi-card {
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+}
+
+.mock-exams-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+}
+
+/* Chống tràn media/chart/code bên trong card */
+.card svg,
+.card canvas,
+.card iframe,
+.prose-article img {
+  max-width: 100%;
+}
+
+.prose-article pre,
+.card pre {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+}
+
+/* ---------- 9. GLOBAL RESPONSIVE HARDENING (TABLET · MOBILE · SMALL PHONE) ---------- */
+@media (max-width: 1024px) {
+  .pd-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pd-two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .ks-stats-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .rev-setup-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .rev-level-bars,
+  .hb-progress-sync-grid,
+  .mock-upload-guide-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .filter-bar select.form-control,
+  .rt-toolbar select.form-control,
+  .hb-lb-filters select.form-control {
+    min-width: 0 !important;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 680px) {
+  :root {
+    --topbar-h: 54px;
+    --card-pad: 16px 15px;
+    --section-gap: 14px;
+  }
+
+  .card {
+    padding: var(--card-pad);
+    border-radius: 14px;
+  }
+
+  .question-card,
+  .mock-q-card {
+    padding: 15px 14px;
+    border-radius: 14px;
+  }
+
+  .pd-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ks-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hb-lb-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .hb-sort-tabs {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .hb-sort-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .hb-sort-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .hb-lb-filters {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .hb-lb-filters select.form-control {
+    width: 100% !important;
+  }
+
+  .filter-bar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .rt-card-head {
+    align-items: flex-start;
+  }
+
+  .rt-toolbar {
+    width: 100%;
+  }
+
+  .rt-toolbar > .form-control,
+  .rt-toolbar > select {
+    flex: 1 1 140px;
+  }
+
+  /* Cảm ứng thoải mái trên di động */
+  .btn,
+  .form-control:not(.ex-table-input):not(.mock-geno-mini-inp):not(.mock-geno-mini-sel) {
+    min-height: 40px;
+  }
+
+  .btn-sm,
+  .form-control-sm:not(.ex-table-input):not(.mock-geno-mini-inp):not(.mock-geno-mini-sel) {
+    min-height: 36px;
+  }
+
+  /* Modal & Dialog tối ưu màn hình nhỏ */
+  .modal-backdrop,
+  .analytics-modal-backdrop {
+    padding: 10px;
+    align-items: flex-end;
+  }
+
+  .modal-backdrop.hb-celeb-backdrop {
+    align-items: center;
+  }
+
+  .modal-dialog,
+  .analytics-modal-box {
+    max-height: 92dvh;
+    border-radius: 16px 16px 12px 12px;
+  }
+
+  .modal-header,
+  .analytics-modal-head,
+  .modal-body,
+  .analytics-modal-body,
+  .modal-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .modal-footer {
+    flex-wrap: wrap;
+  }
+
+  .modal-footer .btn {
+    flex: 1 1 auto;
+  }
+
+  /* Toast gọn gàng trên màn hình điện thoại */
+  .toast-container {
+    left: 12px;
+    right: 12px;
+    bottom: 14px;
+    align-items: center;
+  }
+
+  .toast {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .mock-hero-card,
+  .mock-result-hero {
+    padding: 16px 15px;
+  }
+}
+
+@media (max-width: 420px) {
+  .hb-lb-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .mock-exam-meta-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hb-me-kpis {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .modal-dialog,
+  .analytics-modal-box {
+    animation: none;
+  }
+}
