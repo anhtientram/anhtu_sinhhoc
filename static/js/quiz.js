@@ -6,7 +6,7 @@
 
 import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./api.js";
 import { escapeHtml, formatBioHtml } from "./format.js";
-import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v18";
+import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v19";
 
 const LEVEL_MAP = {
   nhan_biet: { label: "Nhận biết", cls: "pill-muted" },
@@ -123,19 +123,20 @@ function renderQuestionMedia(q) {
 
 export function mountQuizSection(container, topic, user, showToast, opts = {}) {
   const canEditKeys = Boolean(opts.canEditKeys);
+  const teacherBankOnly = Boolean(opts.teacherBankOnly);
   const onTopicUpdated = opts.onTopicUpdated || (() => { });
   const review = topic.review || { mcq: [], true_false: [], short_answer: [] };
   const lessons = topic.lessons || [];
 
   let activeMode = "mcq";
   let lessonFilter = "all";
-  let batchLimit = 20;
+  let batchLimit = teacherBankOnly ? 50 : 20;
   let answers = { mcq: {}, true_false: {}, short_answer: {} };
   let submitted = false;
   let resultSummary = null;
   let startTime = Date.now();
   let recentAttempts = [];
-  let keyEditMode = false;
+  let keyEditMode = teacherBankOnly;
   let shuffleCount = 0;
   let submittingQuiz = false;
   let currentSubmissionUid = `qsub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -180,6 +181,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
   }
 
   async function loadAttempts(force = false) {
+    if (teacherBankOnly || user?.role === "teacher") return;
     if (!force) {
       const cached = clientCache.getAttempts(topic.id);
       if (cached) {
@@ -1302,7 +1304,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
             <option value="0" ${batchLimit === 0 ? "selected" : ""}>Tất cả</option>
           </select>
         </div>
-        <button type="button" class="btn btn-soft btn-sm" id="quiz-reset-btn">Làm mới câu hỏi</button>
+        ${!teacherBankOnly ? `<button type="button" class="btn btn-soft btn-sm" id="quiz-reset-btn">Làm mới câu hỏi</button>` : `<span class="pill pill-primary">🛠 Quản lý ngân hàng câu hỏi (Giáo viên)</span>`}
         <div class="sticky-subnav-quick" aria-label="Chuyển nhanh mục học">
           <button type="button" class="sticky-qtab" data-quick-tab="theory" title="1. Lý thuyết">LT</button>
           <button type="button" class="sticky-qtab" data-quick-tab="knowledge" title="2. Hệ thống kiến thức">KT</button>
@@ -1352,7 +1354,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
         ${activeMode === "short_answer" || activeMode === "combined" ? renderShortAnswerList(lists.short_answer) : ""}
       </div>
 
-      ${!submitted
+      ${!submitted && !teacherBankOnly
         ? `
             <div style="display:flex;justify-content:flex-end;gap:10px;margin:20px 0 28px;">
               <button type="button" class="btn btn-primary btn-lg" id="quiz-submit-btn">Nộp bài &amp; Chấm điểm</button>

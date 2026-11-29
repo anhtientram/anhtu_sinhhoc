@@ -1192,32 +1192,34 @@ def submit_review_session(
         },
     }
 
-    cur = conn.execute(
-        """
-        INSERT INTO quiz_attempts
-        (user_id, topic_id, quiz_type, score, max_score, correct_count, total_questions, duration_seconds, answers_json, submitted_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            user_id,
-            row["topic_id"],
-            row["quiz_type"],
-            final_score,
-            final_max,
-            correct_units,
-            total_units,
-            dur_sec,
-            json.dumps(attempt_answers_payload, ensure_ascii=False),
-            ts,
-        ),
-    )
-    attempt_id = cur.lastrowid
-
-    # Đồng bộ Bảng Vinh Danh (chỉ cho tài khoản học sinh)
+    # Chỉ lưu vào quiz_attempts & đồng bộ Bảng Vinh Danh đối với tài khoản HỌC SINH (admin kiểm tra hệ thống KHÔNG sinh thành tích học sinh)
+    u_row = conn.execute("SELECT role FROM users WHERE id = ?", (user_id,)).fetchone()
+    is_student = bool(u_row and u_row["role"] == "student")
+    attempt_id = None
     honor_checkin = None
     awarded_badge = None
-    u_row = conn.execute("SELECT role FROM users WHERE id = ?", (user_id,)).fetchone()
-    if u_row and u_row["role"] == "student":
+
+    if is_student:
+        cur = conn.execute(
+            """
+            INSERT INTO quiz_attempts
+            (user_id, topic_id, quiz_type, score, max_score, correct_count, total_questions, duration_seconds, answers_json, submitted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                row["topic_id"],
+                row["quiz_type"],
+                final_score,
+                final_max,
+                correct_units,
+                total_units,
+                dur_sec,
+                json.dumps(attempt_answers_payload, ensure_ascii=False),
+                ts,
+            ),
+        )
+        attempt_id = cur.lastrowid
         try:
             honor_checkin = record_daily_learning_activity(conn, user_id, source="quiz_submit")
         except Exception:

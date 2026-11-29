@@ -23,14 +23,14 @@ import {
   hydrateExerciseState,
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
-} from "./interactive_blocks.js?v=20261129-v18";
-import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v18";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v18";
-import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v18";
-import { mountQuizSection } from "./quiz.js?v=20261129-v18";
-import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261129-v18";
-import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v18";
-import { mountTeacherDashboard } from "./teacher.js?v=20261129-v18";
+} from "./interactive_blocks.js?v=20261129-v19";
+import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v19";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v19";
+import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v19";
+import { mountQuizSection } from "./quiz.js?v=20261129-v19";
+import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261129-v19";
+import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v19";
+import { mountTeacherDashboard } from "./teacher.js?v=20261129-v19";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");
@@ -111,11 +111,18 @@ function isStaffRole(role) {
 function applyRouteGuardForUser(route, user) {
   if (!route) return route;
   const guarded = { ...route };
-  if (!isStaffRole(user?.role) && guarded.activeTab === "teacher") {
+  const role = user?.role || "";
+  if (!isStaffRole(role) && guarded.activeTab === "teacher") {
+    guarded.activeTab = "theory";
+  }
+  if (role === "teacher" && guarded.activeTab === "my_progress") {
+    guarded.activeTab = "teacher";
+  }
+  if (role === "admin" && guarded.activeTab === "my_progress") {
     guarded.activeTab = "theory";
   }
   if (
-    user?.role !== "admin" &&
+    role !== "admin" &&
     guarded.activeTab === "teacher" &&
     (guarded.teacherSubtab === "content" || guarded.teacherSubtab === "pw_alerts")
   ) {
@@ -401,6 +408,13 @@ async function switchTopicSmoothly(targetId, preferredLessonId = "", skipUrlSync
 }
 
 async function loadMyProgressAndSessions() {
+  if (state.user?.role !== "student") {
+    state.completedLessonIds = new Set();
+    state.theorySectionsByLesson = {};
+    state.mySessions = [];
+    clearExerciseState();
+    return;
+  }
   try {
     const [progRes, sessRes, draftsRes] = await Promise.all([
       api.myProgress(),
@@ -731,6 +745,10 @@ async function enterAuthenticatedApp() {
       subtab: state.teacherSubtab,
       contentSubMode: state.teacherContentSubMode,
     });
+  } else if (state.user.role === "teacher") {
+    // Giáo viên sau khi đăng nhập tự động mở giao diện Quản lý dành riêng cho Giáo viên
+    state.activeTab = "teacher";
+    state.teacherSubtab = "members";
   }
 
   await loadTopicsAndActive(
@@ -766,14 +784,15 @@ function cleanupStickyObservers() {
 }
 
 function renderQuickTabsMiniHtml(activeTab) {
+  const isStudent = state.user?.role === "student";
   return `
     <div class="sticky-subnav-quick" aria-label="Chuyển nhanh mục học">
       <button type="button" class="sticky-qtab ${activeTab === "theory" ? "active" : ""}" data-quick-tab="theory" title="1. Lý thuyết">LT</button>
       <button type="button" class="sticky-qtab ${activeTab === "knowledge" ? "active" : ""}" data-quick-tab="knowledge" title="2. Hệ thống kiến thức">KT</button>
-      <button type="button" class="sticky-qtab ${activeTab === "review" ? "active" : ""}" data-quick-tab="review" title="3. Hệ thống ôn tập">Ôn tập</button>
+      <button type="button" class="sticky-qtab ${activeTab === "review" ? "active" : ""}" data-quick-tab="review" title="3. Hệ thống ôn tập">${state.user?.role === "teacher" ? "Ngân hàng" : "Ôn tập"}</button>
       <button type="button" class="sticky-qtab ${activeTab === "mock_exam" ? "active" : ""}" data-quick-tab="mock_exam" title="Thi thử TN THPT">Thi thử</button>
       <button type="button" class="sticky-qtab ${activeTab === "honor_board" ? "active" : ""}" data-quick-tab="honor_board" title="Bảng Vinh Danh Học Sinh">🏆 Vinh danh</button>
-      <button type="button" class="sticky-qtab ${activeTab === "my_progress" ? "active" : ""}" data-quick-tab="my_progress" title="Tiến độ học tập của tôi">📊 Tiến độ</button>
+      ${isStudent ? `<button type="button" class="sticky-qtab ${activeTab === "my_progress" ? "active" : ""}" data-quick-tab="my_progress" title="Tiến độ học tập của tôi">📊 Tiến độ</button>` : ""}
       <button type="button" class="sticky-qtab sticky-qtab-top" data-scroll-top title="Lên đầu trang">↑</button>
     </div>
   `;
@@ -1004,10 +1023,10 @@ function renderMainShell() {
           <nav class="drawer-nav">
             <button class="drawer-item ${state.activeTab === "theory" ? "active" : ""}" data-drawer-tab="theory">${ICONS.book}<span>1. Lý thuyết &amp; Video YouTube</span></button>
             <button class="drawer-item ${state.activeTab === "knowledge" ? "active" : ""}" data-drawer-tab="knowledge">${ICONS.layers}<span>2. Hệ thống kiến thức</span></button>
-            <button class="drawer-item ${state.activeTab === "review" ? "active" : ""}" data-drawer-tab="review">${ICONS.checkSquare}<span>3. Hệ thống ôn tập (3 phần)</span></button>
-            <button class="drawer-item ${state.activeTab === "mock_exam" ? "active" : ""}" data-drawer-tab="mock_exam">${ICONS.award}<span>Thi thử Tốt nghiệp THPT</span></button>
+            <button class="drawer-item ${state.activeTab === "review" ? "active" : ""}" data-drawer-tab="review">${ICONS.checkSquare}<span>${user.role === "teacher" ? "3. Ngân hàng câu hỏi & Sửa ĐA" : "3. Hệ thống ôn tập (3 phần)"}</span></button>
+            <button class="drawer-item ${state.activeTab === "mock_exam" ? "active" : ""}" data-drawer-tab="mock_exam">${ICONS.award}<span>${user.role === "teacher" ? "Quản lý Đề thi thử THPT" : "Thi thử Tốt nghiệp THPT"}</span></button>
             <button class="drawer-item ${state.activeTab === "honor_board" ? "active" : ""}" data-drawer-tab="honor_board">${ICONS.trophy}<span>🏆 Bảng Vinh Danh Học Sinh</span></button>
-            <button class="drawer-item ${state.activeTab === "my_progress" ? "active" : ""}" data-drawer-tab="my_progress">${ICONS.barChart}<span>📊 Tiến độ học tập của tôi</span></button>
+            ${user.role === "student" ? `<button class="drawer-item ${state.activeTab === "my_progress" ? "active" : ""}" data-drawer-tab="my_progress">${ICONS.barChart}<span>📊 Tiến độ học tập của tôi</span></button>` : ""}
             ${!effectiveStudentView
       ? `<button class="drawer-item ${state.activeTab === "teacher" ? "active" : ""}" data-drawer-tab="teacher">${ICONS.barChart}<span>${isAdmin ? "Quản trị &amp; Quản lý lớp" : "Quản lý lớp học"}</span></button>`
       : ""
@@ -1057,9 +1076,12 @@ function renderMainShell() {
               <div class="drawer-section">
                 <div class="drawer-section-title">Công cụ ${roleDisplayName(user.role)}</div>
                 <div style="display:flex;flex-direction:column;gap:6px;padding:0 6px;">
-                  <button class="btn btn-sm ${state.teacherPreviewAsStudent ? "btn-primary" : "btn-secondary"}" id="btn-preview-student" style="width:100%;">
-                    ${state.teacherPreviewAsStudent ? "Thoát chế độ Xem như Học sinh" : "Xem giao diện như Học sinh"}
-                  </button>
+                  ${isAdmin
+        ? `<button class="btn btn-sm ${state.teacherPreviewAsStudent ? "btn-primary" : "btn-secondary"}" id="btn-preview-student" style="width:100%;">
+                       ${state.teacherPreviewAsStudent ? "Thoát chế độ Xem như Học sinh" : "Xem giao diện như Học sinh"}
+                     </button>`
+        : ""
+      }
                   <button class="btn btn-sm ${state.presentationMode ? "btn-primary" : "btn-secondary"}" id="btn-presentation" style="width:100%;">
                     ${state.presentationMode ? "Tắt chế độ trình chiếu" : "Bật chế độ trình chiếu lớp"}
                   </button>
@@ -1130,10 +1152,13 @@ function renderMainShell() {
               <span class="topic-color-badge">🏆 XẾP HẠNG · HUY HIỆU</span>
               <span class="topic-color-title">Bảng Vinh Danh Học Sinh</span>
             </button>
-            <button class="topic-color-card topic-theme-progress ${state.activeTab === "my_progress" ? "active" : ""}" data-tab="my_progress">
-              <span class="topic-color-badge">📊 3 PHÂN HỆ · BIỂU ĐỒ</span>
-              <span class="topic-color-title">Tiến độ học tập của tôi</span>
-            </button>
+            ${user.role === "student"
+        ? `<button class="topic-color-card topic-theme-progress ${state.activeTab === "my_progress" ? "active" : ""}" data-tab="my_progress">
+                   <span class="topic-color-badge">📊 3 PHÂN HỆ · BIỂU ĐỒ</span>
+                   <span class="topic-color-title">Tiến độ học tập của tôi</span>
+                 </button>`
+        : ""
+      }
           </div>
 
           <div class="topics-rail-footer">
@@ -1161,17 +1186,20 @@ function renderMainShell() {
                     ${ICONS.layers}<span>2. Hệ thống kiến thức</span>
                   </button>
                   <button class="center-tab-card ctab-review ${state.activeTab === "review" ? "active" : ""}" data-tab="review">
-                    ${ICONS.checkSquare}<span>3. Hệ thống ôn tập</span>
+                    ${ICONS.checkSquare}<span>${user.role === "teacher" ? "3. Ngân hàng câu hỏi" : "3. Hệ thống ôn tập"}</span>
                   </button>
                   <button class="center-tab-card ctab-mock ${state.activeTab === "mock_exam" ? "active" : ""}" data-tab="mock_exam">
-                    ${ICONS.award}<span>Thi thử TN THPT</span>
+                    ${ICONS.award}<span>${user.role === "teacher" ? "Đề thi thử THPT" : "Thi thử TN THPT"}</span>
                   </button>
                   <button class="center-tab-card ctab-honor ${state.activeTab === "honor_board" ? "active" : ""}" data-tab="honor_board">
                     ${ICONS.trophy}<span>🏆 Bảng Vinh Danh</span>
                   </button>
-                  <button class="center-tab-card ctab-progress ${state.activeTab === "my_progress" ? "active" : ""}" data-tab="my_progress">
-                    ${ICONS.barChart}<span>📊 Tiến độ của tôi</span>
-                  </button>
+                  ${user.role === "student"
+        ? `<button class="center-tab-card ctab-progress ${state.activeTab === "my_progress" ? "active" : ""}" data-tab="my_progress">
+                       ${ICONS.barChart}<span>📊 Tiến độ của tôi</span>
+                     </button>`
+        : ""
+      }
                 </nav>
               `
               : ""
@@ -1464,6 +1492,7 @@ function renderTheoryTab(container) {
   state.activeLessonId = activeLesson.id;
   const ytCount = (topic.youtube_videos || []).length;
   const canManageYt = state.user?.role === "admin" && !state.teacherPreviewAsStudent;
+  const isTeacherPreview = state.user?.role === "teacher";
 
   const doneCount = lessons.filter((l) => {
     const lSecs = l.sections || [];
@@ -1483,7 +1512,10 @@ function renderTheoryTab(container) {
         <div class="bio-header-meta">
           <span class="pill pill-primary">${lessons.length} bài lý thuyết</span>
           <span class="pill pill-muted">${ytCount} video YouTube</span>
-          <span class="pill pill-green">Hoàn thành ${doneCount}/${lessons.length} bài</span>
+          ${isTeacherPreview
+      ? `<span class="pill pill-amber">👁 Chế độ Xem trước bài giảng (Giáo viên)</span>`
+      : `<span class="pill pill-green">Hoàn thành ${doneCount}/${lessons.length} bài</span>`
+    }
         </div>
       </div>
       <div class="segmented bio-mode-segmented">
@@ -1550,13 +1582,16 @@ function renderTheoryTab(container) {
         ? renderDocumentBlocks(sec.blocks, false)
         : `<ul style="margin:0;padding-left:20px;color:var(--text-secondary);">${(sec.points || []).map((pt) => `<li>${formatBioHtml(pt)}</li>`).join("")}</ul>`;
       return `
-        <section class="theory-section ${isYccd ? "yccd-box" : ""} ${isSecChecked ? "is-sec-done" : ""}" data-section-key="${secKey}" data-section-heading="${escapeHtml(secHeading)}">
+        <section class="theory-section ${isYccd ? "yccd-box" : ""} ${!isTeacherPreview && isSecChecked ? "is-sec-done" : ""}" data-section-key="${secKey}" data-section-heading="${escapeHtml(secHeading)}">
           <div class="theory-sec-head">
             <h3>${formatBioHtml(sec.heading)}</h3>
-            <button type="button" class="theory-chk-btn ${isSecChecked ? "is-checked" : ""}" data-toggle-theory-sec="${secKey}" data-sec-heading="${escapeHtml(secHeading)}" aria-pressed="${isSecChecked}" title="${isSecChecked ? "Nhấn để bỏ đánh dấu đã học đề mục này" : "Nhấn để đánh dấu đã hoàn thành đề mục này"}">
-              <span class="theory-chk-box">${isSecChecked ? "✓" : ""}</span>
-              <span>${isSecChecked ? "Đã học" : "Đánh dấu đã học"}</span>
-            </button>
+            ${!isTeacherPreview
+        ? `<button type="button" class="theory-chk-btn ${isSecChecked ? "is-checked" : ""}" data-toggle-theory-sec="${secKey}" data-sec-heading="${escapeHtml(secHeading)}" aria-pressed="${isSecChecked}" title="${isSecChecked ? "Nhấn để bỏ đánh dấu đã học đề mục này" : "Nhấn để đánh dấu đã hoàn thành đề mục này"}">
+                   <span class="theory-chk-box">${isSecChecked ? "✓" : ""}</span>
+                   <span>${isSecChecked ? "Đã học" : "Đánh dấu đã học"}</span>
+                 </button>`
+        : ""
+      }
           </div>
           ${secBlocksHtml}
         </section>
@@ -1587,44 +1622,52 @@ function renderTheoryTab(container) {
       ${renderQuickTabsMiniHtml("theory")}
     </div>
 
-    <article class="card prose-article">
+    <article class="card prose-article ${isTeacherPreview ? "is-teacher-preview" : ""}">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border);">
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span class="pill pill-primary">${escapeHtml(activeLesson.number)}</span>
-            <span id="theory-lesson-status-pill">${lessonStatusBadge}</span>
+            ${isTeacherPreview ? `<span class="pill pill-amber">👁 Xem trước bài giảng (Giáo viên)</span>` : `<span id="theory-lesson-status-pill">${lessonStatusBadge}</span>`}
           </div>
           <h2 style="margin:6px 0 0;font-size:1.25rem;font-weight:700;">${formatBioHtml(activeLesson.title)}</h2>
         </div>
-        <button class="btn btn-sm ${isDone ? "btn-soft" : "btn-primary"}" id="btn-mark-lesson">
-          ${isDone ? "✓ Đã hoàn thành cả bài (Nhấn để bỏ)" : "☑ Đánh dấu hoàn thành cả bài"}
-        </button>
-      </div>
-
-      <!-- Thẻ Tiến độ riêng biệt: Lý thuyết vs Bài tập vận dụng trong bài -->
-      <div class="lesson-prog-card" id="theory-lesson-prog-card">
-        <div class="lesson-prog-item">
-          <div class="lesson-prog-head">
-            <span class="lesson-prog-lbl">📘 Tiến độ Lý thuyết (đánh dấu từng đề mục)</span>
-            <strong id="theory-sec-progress-text">${checkedSectionsCount}/${totalSections} đề mục (${theoryPct}%)</strong>
-          </div>
-          <div class="progress-bar-track"><div class="progress-bar-fill" id="theory-sec-progress-bar" style="width:${Math.min(100, theoryPct)}%;"></div></div>
-        </div>
-        ${exSum.totalItems > 0
-      ? `
-          <div class="lesson-prog-item">
-            <div class="lesson-prog-head">
-              <span class="lesson-prog-lbl">✍️ Tiến độ Bài tập trong bài</span>
-              <strong id="theory-ex-progress-text">${exSum.answeredItems}/${exSum.totalItems} câu (${exSum.completionPct}%) · Tỉ lệ đúng: ${exSum.accuracyPct !== null ? `${exSum.accuracyPct}%` : "Chưa chấm"}</strong>
-            </div>
-            <div class="progress-bar-track"><div class="progress-bar-fill fill-blue" id="theory-ex-progress-bar" style="width:${Math.min(100, exSum.completionPct)}%;"></div></div>
-          </div>
-        `
+        ${!isTeacherPreview
+      ? `<button class="btn btn-sm ${isDone ? "btn-soft" : "btn-primary"}" id="btn-mark-lesson">
+                 ${isDone ? "✓ Đã hoàn thành cả bài (Nhấn để bỏ)" : "☑ Đánh dấu hoàn thành cả bài"}
+               </button>`
       : ""
     }
       </div>
 
-      ${renderInteractiveToolbar(lessonInteractiveIds, `bài ${activeLesson.number}`)}
+      ${!isTeacherPreview
+      ? `
+            <!-- Thẻ Tiến độ riêng biệt: Lý thuyết vs Bài tập vận dụng trong bài -->
+            <div class="lesson-prog-card" id="theory-lesson-prog-card">
+              <div class="lesson-prog-item">
+                <div class="lesson-prog-head">
+                  <span class="lesson-prog-lbl">📘 Tiến độ Lý thuyết (đánh dấu từng đề mục)</span>
+                  <strong id="theory-sec-progress-text">${checkedSectionsCount}/${totalSections} đề mục (${theoryPct}%)</strong>
+                </div>
+                <div class="progress-bar-track"><div class="progress-bar-fill" id="theory-sec-progress-bar" style="width:${Math.min(100, theoryPct)}%;"></div></div>
+              </div>
+              ${exSum.totalItems > 0
+        ? `
+                <div class="lesson-prog-item">
+                  <div class="lesson-prog-head">
+                    <span class="lesson-prog-lbl">✍️ Tiến độ Bài tập trong bài</span>
+                    <strong id="theory-ex-progress-text">${exSum.answeredItems}/${exSum.totalItems} câu (${exSum.completionPct}%) · Tỉ lệ đúng: ${exSum.accuracyPct !== null ? `${exSum.accuracyPct}%` : "Chưa chấm"}</strong>
+                  </div>
+                  <div class="progress-bar-track"><div class="progress-bar-fill fill-blue" id="theory-ex-progress-bar" style="width:${Math.min(100, exSum.completionPct)}%;"></div></div>
+                </div>
+              `
+        : ""
+      }
+            </div>
+
+            ${renderInteractiveToolbar(lessonInteractiveIds, `bài ${activeLesson.number}`)}
+          `
+      : ""
+    }
 
       ${sectionsHtml}
 
@@ -1632,7 +1675,7 @@ function renderTheoryTab(container) {
 
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:24px;padding-top:16px;border-top:1px solid var(--border);flex-wrap:wrap;gap:10px;">
         <button class="btn btn-secondary btn-sm" id="btn-open-yt-from-lesson">Xem Video YouTube của chủ đề</button>
-        <button class="btn btn-primary btn-sm" id="btn-goto-review-from-lesson">Chuyển sang Hệ thống ôn tập →</button>
+        <button class="btn btn-primary btn-sm" id="btn-goto-review-from-lesson">${isTeacherPreview ? "Mở Ngân hàng câu hỏi →" : "Chuyển sang Hệ thống ôn tập →"}</button>
       </div>
     </article>
   `;
@@ -1648,14 +1691,16 @@ function renderTheoryTab(container) {
     }
   };
 
-  bindInteractiveExerciseEvents(bodyEl, lessonInteractiveIds, () => renderTheoryTab(container), {
-    topicId: topic.id,
-    sourceTab: "theory",
-    scopeKey: activeLesson.id,
-    lessonLabel: `${activeLesson.number}: ${activeLesson.title}`,
-    showToast,
-    onStatsChanged: updateTheoryExerciseStatsDom,
-  });
+  if (!isTeacherPreview) {
+    bindInteractiveExerciseEvents(bodyEl, lessonInteractiveIds, () => renderTheoryTab(container), {
+      topicId: topic.id,
+      sourceTab: "theory",
+      scopeKey: activeLesson.id,
+      lessonLabel: `${activeLesson.number}: ${activeLesson.title}`,
+      showToast,
+      onStatsChanged: updateTheoryExerciseStatsDom,
+    });
+  }
 
   // Đánh dấu / bỏ đánh dấu từng đề mục lý thuyết độc lập (lưu ngay về máy chủ)
   bodyEl.querySelectorAll("[data-toggle-theory-sec]").forEach((btn) => {
@@ -1850,7 +1895,8 @@ function renderKnowledgeTab(container) {
     if (ksMode === "source" && units.length) {
       const unit = units[activeUnitIdx] || units[0];
       const unitInteractiveIds = collectInteractiveUnitIds(unit.blocks || []);
-      const renderedBlocksHtml = renderDocumentBlocks(unit.blocks, true);
+      const isTeacherKsPreview = state.user?.role === "teacher";
+      const renderedBlocksHtml = renderDocumentBlocks(unit.blocks, !isTeacherKsPreview);
       const ksSum = getLessonExerciseSummary(unitInteractiveIds);
 
       const renderKsStatsHtml = (sum) => `
@@ -1890,29 +1936,33 @@ function renderKnowledgeTab(container) {
           ${renderQuickTabsMiniHtml("knowledge")}
         </div>
 
-        <article class="card prose-article prose-article-wide">
+        <article class="card prose-article prose-article-wide ${isTeacherKsPreview ? "is-teacher-preview" : ""}">
           <div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border);">
-            <span class="pill pill-primary">${escapeHtml(unit.lesson_number)}</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="pill pill-primary">${escapeHtml(unit.lesson_number)}</span>
+              ${isTeacherKsPreview ? `<span class="pill pill-amber">👁 Chế độ Xem trước Phiếu kiến thức (Giáo viên)</span>` : ""}
+            </div>
             <h2 style="margin:6px 0 4px;font-size:1.2rem;">${formatBioHtml(unit.lesson_title)}</h2>
-            <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">Học sinh hoàn thành tất cả các ô trả lời để mở khóa <strong>Kiểm tra đáp án</strong> và xem kết quả đúng ngay kế bên.</p>
+            <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">${isTeacherKsPreview ? "Giáo viên xem trước cấu trúc phiếu học tập để phục vụ giảng dạy trên lớp (không làm bài với vai trò học sinh)." : "Học sinh hoàn thành tất cả các ô trả lời để mở khóa <strong>Kiểm tra đáp án</strong> và xem kết quả đúng ngay kế bên."}</p>
           </div>
-          <div class="ks-stats-card" id="ks-stats-card">${renderKsStatsHtml(ksSum)}</div>
-          ${renderInteractiveToolbar(unitInteractiveIds, `phiếu ${unit.lesson_number}`)}
+          ${!isTeacherKsPreview ? `<div class="ks-stats-card" id="ks-stats-card">${renderKsStatsHtml(ksSum)}</div>${renderInteractiveToolbar(unitInteractiveIds, `phiếu ${unit.lesson_number}`)}` : ""}
           ${renderedBlocksHtml}
         </article>
       `;
 
-      bindInteractiveExerciseEvents(bodyEl, unitInteractiveIds, draw, {
-        topicId: topic.id,
-        sourceTab: "knowledge",
-        scopeKey: `ks-${activeUnitIdx}`,
-        lessonLabel: `${unit.lesson_number || ""}: ${unit.lesson_title || ""}`.replace(/^:\s*/, ""),
-        showToast,
-        onStatsChanged: (sum) => {
-          const cardEl = bodyEl.querySelector("#ks-stats-card");
-          if (cardEl && sum) cardEl.innerHTML = renderKsStatsHtml(sum);
-        },
-      });
+      if (!isTeacherKsPreview) {
+        bindInteractiveExerciseEvents(bodyEl, unitInteractiveIds, draw, {
+          topicId: topic.id,
+          sourceTab: "knowledge",
+          scopeKey: `ks-${activeUnitIdx}`,
+          lessonLabel: `${unit.lesson_number || ""}: ${unit.lesson_title || ""}`.replace(/^:\s*/, ""),
+          showToast,
+          onStatsChanged: (sum) => {
+            const cardEl = bodyEl.querySelector("#ks-stats-card");
+            if (cardEl && sum) cardEl.innerHTML = renderKsStatsHtml(sum);
+          },
+        });
+      }
 
       bodyEl.querySelectorAll("[data-ks-unit]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -2058,13 +2108,24 @@ function renderReviewTab(container) {
     }
   };
 
+  // Giáo viên: CHỈ dùng Ngân hàng câu hỏi & Chỉnh sửa đáp án (KHÔNG tham gia làm bài như Học sinh)
+  if (state.user?.role === "teacher") {
+    mountQuizSection(container, topic, state.user, showToast, {
+      canEditKeys: true,
+      teacherBankOnly: true,
+      onOpenHonorBoard: openHonorBoard,
+      onTopicUpdated,
+    });
+    return;
+  }
+
   if (canEditKeys) {
     container.innerHTML = `
       <div class="staff-review-switcher">
-        <span style="font-size:0.82rem;font-weight:700;color:var(--text-secondary);">Chế độ dành cho Quản trị viên / Giáo viên:</span>
+        <span style="font-size:0.82rem;font-weight:700;color:var(--text-secondary);">Chế độ Quản trị viên (không phát sinh thành tích học sinh):</span>
         <div class="segmented">
           <button type="button" class="seg-btn ${state.reviewStaffMode === "edit" ? "active" : ""}" id="btn-staff-rev-edit">🛠 Ngân hàng câu hỏi &amp; Sửa đáp án</button>
-          <button type="button" class="seg-btn ${state.reviewStaffMode === "exam" ? "active" : ""}" id="btn-staff-rev-exam">🎓 Phòng Ôn tập Chuẩn 5:3:2 (Học sinh)</button>
+          <button type="button" class="seg-btn ${state.reviewStaffMode === "exam" ? "active" : ""}" id="btn-staff-rev-exam">🎓 Kiểm tra Phòng Ôn tập 5:3:2</button>
         </div>
       </div>
       <div id="review-mode-mount"></div>
@@ -2194,13 +2255,18 @@ function setupTheorySectionObserver(bodyEl, topic, activeLesson) {
 // ================== TAB 5: HỒ SƠ CÁ NHÂN ==================
 async function renderProfileTab(container) {
   const user = state.user;
-  const [, myReport] = await Promise.all([
-    loadMyProgressAndSessions(),
-    api.myLearningReport().catch(() => null),
-  ]);
-  const totalSec = state.mySessions.reduce((acc, s) => acc + (s.duration_seconds || 0), 0);
+  const isStudent = user?.role === "student";
+  let myReport = null;
+  if (isStudent) {
+    const [, rep] = await Promise.all([
+      loadMyProgressAndSessions(),
+      api.myLearningReport().catch(() => null),
+    ]);
+    myReport = rep;
+  }
+  const totalSec = isStudent ? state.mySessions.reduce((acc, s) => acc + (s.duration_seconds || 0), 0) : 0;
   const colors = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"];
-  const sm = myReport?.summary || null;
+  const sm = isStudent ? (myReport?.summary || null) : null;
 
   const progressSummaryHtml = sm
     ? `
@@ -2271,7 +2337,7 @@ async function renderProfileTab(container) {
 
     ${progressSummaryHtml}
 
-    <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:20px;align-items:start;">
+    <div style="display:grid;grid-template-columns:${isStudent ? "1.1fr 1fr" : "minmax(0, 680px)"};gap:20px;align-items:start;">
       <div class="card">
         <div style="display:flex;align-items:center;gap:14px;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--border);">
           <span class="avatar-circle" style="width:48px;height:48px;font-size:1.05rem;background:${user.avatar_color};">${getInitials(user.full_name)}</span>
@@ -2349,7 +2415,8 @@ async function renderProfileTab(container) {
         </form>
       </div>
 
-      <div class="card">
+      ${isStudent
+      ? `<div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
           <h3 class="card-title" style="margin:0;">Lịch sử vào &amp; rời lớp</h3>
           <span class="pill pill-primary">${state.mySessions.length} buổi · ${formatDuration(totalSec)}</span>
@@ -2362,25 +2429,27 @@ async function renderProfileTab(container) {
             </thead>
             <tbody>
               ${state.mySessions.length
-      ? state.mySessions
-        .slice(0, 12)
-        .map(
-          (s) => `
-                        <tr>
-                          <td>${formatDateTimeVN(s.enter_time)}</td>
-                          <td>${s.leave_time ? formatDateTimeVN(s.leave_time) : "Đang học"}</td>
-                          <td><strong>${formatDuration(s.duration_seconds)}</strong></td>
-                          <td>${s.status === "active" ? `<span class="pill pill-green">Đang học</span>` : `<span class="pill pill-muted">Hoàn thành</span>`}</td>
-                        </tr>
-                      `
-        )
-        .join("")
-      : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:18px;">Chưa có phiên học.</td></tr>`
-    }
+        ? state.mySessions
+          .slice(0, 12)
+          .map(
+            (s) => `
+                          <tr>
+                            <td>${formatDateTimeVN(s.enter_time)}</td>
+                            <td>${s.leave_time ? formatDateTimeVN(s.leave_time) : "Đang học"}</td>
+                            <td><strong>${formatDuration(s.duration_seconds)}</strong></td>
+                            <td>${s.status === "active" ? `<span class="pill pill-green">Đang học</span>` : `<span class="pill pill-muted">Hoàn thành</span>`}</td>
+                          </tr>
+                        `
+          )
+          .join("")
+        : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:18px;">Chưa có phiên học.</td></tr>`
+      }
             </tbody>
           </table>
         </div>
-      </div>
+      </div>`
+      : ""
+    }
     </div>
   `;
 

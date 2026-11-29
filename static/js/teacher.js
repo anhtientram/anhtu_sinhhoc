@@ -223,6 +223,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   let searchFilter = "";
   let memberClassFilter = "";
   let memberSearchFilter = "";
+  let memberRoleFilter = "";
   let reportTopicFilter = "";
   let reportLessonFilter = "";
   let reportIncompleteOnly = false;
@@ -2545,8 +2546,27 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   function renderMembersView() {
     const students = overview.students || [];
     const teachers = overview.teachers || [];
+    const admins = overview.admins || [];
+    const allUsers = [...admins, ...teachers, ...students];
+    const lockedCount = allUsers.filter((u) => u.is_locked).length;
     const memberClasses = getUniqueClasses();
     const mq = memberSearchFilter.trim().toLowerCase();
+    const filteredAllUsers = allUsers.filter((u) => {
+      if (memberRoleFilter === "locked") {
+        if (!u.is_locked) return false;
+      } else if (memberRoleFilter && u.role !== memberRoleFilter) {
+        return false;
+      }
+      if (
+        mq &&
+        !`${u.full_name} ${u.username} ${u.class_name || ""} ${u.school_name || ""}`
+          .toLowerCase()
+          .includes(mq)
+      ) {
+        return false;
+      }
+      return true;
+    });
     const filteredStudents = students.filter((s) => {
       if (memberClassFilter && s.class_name !== memberClassFilter) return false;
       if (
@@ -2560,10 +2580,141 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       return true;
     });
 
+    const rolePillHtml = (r) => {
+      if (r === "admin") return `<span class="rt-num-badge is-amber">ADMIN · Quản trị viên</span>`;
+      if (r === "teacher") return `<span class="rt-num-badge is-teal">TEACHER · Giáo viên</span>`;
+      return `<span class="rt-num-badge is-slate">STUDENT · Học sinh</span>`;
+    };
+
     return `
       <div style="display:flex;flex-direction:column;gap:18px;">
         ${isAdmin
         ? `
+              <!-- CHỈ QUẢN TRỊ VIÊN: TỔNG QUAN PHÂN QUYỀN 3 VAI TRÒ & SAO LƯU HỆ THỐNG -->
+              <div class="card" style="border:1.5px solid var(--primary-border);background:linear-gradient(135deg,#f0fdfa 0%,#ffffff 100%);">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+                  <div>
+                    <h3 class="card-title" style="margin:0 0 2px;color:#0f4c46;">🛡 Phân quyền 3 vai trò (ADMIN · TEACHER · STUDENT) &amp; Sao lưu</h3>
+                    <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
+                      Toàn quyền tạo mới, chỉnh sửa thông tin, đổi vai trò, khóa/khôi phục tài khoản và sao lưu dữ liệu hệ thống.
+                    </p>
+                  </div>
+                  <a class="btn btn-primary btn-sm" href="${api.adminBackupUrl()}" target="_blank">
+                    💾 Sao lưu dữ liệu (JSON)
+                  </a>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+                  <span class="pill pill-amber">ADMIN: ${admins.length}</span>
+                  <span class="pill pill-primary">TEACHER: ${teachers.length}</span>
+                  <span class="pill pill-green">STUDENT: ${students.length}</span>
+                  <span class="pill ${lockedCount ? "pill-red" : "pill-muted"}">🔒 Đang khóa: ${lockedCount}</span>
+                </div>
+
+                <!-- Form tạo tài khoản đa vai trò -->
+                <form id="admin-create-user-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end;padding:12px;border-radius:10px;background:#ffffff;border:1px solid var(--border);">
+                  <div class="form-group" style="margin:0;">
+                    <label>Vai trò tài khoản *</label>
+                    <select class="form-control form-control-sm" name="role" required>
+                      <option value="teacher">Giáo viên (TEACHER)</option>
+                      <option value="student">Học sinh (STUDENT)</option>
+                      <option value="admin">Quản trị viên (ADMIN)</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label>Tên đăng nhập / SBD *</label>
+                    <input class="form-control form-control-sm" name="username" required placeholder="VD: gv_an hoặc 120101" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label>Họ và tên</label>
+                    <input class="form-control form-control-sm" name="full_name" placeholder="VD: Nguyễn Văn A" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label>Mật khẩu (trống = tự sinh)</label>
+                    <input class="form-control form-control-sm" name="password" placeholder="123456@ hoặc tự sinh" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label>Lớp / Tổ chuyên môn</label>
+                    <input class="form-control form-control-sm" name="class_name" placeholder="VD: 12A01 / Tổ Sinh" />
+                  </div>
+                  <button type="submit" class="btn btn-primary btn-sm" style="height:34px;">+ Tạo tài khoản</button>
+                </form>
+              </div>
+
+              <!-- CHỈ QUẢN TRỊ VIÊN: DANH SÁCH TOÀN BỘ TÀI KHOẢN & LỌC THEO VAI TRÒ -->
+              <div class="card">
+                <div class="rt-card-head">
+                  <div>
+                    <h3 class="card-title" style="margin:0 0 2px;">Quản lý tất cả tài khoản theo vai trò (${filteredAllUsers.length}/${allUsers.length})</h3>
+                    <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                      Bấm nút <strong>⋯</strong> ở cuối mỗi dòng để <strong>Sửa &amp; Đổi vai trò</strong>, <strong>Khóa / Khôi phục</strong>, <strong>Reset MK</strong> hoặc <strong>Xoá</strong>.
+                    </p>
+                  </div>
+                  <div class="rt-toolbar">
+                    <select id="admin-role-filter" class="form-control form-control-sm" style="width:auto;">
+                      <option value="" ${memberRoleFilter === "" ? "selected" : ""}>Tất cả vai trò (${allUsers.length})</option>
+                      <option value="admin" ${memberRoleFilter === "admin" ? "selected" : ""}>Quản trị viên (${admins.length})</option>
+                      <option value="teacher" ${memberRoleFilter === "teacher" ? "selected" : ""}>Giáo viên (${teachers.length})</option>
+                      <option value="student" ${memberRoleFilter === "student" ? "selected" : ""}>Học sinh (${students.length})</option>
+                      <option value="locked" ${memberRoleFilter === "locked" ? "selected" : ""}>🔒 Đang bị khóa (${lockedCount})</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="rt-table-wrap" style="max-height:360px;overflow-y:auto;">
+                  <table class="rt-table">
+                    <thead>
+                      <tr>
+                        <th>Tài khoản</th>
+                        <th>Vai trò</th>
+                        <th>Lớp / Trường</th>
+                        <th>Trạng thái</th>
+                        <th class="rt-th-actions"></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${filteredAllUsers.length
+          ? filteredAllUsers
+            .map((u, idx) => {
+              const avColor = u.avatar_color || AVATAR_PALETTE[idx % AVATAR_PALETTE.length];
+              return `
+                              <tr style="${u.is_locked ? "opacity:0.72;background:#fef2f2;" : ""}">
+                                <td>
+                                  <div class="rt-user-cell">
+                                    <span class="rt-avatar" style="background:${escapeHtml(avColor)};">${escapeHtml(initialsOf(u.full_name || u.username))}</span>
+                                    <div class="rt-stack">
+                                      <span class="rt-primary" title="${escapeHtml(u.full_name)}">${escapeHtml(u.full_name)}</span>
+                                      <span class="rt-sub">@${escapeHtml(u.username)}</span>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td class="rt-nowrap">${rolePillHtml(u.role)}</td>
+                                <td>
+                                  <div class="rt-stack">
+                                    <span class="rt-primary">${escapeHtml(u.class_name || "—")}</span>
+                                    <span class="rt-sub">${escapeHtml(u.school_name || "—")}</span>
+                                  </div>
+                                </td>
+                                <td class="rt-nowrap">
+                                  ${u.is_locked
+                  ? `<span class="rt-num-badge is-red">🔒 Đã khóa</span>`
+                  : u.must_change_password
+                  ? `<span class="rt-status is-pending"><span class="rt-status-dot"></span>Chờ đổi MK</span>`
+                  : `<span class="rt-status is-online"><span class="rt-status-dot"></span>Hoạt động</span>`
+                }
+                                </td>
+                                <td class="rt-td-actions">
+                                  ${kebabButtonHtml(`data-admin-user-menu="${u.id}"`)}
+                                </td>
+                              </tr>
+                            `;
+            })
+            .join("")
+          : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:18px;">Không có tài khoản phù hợp bộ lọc.</td></tr>`
+        }
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
               <!-- CHỈ QUẢN TRỊ VIÊN: RESET MẬT KHẨU NHANH VỀ MẶC ĐỊNH 123456@ -->
               <div class="card" style="border:1.5px solid #fcd34d;background:linear-gradient(135deg,#fffbeb 0%,#ffffff 100%);">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
@@ -2980,9 +3131,169 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
     }
   }
 
+  async function toggleUserLockById(userId, uname, nextLocked) {
+    const msg = nextLocked
+      ? `Xác nhận KHÓA tài khoản "@${uname}"? Người dùng sẽ lập tức bị đăng xuất và không thể truy cập cho tới khi khôi phục.`
+      : `Xác nhận MỞ KHÓA & KHÔI PHỤC tài khoản "@${uname}"?`;
+    if (!window.confirm(msg)) return;
+    try {
+      const res = await api.adminSetUserLocked(userId, nextLocked);
+      showToast(res.message || (nextLocked ? "Đã khóa tài khoản." : "Đã mở khóa tài khoản."), "success");
+      await loadOverview(true);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function openEditUserRbacModal(u) {
+    const modalRoot = document.getElementById("modal-root");
+    if (!modalRoot || !u) return;
+    const isPrimaryAdmin = String(u.username || "").toLowerCase() === "bachanhtu" || Number(u.id) === Number(currentUser?.id);
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" id="rbac-edit-backdrop">
+        <div class="modal-dialog" style="max-width:520px;" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <h3 style="margin:0;font-size:1.05rem;">✏️ Chỉnh sửa &amp; Phân quyền — @${escapeHtml(u.username)}</h3>
+            <button type="button" class="btn btn-ghost btn-sm" id="rbac-edit-close">✕</button>
+          </div>
+          <form id="rbac-edit-form" class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="form-group" style="margin:0;">
+              <label>Vai trò hệ thống (3 vai trò độc lập)</label>
+              <select class="form-control" name="role" ${isPrimaryAdmin ? "disabled" : ""}>
+                <option value="admin" ${u.role === "admin" ? "selected" : ""}>ADMIN — Quản trị viên</option>
+                <option value="teacher" ${u.role === "teacher" ? "selected" : ""}>TEACHER — Giáo viên</option>
+                <option value="student" ${u.role === "student" ? "selected" : ""}>STUDENT — Học sinh</option>
+              </select>
+              ${isPrimaryAdmin ? `<small style="color:var(--text-muted);">Không thể hạ quyền tài khoản quản trị đang dùng hoặc quản trị gốc.</small>` : ""}
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label>Họ và tên</label>
+              <input class="form-control" name="full_name" required value="${escapeHtml(u.full_name || "")}" />
+            </div>
+            <div class="form-row-2">
+              <div class="form-group" style="margin:0;">
+                <label>Lớp / Tổ chuyên môn</label>
+                <input class="form-control" name="class_name" value="${escapeHtml(u.class_name || "")}" />
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Số điện thoại</label>
+                <input class="form-control" name="phone" value="${escapeHtml(u.phone || "")}" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="form-group" style="margin:0;">
+                <label>Trường</label>
+                <input class="form-control" name="school_name" value="${escapeHtml(u.school_name || "")}" />
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Email</label>
+                <input type="email" class="form-control" name="email" value="${escapeHtml(u.email || "")}" />
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+              <button type="button" class="btn btn-secondary btn-sm" id="rbac-edit-cancel">Huỷ</button>
+              <button type="submit" class="btn btn-primary btn-sm">Lưu thay đổi</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    const close = () => { modalRoot.innerHTML = ""; };
+    modalRoot.querySelector("#rbac-edit-close")?.addEventListener("click", close);
+    modalRoot.querySelector("#rbac-edit-cancel")?.addEventListener("click", close);
+    modalRoot.querySelector("#rbac-edit-backdrop")?.addEventListener("click", (ev) => {
+      if (ev.target.id === "rbac-edit-backdrop") close();
+    });
+    modalRoot.querySelector("#rbac-edit-form")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      try {
+        const res = await api.adminUpdateUser(u.id, {
+          role: isPrimaryAdmin ? u.role : fd.get("role"),
+          full_name: fd.get("full_name"),
+          class_name: fd.get("class_name"),
+          phone: fd.get("phone"),
+          school_name: fd.get("school_name"),
+          email: fd.get("email"),
+        });
+        showToast(res.message || "Đã cập nhật tài khoản.", "success");
+        close();
+        await loadOverview(true);
+      } catch (err) {
+        showToast(err.message || "Không thể cập nhật tài khoản.", "error");
+      }
+    });
+  }
+
   function bindSubviewEvents() {
     // ---- MEMBERS & PASSWORD ALERTS EVENTS ----
     if (subtab === "members") {
+      container.querySelector("#admin-create-user-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          const res = await api.adminCreateUser({
+            role: String(fd.get("role") || "student"),
+            username: String(fd.get("username") || "").trim(),
+            full_name: String(fd.get("full_name") || "").trim(),
+            password: String(fd.get("password") || "").trim(),
+            class_name: String(fd.get("class_name") || "").trim(),
+          });
+          showToast(res.message || "Đã tạo tài khoản mới!", "success");
+          e.target.reset();
+          await loadOverview(true);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+
+      container.querySelector("#admin-role-filter")?.addEventListener("change", (e) => {
+        memberRoleFilter = e.target.value;
+        render();
+      });
+
+      container.querySelectorAll("[data-admin-user-menu]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const uid = btn.dataset.adminUserMenu;
+          const allU = [...(overview.admins || []), ...(overview.teachers || []), ...(overview.students || [])];
+          const u = allU.find((x) => String(x.id) === String(uid));
+          if (!u) return;
+          const isProtected = String(u.username || "").toLowerCase() === "bachanhtu" || Number(u.id) === Number(currentUser?.id);
+          const items = [
+            {
+              label: "✏️ Sửa thông tin & Phân quyền",
+              onClick: () => openEditUserRbacModal(u),
+            },
+          ];
+          if (u.role === "student") {
+            items.push({
+              label: "📊 Xem báo cáo học tập",
+              onClick: () => openStudentReportModal(u.id),
+            });
+          }
+          if (!isProtected) {
+            items.push(
+              {
+                label: u.is_locked ? "🔓 Mở khóa & Khôi phục" : "🔒 Khóa tài khoản",
+                onClick: () => toggleUserLockById(u.id, u.username, !u.is_locked),
+              },
+              {
+                label: "🔑 Reset mật khẩu (123456@)",
+                onClick: () => resetUserById(u.id, u.full_name || u.username, u.username),
+              },
+              { divider: true },
+              {
+                label: "🗑 Xoá tài khoản",
+                danger: true,
+                onClick: () => deleteUserById(u.id, u.username),
+              }
+            );
+          }
+          openRowActionMenu(btn, items);
+        });
+      });
+
       container.querySelector("#admin-quick-reset-form")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
@@ -3044,6 +3355,14 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
           if (!t) return;
           openRowActionMenu(btn, [
             {
+              label: "✏️ Sửa thông tin & Phân quyền",
+              onClick: () => openEditUserRbacModal(t),
+            },
+            {
+              label: t.is_locked ? "🔓 Mở khóa & Khôi phục" : "🔒 Khóa tài khoản",
+              onClick: () => toggleUserLockById(t.id, t.username, !t.is_locked),
+            },
+            {
               label: "🔑 Reset mật khẩu (123456@)",
               onClick: () => resetUserById(t.id, t.full_name || t.username, t.username),
             },
@@ -3071,6 +3390,14 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
           ];
           if (isAdmin) {
             items.push(
+              {
+                label: "✏️ Sửa thông tin & Phân quyền",
+                onClick: () => openEditUserRbacModal(s),
+              },
+              {
+                label: s.is_locked ? "🔓 Mở khóa & Khôi phục" : "🔒 Khóa tài khoản",
+                onClick: () => toggleUserLockById(s.id, s.username, !s.is_locked),
+              },
               {
                 label: "🔑 Reset mật khẩu (123456@)",
                 onClick: () => resetUserById(s.id, s.full_name || s.username, s.username),

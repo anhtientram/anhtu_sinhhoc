@@ -31,6 +31,7 @@ from database import (
     TEACHER_INVITE_CODE,
     build_curriculum_catalog,
     build_student_learning_report,
+    build_system_backup_payload,
     create_token,
     describe_db,
     export_learning_analytics_csv,
@@ -515,6 +516,47 @@ class Bio12Handler(BaseHTTPRequestHandler):
         if not user:
             self.send_json(401, {"error": "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại."})
             return None
+        role_val = str(user.get("role") or "").lower()
+        if role_val not in ("admin", "teacher", "student"):
+            self.send_json(403, {"error": "Tài khoản chưa được phân quyền hợp lệ và đang chờ Quản trị viên xác minh."})
+            return None
+        if bool(user.get("is_locked")) or str(user.get("account_status") or "").lower() in ("locked", "pending_verify"):
+            try:
+                conn.execute("DELETE FROM auth_tokens WHERE user_id = ?", (user["id"],))
+                conn.commit()
+                invalidate_token_cache(user_id=user["id"])
+            except Exception:
+                pass
+            self.send_json(403, {"error": "Tài khoản của bạn đang bị khóa. Vui lòng liên hệ Quản trị viên để khôi phục."})
+            return None
+        return user
+
+    def require_student(self, conn, query_params=None, body=None):
+        """Chỉ cho phép Học sinh (student) — dùng cho ghi nhận điểm danh, điểm thưởng, chuỗi học tập & hồ sơ thành tích cá nhân."""
+        user = self.require_user(conn, query_params, body)
+        if not user:
+            return None
+        if user["role"] != "student":
+            self.send_json(403, {"error": "Chức năng học tập và ghi nhận thành tích này chỉ dành cho tài khoản Học sinh."})
+            return None
+        return user
+
+    def require_learner_or_admin_test(self, conn, query_params=None, body=None):
+        """
+        Cho phép Học sinh (student) học/làm bài bình thường và Quản trị viên (admin) kiểm tra hệ thống (không phát sinh thành tích học sinh).
+        CHẶN TUYỆT ĐỐI tài khoản Giáo viên (teacher) — trả HTTP 403.
+        """
+        user = self.require_user(conn, query_params, body)
+        if not user:
+            return None
+        if user["role"] == "teacher":
+            self.send_json(
+                403,
+                {
+                    "error": "Tài khoản Giáo viên không được sử dụng chức năng học tập hoặc làm bài của Học sinh. Vui lòng sử dụng giao diện Quản lý & Xem trước bài giảng."
+                },
+            )
+            return None
         return user
 
     def require_teacher(self, conn, query_params=None, body=None):
@@ -651,7 +693,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 )
 
             if path == "/api/sessions/my":
-                user = self.require_user(conn, qs)
+                user = self.require_student(conn, qs)
                 if not user:
                     return
                 rows = conn.execute(
@@ -668,7 +710,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 )
 
             if path == "/api/quiz/my-attempts":
-                user = self.require_user(conn, qs)
+                user = self.require_learner_or_admin_test(conn, qs)
                 if not user:
                     return
                 topic_id = qs.get("topic_id", [""])[0]
@@ -714,7 +756,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, data)
 
             if path == "/api/honor/me":
-                user = self.require_user(conn, qs)
+                user = self.require_student(conn, qs)
                 if not user:
                     return
                 detail = build_student_honor_detail(conn, int(user["id"]))
@@ -726,13 +768,19 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 if not user:
                     return
                 target_uid = int(m_honor_st.group(1))
+                # Chống IDOR: Học sinh chỉ được xem hồ sơ chi tiết của chính mình (GV/Admin được xem toàn bộ HS)
+                if user["role"] == "student" and target_uid != int(user["id"]):
+                    return self.send_json(403, {"error": "Học sinh chỉ được xem hồ sơ thành tích chi tiết của chính mình."})
+                target_role_row = conn.execute("SELECT role FROM users WHERE id = ?", (target_uid,)).fetchone()
+                if not target_role_row or target_role_row["role"] != "student":
+                    return self.send_json(404, {"error": "Không tìm thấy hồ sơ thành tích học sinh này."})
                 detail = build_student_honor_detail(conn, target_uid)
                 if not detail:
                     return self.send_json(404, {"error": "Không tìm thấy hồ sơ thành tích của học sinh này."})
                 return self.send_json(200, detail)
 
             if path == "/api/progress/my":
-                user = self.require_user(conn, qs)
+                user = self.require_learner_or_admin_test(conn, qs)
                 if not user:
                     return
                 rows = conn.execute(
@@ -750,31 +798,48 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 )
 
             if path == "/api/progress/theory-sections":
-                user = self.require_user(conn, qs)
+                user = self.require_learner_or_admin_test(conn, qs)
                 if not user:
                     return
                 return self.send_json(200, get_user_theory_section_states(conn, int(user["id"])))
 
             if path == "/api/progress/exercise-drafts":
-                user = self.require_user(conn, qs)
+                user = self.require_learner_or_admin_test(conn, qs)
                 if not user:
                     return
                 topic_id = (qs.get("topic_id", [""])[0] or "").strip()
                 return self.send_json(200, get_user_exercise_drafts(conn, int(user["id"]), topic_id))
 
             if path == "/api/progress/my-dashboard":
-                user = self.require_user(conn, qs)
+                user = self.require_student(conn, qs)
                 if not user:
                     return
                 return self.send_json(200, build_my_progress_dashboard(conn, int(user["id"])))
 
             if path == "/api/review/sessions/active":
-                user = self.require_user(conn, qs)
+                user = self.require_learner_or_admin_test(conn, qs)
                 if not user:
                     return
                 topic_id = (qs.get("topic_id", [""])[0] or "").strip()
                 active_sess = get_active_review_session(conn, int(user["id"]), topic_id)
                 return self.send_json(200, {"session": active_sess})
+
+            # Admin ONLY: Sao lưu toàn bộ dữ liệu hệ thống dạng JSON (không gồm mật khẩu băm)
+            if path == "/api/admin/backup":
+                admin = self.require_admin(conn, qs)
+                if not admin:
+                    return
+                backup_obj = build_system_backup_payload(conn)
+                stamp = now_vn().strftime("%Y%m%d-%H%M")
+                payload_txt = json.dumps(backup_obj, ensure_ascii=False, indent=2)
+                return self.send_text(
+                    200,
+                    payload_txt,
+                    content_type="application/json; charset=utf-8",
+                    extra_headers={
+                        "Content-Disposition": f'attachment; filename="backup-sinhhoc12-{stamp}.json"'
+                    },
+                )
 
             # Teacher-only endpoints
             if path == "/api/teacher/overview":
@@ -979,9 +1044,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 rev_accs = [a["accuracy_pct"] for a in enriched_attempts_asc if a.get("total_questions", 0) > 0]
                 avg_rev_acc_pct = round(sum(rev_accs) / len(rev_accs), 1) if rev_accs else None
 
-                # Báo cáo đổi mật khẩu chỉ gửi về cho Quản trị viên (admin)
+                # Báo cáo đổi mật khẩu & danh sách Quản trị viên chỉ gửi về cho Quản trị viên (admin)
                 pw_logs = []
                 unread_pw = 0
+                admins_list = []
                 if teacher["role"] == "admin":
                     pw_rows = conn.execute(
                         "SELECT * FROM password_change_logs ORDER BY changed_at DESC LIMIT 150"
@@ -990,6 +1056,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     unread_pw = conn.execute(
                         "SELECT COUNT(*) FROM password_change_logs WHERE is_read = 0"
                     ).fetchone()[0]
+                    admin_rows = conn.execute(
+                        "SELECT * FROM users WHERE role = 'admin' ORDER BY id ASC"
+                    ).fetchall()
+                    admins_list = [sanitize_user(a) for a in admin_rows]
 
                 # Gắn danh hiệu cao nhất & tổng danh hiệu vào từng học sinh + thống kê bài sai nhiều
                 badge_summary_rows = conn.execute(
@@ -1041,6 +1111,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         },
                         "students": student_list,
                         "teachers": [sanitize_user(t) for t in teachers],
+                        "admins": admins_list,
                         "sessions": [dict(s) for s in sessions],
                         "login_logs": [dict(l) for l in login_logs],
                         "attempts": enriched_attempts_desc[:200],
@@ -1201,7 +1272,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 )
 
             if path == "/api/my/learning-report":
-                user = self.require_user(conn, qs)
+                user = self.require_student(conn, qs)
                 if not user:
                     return
                 rep = build_student_learning_report(conn, user["id"])
@@ -1920,7 +1991,20 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 if not user_row or not verify_password(password, user_row["password_hash"]):
                     return self.send_json(401, {"error": "Tên đăng nhập hoặc mật khẩu chưa chính xác."})
 
+                u_keys = user_row.keys()
+                u_locked = bool(user_row["is_locked"]) if "is_locked" in u_keys else False
+                u_status = str(user_row["account_status"] if "account_status" in u_keys else "active").lower()
+                if u_locked or u_status in ("locked", "pending_verify"):
+                    return self.send_json(
+                        403,
+                        {
+                            "error": "Tài khoản này đang bị khóa hoặc chờ xác minh phân quyền. Vui lòng liên hệ Quản trị viên để khôi phục."
+                        },
+                    )
+
                 role_names = {"admin": "Quản trị viên", "teacher": "Giáo viên", "student": "Học sinh"}
+                if str(user_row["role"] or "").lower() not in role_names:
+                    return self.send_json(403, {"error": "Tài khoản chưa được phân quyền hợp lệ."})
                 if expected_role in role_names and user_row["role"] != expected_role:
                     return self.send_json(
                         403,
@@ -2026,9 +2110,9 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     invalidate_token_cache(token=token)
                 return self.send_json(200, {"ok": True})
 
-            # Session Attendance: Check-in (Vào lớp)
+            # Session Attendance: Check-in (Vào lớp — CHỈ dành cho Học sinh)
             if path == "/api/sessions/checkin":
-                user = self.require_user(conn, qs, body)
+                user = self.require_student(conn, qs, body)
                 if not user:
                     return
                 topic_id = body.get("topic_id") or "chu-de-1"
@@ -2058,24 +2142,23 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 sess = conn.execute("SELECT * FROM study_sessions WHERE id = ?", (cur.lastrowid,)).fetchone()
                 honor_checkin = None
-                if user["role"] == "student":
-                    try:
-                        honor_checkin = record_daily_learning_activity(conn, int(user["id"]), source="session_checkin")
-                    except Exception:
-                        honor_checkin = None
+                try:
+                    honor_checkin = record_daily_learning_activity(conn, int(user["id"]), source="session_checkin")
+                except Exception:
+                    honor_checkin = None
                 return self.send_json(201, {"session": dict(sess), "honor_checkin": honor_checkin})
 
-            # Bảng Vinh danh: Ghi nhận hoạt động học tập trong ngày (chống gian lận: tối đa 1 lần/ngày theo GMT+7)
+            # Bảng Vinh danh: Ghi nhận hoạt động học tập trong ngày (CHỈ dành cho Học sinh, tối đa 1 lần/ngày theo GMT+7)
             if path == "/api/honor/checkin":
-                user = self.require_user(conn, qs, body)
+                user = self.require_student(conn, qs, body)
                 if not user:
                     return
                 res_chk = record_daily_learning_activity(conn, int(user["id"]), source="workspace_checkin")
                 return self.send_json(200, {"ok": True, "checkin": res_chk})
 
-            # Session Attendance: Heartbeat
+            # Session Attendance: Heartbeat (CHỈ Học sinh)
             if path == "/api/sessions/heartbeat":
-                user = self.require_user(conn, qs, body)
+                user = self.require_student(conn, qs, body)
                 if not user:
                     return
                 session_id = body.get("session_id")
@@ -2104,9 +2187,9 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 return self.send_json(200, {"ok": True, "duration_seconds": dur, "last_heartbeat": ts})
 
-            # Session Attendance: Check-out (Rời lớp học — hỗ trợ cả navigator.sendBeacon)
+            # Session Attendance: Check-out (CHỈ Học sinh — hỗ trợ cả navigator.sendBeacon)
             if path == "/api/sessions/checkout":
-                user = self.require_user(conn, qs, body)
+                user = self.require_student(conn, qs, body)
                 if not user:
                     return
                 session_id = body.get("session_id")
@@ -2141,16 +2224,16 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 updated = conn.execute("SELECT * FROM study_sessions WHERE id = ?", (sess["id"],)).fetchone()
                 return self.send_json(200, {"ok": True, "session": dict(updated)})
 
-            # Submit Quiz Attempt (Xác thực điểm & Xét danh hiệu phía máy chủ, chống gian lận & chống nộp trùng)
+            # Submit Quiz Attempt (CHỈ Học sinh hoặc Admin kiểm tra hệ thống — CHẶN Giáo viên 403; Admin không ghi thành tích học sinh)
             if path == "/api/quiz/submit":
-                user = self.require_user(conn, qs, body)
+                user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
                 topic_id = str(body.get("topic_id") or "chu-de-1").strip()
                 quiz_type = str(body.get("quiz_type") or "mcq").strip()
                 submission_uid = str(body.get("submission_uid") or "").strip()
 
-                if submission_uid:
+                if submission_uid and user["role"] == "student":
                     dedup_key = f"{user['id']}:{submission_uid}"
                     cached_att_id = _QUIZ_SUBMISSION_UIDS.get(dedup_key)
                     if cached_att_id:
@@ -2187,6 +2270,35 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 answers_json = json.dumps(answers_obj, ensure_ascii=False)
                 ts = now_iso()
 
+                if user["role"] != "student":
+                    # Admin kiểm tra hệ thống: trả kết quả chấm nhưng KHÔNG tạo thành tích học sinh
+                    return self.send_json(
+                        200,
+                        {
+                            "admin_test_mode": True,
+                            "attempt": {
+                                "id": None,
+                                "user_id": user["id"],
+                                "topic_id": topic_id,
+                                "quiz_type": quiz_type,
+                                "score": score,
+                                "max_score": max_score,
+                                "correct_count": correct_count,
+                                "total_questions": total_questions,
+                                "duration_seconds": duration_seconds,
+                                "submitted_at": ts,
+                            },
+                            "awarded_badge": None,
+                            "honor_checkin": None,
+                            "verified_result": {
+                                "score": score,
+                                "max_score": max_score,
+                                "correct_count": correct_count,
+                                "total_questions": total_questions,
+                            },
+                        },
+                    )
+
                 cur = conn.execute(
                     """
                     INSERT INTO quiz_attempts
@@ -2217,26 +2329,25 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 row = conn.execute("SELECT * FROM quiz_attempts WHERE id = ?", (attempt_id,)).fetchone()
                 honor_checkin = None
                 awarded_badge = None
-                if user["role"] == "student":
-                    try:
-                        honor_checkin = record_daily_learning_activity(conn, int(user["id"]), source="quiz_submit")
-                    except Exception:
-                        honor_checkin = None
-                    try:
-                        awarded_badge = award_badge_for_quiz_attempt(
-                            conn,
-                            attempt_id=attempt_id,
-                            user_id=int(user["id"]),
-                            topic_id=topic_id,
-                            quiz_type=quiz_type,
-                            score=score,
-                            max_score=max_score,
-                            correct_count=correct_count,
-                            total_questions=total_questions,
-                            awarded_at=ts,
-                        )
-                    except Exception:
-                        awarded_badge = None
+                try:
+                    honor_checkin = record_daily_learning_activity(conn, int(user["id"]), source="quiz_submit")
+                except Exception:
+                    honor_checkin = None
+                try:
+                    awarded_badge = award_badge_for_quiz_attempt(
+                        conn,
+                        attempt_id=attempt_id,
+                        user_id=int(user["id"]),
+                        topic_id=topic_id,
+                        quiz_type=quiz_type,
+                        score=score,
+                        max_score=max_score,
+                        correct_count=correct_count,
+                        total_questions=total_questions,
+                        awarded_at=ts,
+                    )
+                except Exception:
+                    awarded_badge = None
 
                 return self.send_json(
                     201,
@@ -2253,9 +2364,9 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     },
                 )
 
-            # Save lesson progress / checkpoint
+            # Save lesson progress / checkpoint (CHẶN Giáo viên 403; Admin không ghi thành tích học sinh)
             if path == "/api/progress":
-                user = self.require_user(conn, qs, body)
+                user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
                 topic_id = body.get("topic_id") or "chu-de-1"
@@ -2265,14 +2376,16 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 ts = now_iso()
                 if not lesson_id:
                     return self.send_json(400, {"error": "Thiếu lesson_id."})
+                if user["role"] != "student":
+                    return self.send_json(200, {"ok": True, "admin_test_mode": True})
 
                 upsert_lesson_progress(conn, user["id"], topic_id, lesson_id, completed, checkpoint_score, ts)
                 conn.commit()
                 return self.send_json(200, {"ok": True})
 
-            # Phân hệ 1 (Lý thuyết): Đánh dấu / Bỏ đánh dấu từng đề mục lý thuyết độc lập
+            # Phân hệ 1 (Lý thuyết): Đánh dấu / Bỏ đánh dấu từng đề mục lý thuyết độc lập (CHẶN Giáo viên 403)
             if path == "/api/progress/theory-section":
-                user = self.require_user(conn, qs, body)
+                user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
                 topic_id = str(body.get("topic_id") or "").strip()
@@ -2280,6 +2393,24 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 section_key = str(body.get("section_key") or "").strip()
                 if not topic_id or not lesson_id or not section_key:
                     return self.send_json(400, {"error": "Thiếu thông tin đề mục lý thuyết."})
+                if user["role"] != "student":
+                    return self.send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "admin_test_mode": True,
+                            "topic_id": topic_id,
+                            "lesson_id": lesson_id,
+                            "section_key": section_key,
+                            "completed": bool(body.get("completed", True)),
+                            "done_section_keys": [section_key] if body.get("completed", True) else [],
+                            "studied_sections": 1 if body.get("completed", True) else 0,
+                            "total_sections": int(body.get("total_sections") or 1),
+                            "theory_pct": 0.0,
+                            "lesson_completed": False,
+                            "honor_checkin": None,
+                        },
+                    )
                 res_sec = toggle_theory_section_status(
                     conn,
                     user_id=int(user["id"]),
@@ -2293,7 +2424,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     lesson_title=str(body.get("lesson_title") or "").strip(),
                 )
                 honor_chk = None
-                if user["role"] == "student" and res_sec["completed"]:
+                if res_sec["completed"]:
                     try:
                         honor_chk = record_daily_learning_activity(conn, int(user["id"]), source="theory_section")
                     except Exception:
@@ -2301,9 +2432,9 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 res_sec["honor_checkin"] = honor_chk
                 return self.send_json(200, res_sec)
 
-            # Phân hệ 3 (Hệ thống ôn tập): Bắt đầu lượt làm bài kiểm soát chặt (5:3:2, đồng hồ, khóa tạo đề mới)
+            # Phân hệ 3 (Hệ thống ôn tập): Bắt đầu lượt làm bài kiểm soát chặt (CHẶN Giáo viên 403)
             if path == "/api/review/sessions/start":
-                user = self.require_user(conn, qs, body)
+                user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
                 code, res_start = start_review_session(
@@ -2316,10 +2447,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 )
                 return self.send_json(code, res_start)
 
-            # Phân hệ 3 (Hệ thống ôn tập): Nộp bài & chấm điểm máy chủ
+            # Phân hệ 3 (Hệ thống ôn tập): Nộp bài & chấm điểm máy chủ (CHẶN Giáo viên 403)
             m_rev_sub = re.match(r"^/api/review/sessions/([a-zA-Z0-9_-]+)/submit$", path)
             if m_rev_sub:
-                user = self.require_user(conn, qs, body)
+                user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
                 res_sub = submit_review_session(
@@ -2332,11 +2463,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 status_code = res_sub.pop("status_code", 200)
                 return self.send_json(status_code, res_sub)
 
-            # Ghi nhận tự động các mục Lý thuyết học sinh đã đọc trong phiên học
+            # Ghi nhận tự động các mục Lý thuyết học sinh đã đọc trong phiên học (CHẶN Giáo viên 403)
             if path == "/api/analytics/theory-read":
-                user = self.require_user(conn, qs, body)
+                user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
+                if user["role"] != "student":
+                    return self.send_json(200, {"ok": True, "saved": 0, "admin_test_mode": True})
                 topic_id = (body.get("topic_id") or "").strip()
                 lesson_id = (body.get("lesson_id") or "").strip()
                 lesson_number = (body.get("lesson_number") or "").strip()
@@ -2375,11 +2508,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 return self.send_json(200, {"ok": True, "saved": saved})
 
-            # Ghi nhận tự động kết quả làm Bài tập vận dụng trong Lý thuyết & Hệ thống kiến thức
+            # Ghi nhận tự động kết quả làm Bài tập vận dụng trong Lý thuyết & Hệ thống kiến thức (CHẶN Giáo viên 403)
             if path == "/api/analytics/exercise-check":
-                user = self.require_user(conn, qs, body)
+                user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
+                if user["role"] != "student":
+                    return self.send_json(200, {"ok": True, "saved": 0, "admin_test_mode": True, "honor_checkin": None})
                 topic_id = (body.get("topic_id") or "").strip()
                 source_tab = (body.get("source_tab") or "theory").strip()
                 lesson_label = (body.get("lesson_label") or "").strip()
@@ -2396,7 +2531,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         continue
                     ans_cnt = int(rec.get("answered_count") or 0)
                     tot_it = max(1, int(rec.get("total_items") or 1))
-                    if user["role"] == "student" and ans_cnt < tot_it:
+                    if ans_cnt < tot_it:
                         return self.send_json(
                             400,
                             {
@@ -2419,7 +2554,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     saved += 1
                 conn.commit()
                 honor_chk = None
-                if user["role"] == "student" and saved > 0:
+                if saved > 0:
                     try:
                         honor_chk = record_daily_learning_activity(conn, int(user["id"]), source=f"exercise_{source_tab}")
                     except Exception:
@@ -2869,6 +3004,104 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     },
                 )
 
+            # Admin ONLY: Tạo tài khoản mới với 1 trong 3 vai trò (admin / teacher / student)
+            if path == "/api/admin/users":
+                admin = self.require_admin(conn, qs, body)
+                if not admin:
+                    return
+                uname, err = validate_username(body.get("username") or "")
+                if err:
+                    return self.send_json(400, {"error": err})
+                role_in = str(body.get("role") or "student").strip().lower()
+                if role_in not in ("admin", "teacher", "student"):
+                    return self.send_json(400, {"error": "Vai trò không hợp lệ (chỉ chấp nhận admin, teacher, student)."})
+                exists = conn.execute("SELECT id FROM users WHERE lower(username) = ?", (uname,)).fetchone()
+                if exists:
+                    return self.send_json(409, {"error": f"Tên đăng nhập '{uname}' đã tồn tại."})
+                full_name = (body.get("full_name") or "").strip()
+                raw_pwd = (body.get("password") or "").strip()
+                if raw_pwd:
+                    pwd = raw_pwd
+                elif role_in == "student" and full_name:
+                    pwd = generate_student_password_from_name(full_name)
+                else:
+                    pwd = DEFAULT_USER_PASSWORD
+                class_name = (body.get("class_name") or "").strip()
+                if role_in == "student" and not class_name:
+                    class_name = derive_class_from_sbd(uname)
+                elif role_in == "teacher" and not class_name:
+                    class_name = "Tổ Sinh học"
+                elif role_in == "admin" and not class_name:
+                    class_name = "Quản trị hệ thống"
+                school_name = (body.get("school_name") or "").strip()
+                phone = (body.get("phone") or "").strip()
+                email_in = (body.get("email") or "").strip().lower()
+                domain_map = {"admin": "admin", "teacher": "giaovien", "student": "hocsinh"}
+                email = email_in or f"{uname}@{domain_map[role_in]}.sinhhoc12.local"
+                dup_email = conn.execute("SELECT id FROM users WHERE lower(email) = ?", (email,)).fetchone()
+                if dup_email:
+                    email = f"{uname}.{secrets.token_hex(2)}@{domain_map[role_in]}.sinhhoc12.local"
+                display_name = full_name or (
+                    f"QTV ({uname})" if role_in == "admin" else f"GV ({uname})" if role_in == "teacher" else f"HS ({uname})"
+                )
+                ts = now_iso()
+                colors = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"]
+                avatar_color = colors[sum(ord(c) for c in uname) % len(colors)]
+                must_change = 0 if role_in == "admin" else 1
+                cur = conn.execute(
+                    """
+                    INSERT INTO users
+                    (username, email, password_hash, full_name, role, class_name, school_name, phone, bio, avatar_color,
+                     must_change_password, is_locked, account_status, created_by, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, 'active', ?, ?, ?)
+                    """,
+                    (uname, email, hash_password(pwd), display_name, role_in, class_name, school_name, phone, avatar_color, must_change, admin["id"], ts, ts),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+                return self.send_json(
+                    201,
+                    {
+                        "ok": True,
+                        "user": sanitize_user(row),
+                        "default_password": pwd,
+                        "message": f"Đã tạo tài khoản '{uname}' với vai trò {role_in.upper()} (mật khẩu: {pwd}).",
+                    },
+                )
+
+            # Admin ONLY: Khóa / Mở khóa (Khôi phục) tài khoản người dùng
+            m_lock = re.match(r"^/api/admin/users/(\d+)/lock$", path)
+            if m_lock:
+                admin = self.require_admin(conn, qs, body)
+                if not admin:
+                    return
+                uid = int(m_lock.group(1))
+                target = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+                if not target:
+                    return self.send_json(404, {"error": "Không tìm thấy tài khoản."})
+                locked = bool(body.get("locked", True))
+                if locked and (uid == int(admin["id"]) or target["username"].lower() == ADMIN_USERNAME):
+                    return self.send_json(403, {"error": "Không thể khóa chính tài khoản Quản trị viên đang dùng hoặc tài khoản Quản trị gốc."})
+                ts = now_iso()
+                new_status = "locked" if locked else "active"
+                conn.execute(
+                    "UPDATE users SET is_locked = ?, account_status = ?, updated_at = ? WHERE id = ?",
+                    (1 if locked else 0, new_status, ts, uid),
+                )
+                if locked:
+                    conn.execute("DELETE FROM auth_tokens WHERE user_id = ?", (uid,))
+                conn.commit()
+                invalidate_token_cache(user_id=uid)
+                updated = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+                return self.send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "user": sanitize_user(updated),
+                        "message": f"Đã {'khóa' if locked else 'mở khóa & khôi phục'} tài khoản '@{target['username']}'.",
+                    },
+                )
+
             # Admin ONLY: Xoá thành viên (Giáo viên hoặc Học sinh; không được xoá tài khoản Quản trị viên)
             m_del = re.match(r"^/api/admin/users/(\d+)/delete$", path)
             if m_del:
@@ -3153,7 +3386,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
 
             m_me_sub = re.match(r"^/api/mock-exams/(\d+)/submit$", path)
             if m_me_sub:
-                user = self.require_user(conn, qs, body)
+                user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
                 exam_id = int(m_me_sub.group(1))
@@ -3195,36 +3428,40 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 started_at = to_vn_iso(body.get("started_at") or "") or ts_now
                 duration_seconds = max(0, int(body.get("duration_seconds") or 0))
 
-                cur = conn.execute(
-                    """
-                    INSERT INTO mock_exam_attempts
-                    (exam_id, user_id, started_at, submitted_at, duration_seconds,
-                     score, max_score, part1_score, part2_score, part3_score,
-                     correct_count, total_questions, answers_json)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        exam_id,
-                        user["id"],
-                        started_at,
-                        ts_now,
-                        duration_seconds,
-                        result["score"],
-                        result["max_score"],
-                        result["part1_score"],
-                        result["part2_score"],
-                        result["part3_score"],
-                        result["correct_count"],
-                        result["total_questions"],
-                        json.dumps(answers, ensure_ascii=False),
-                    ),
-                )
-                conn.commit()
+                attempt_id = None
+                if user["role"] == "student":
+                    cur = conn.execute(
+                        """
+                        INSERT INTO mock_exam_attempts
+                        (exam_id, user_id, started_at, submitted_at, duration_seconds,
+                         score, max_score, part1_score, part2_score, part3_score,
+                         correct_count, total_questions, answers_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            exam_id,
+                            user["id"],
+                            started_at,
+                            ts_now,
+                            duration_seconds,
+                            result["score"],
+                            result["max_score"],
+                            result["part1_score"],
+                            result["part2_score"],
+                            result["part3_score"],
+                            result["correct_count"],
+                            result["total_questions"],
+                            json.dumps(answers, ensure_ascii=False),
+                        ),
+                    )
+                    conn.commit()
+                    attempt_id = cur.lastrowid
                 return self.send_json(
-                    201,
+                    201 if user["role"] == "student" else 200,
                     {
                         "ok": True,
-                        "attempt_id": cur.lastrowid,
+                        "admin_test_mode": user["role"] != "student",
+                        "attempt_id": attempt_id,
                         "started_at": started_at,
                         "submitted_at": ts_now,
                         "duration_seconds": duration_seconds,
@@ -3300,11 +3537,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
 
     def _dispatch_put(self, conn, path, qs, body):
         if True:
-            # Lưu nháp bài tập Lý thuyết / Hệ thống kiến thức (tự động khôi phục sau khi đăng xuất/đăng nhập lại)
+            # Lưu nháp bài tập Lý thuyết / Hệ thống kiến thức (CHẶN Giáo viên 403)
             if path == "/api/progress/exercise-draft":
-                user = self.require_user(conn, qs, body)
+                user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
+                if user["role"] != "student":
+                    return self.send_json(200, {"ok": True, "admin_test_mode": True})
                 topic_id = str(body.get("topic_id") or "").strip()
                 source_tab = str(body.get("source_tab") or "theory").strip()
                 scope_key = str(body.get("scope_key") or "").strip()
@@ -3321,10 +3560,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 )
                 return self.send_json(200, res_d)
 
-            # Tự động lưu câu trả lời trong lượt làm bài Ôn tập đang mở
+            # Tự động lưu câu trả lời trong lượt làm bài Ôn tập đang mở (CHẶN Giáo viên 403)
             m_rev_ans = re.match(r"^/api/review/sessions/([a-zA-Z0-9_-]+)/answers$", path)
             if m_rev_ans:
-                user = self.require_user(conn, qs, body)
+                user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
                 code, res_a = save_review_session_answers(
@@ -3334,6 +3573,54 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     answers=body.get("answers") or {},
                 )
                 return self.send_json(code, res_a)
+
+            # Admin ONLY: Chỉnh sửa thông tin tài khoản & Thay đổi vai trò (admin / teacher / student)
+            m_adm_u = re.match(r"^/api/admin/users/(\d+)$", path)
+            if m_adm_u:
+                admin = self.require_admin(conn, qs, body)
+                if not admin:
+                    return
+                uid = int(m_adm_u.group(1))
+                target = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+                if not target:
+                    return self.send_json(404, {"error": "Không tìm thấy tài khoản."})
+                new_role = str(body.get("role") or target["role"]).strip().lower()
+                if new_role not in ("admin", "teacher", "student"):
+                    return self.send_json(400, {"error": "Vai trò không hợp lệ (chỉ chấp nhận admin, teacher, student)."})
+                if new_role != "admin" and (uid == int(admin["id"]) or target["username"].lower() == ADMIN_USERNAME):
+                    return self.send_json(403, {"error": "Không thể hạ quyền tài khoản Quản trị gốc hoặc tài khoản đang đăng nhập."})
+                full_name = (body.get("full_name") if "full_name" in body else target["full_name"] or "").strip() or target["full_name"]
+                email = (body.get("email") if "email" in body else target["email"] or "").strip().lower() or target["email"]
+                dup_em = conn.execute("SELECT id FROM users WHERE lower(email) = ? AND id != ?", (email, uid)).fetchone()
+                if dup_em:
+                    return self.send_json(409, {"error": "Email này đã được sử dụng bởi tài khoản khác."})
+                class_name = (body.get("class_name") if "class_name" in body else target["class_name"] or "").strip()
+                school_name = (body.get("school_name") if "school_name" in body else target["school_name"] or "").strip()
+                phone = (body.get("phone") if "phone" in body else target["phone"] or "").strip()
+                role_changed = new_role != target["role"]
+                ts = now_iso()
+                conn.execute(
+                    """
+                    UPDATE users
+                    SET full_name = ?, email = ?, role = ?, class_name = ?, school_name = ?, phone = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (full_name, email, new_role, class_name, school_name, phone, ts, uid),
+                )
+                if role_changed:
+                    # Thu hồi phiên cũ khi đổi vai trò để đảm bảo không còn quyền cũ trong cache/token
+                    conn.execute("DELETE FROM auth_tokens WHERE user_id = ?", (uid,))
+                conn.commit()
+                invalidate_token_cache(user_id=uid)
+                updated = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+                return self.send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "user": sanitize_user(updated),
+                        "message": f"Đã cập nhật tài khoản '@{target['username']}' (vai trò: {new_role.upper()}).",
+                    },
+                )
 
             # Update user profile (Student or Teacher)
             if path == "/api/profile":

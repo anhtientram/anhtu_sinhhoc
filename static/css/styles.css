@@ -6850,3 +6850,23 @@ body.sh12-protected img {
     margin-left: 0;
   }
 }
+
+
+/* Chế độ Xem trước bài giảng (Giáo viên) — Ẩn hoàn toàn nút làm bài & kiểm tra đáp án của Học sinh */
+.prose-article.is-teacher-preview .ex-unit-actions,
+.prose-article.is-teacher-preview .ex-toolbar,
+.prose-article.is-teacher-preview .ex-q-state,
+.prose-article.is-teacher-preview .ex-lock-hint,
+.prose-article.is-teacher-preview [data-check-unit],
+.prose-article.is-teacher-preview [data-reset-unit],
+.prose-article.is-teacher-preview [data-check-all-units] {
+  display: none !important;
+}
+
+.prose-article.is-teacher-preview .ex-input,
+.prose-article.is-teacher-preview .ex-textarea,
+.prose-article.is-teacher-preview input[type="radio"],
+.prose-article.is-teacher-preview input[type="checkbox"] {
+  pointer-events: none;
+  opacity: 0.78;
+}

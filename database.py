@@ -377,6 +377,8 @@ CREATE TABLE IF NOT EXISTS users (
     bio TEXT DEFAULT '',
     avatar_color TEXT DEFAULT '#0f766e',
     must_change_password INTEGER NOT NULL DEFAULT 0,
+    is_locked INTEGER NOT NULL DEFAULT 0,
+    account_status TEXT NOT NULL DEFAULT 'active',
     created_by INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -662,6 +664,8 @@ MYSQL_SCHEMA_STATEMENTS = [
         bio VARCHAR(1000) NOT NULL DEFAULT '',
         avatar_color VARCHAR(32) NOT NULL DEFAULT '#0f766e',
         must_change_password TINYINT(1) NOT NULL DEFAULT 0,
+        is_locked TINYINT(1) NOT NULL DEFAULT 0,
+        account_status VARCHAR(24) NOT NULL DEFAULT 'active',
         created_by INT NULL,
         created_at VARCHAR(40) NOT NULL,
         updated_at VARCHAR(40) NOT NULL
@@ -1048,6 +1052,49 @@ def _is_transient_mysql_error(exc: Exception) -> bool:
     return False
 
 
+def ensure_user_rbac_columns(conn):
+    """
+    Bổ sung an toàn cột `is_locked` và `account_status` cho bảng `users` hiện có (SQLite & MySQL)
+    mà KHÔNG làm mất dữ liệu tài khoản, mật khẩu, điểm số hay danh hiệu đang tồn tại.
+    Đồng thời rà soát tính hợp lệ của trường `role` (không tự động cấp quyền ADMIN).
+    """
+    cur = conn.cursor()
+    if IS_MYSQL:
+        cur.execute("SHOW COLUMNS FROM users")
+        cols = {str(r[0]).lower() for r in cur.fetchall()}
+        changed = False
+        if "is_locked" not in cols:
+            cur.execute("ALTER TABLE users ADD COLUMN is_locked TINYINT(1) NOT NULL DEFAULT 0")
+            changed = True
+        if "account_status" not in cols:
+            cur.execute("ALTER TABLE users ADD COLUMN account_status VARCHAR(24) NOT NULL DEFAULT 'active'")
+            changed = True
+        if changed:
+            conn.commit()
+    else:
+        rows = cur.execute("PRAGMA table_info(users)").fetchall()
+        cols = {str(r["name"] if isinstance(r, (dict, sqlite3.Row)) else r[1]).lower() for r in rows}
+        changed = False
+        if "is_locked" not in cols:
+            cur.execute("ALTER TABLE users ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0")
+            changed = True
+        if "account_status" not in cols:
+            cur.execute("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'")
+            changed = True
+        if changed:
+            conn.commit()
+
+    # Rà soát tài khoản chưa xác định vai trò hợp lệ -> chuyển trạng thái chờ xác minh (KHÔNG cấp ADMIN)
+    cur.execute(
+        """
+        UPDATE users
+        SET is_locked = 1, account_status = 'pending_verify'
+        WHERE role IS NULL OR lower(role) NOT IN ('admin', 'teacher', 'student')
+        """
+    )
+    conn.commit()
+
+
 def init_db():
     with DB_LOCK:
         if not IS_MYSQL:
@@ -1057,6 +1104,7 @@ def init_db():
                 _configure_sqlite_once(conn)
                 cur.executescript(SCHEMA_SQL)
                 conn.commit()
+                ensure_user_rbac_columns(conn)
                 seed_initial_data(conn)
             finally:
                 conn.close()
@@ -1079,6 +1127,7 @@ def init_db():
                     created_any = True
                 if created_any:
                     conn.commit()
+                ensure_user_rbac_columns(conn)
                 seed_initial_data(conn)
                 return
             except Exception as exc:
@@ -1230,20 +1279,69 @@ def sanitize_user(row):
     if not row:
         return None
     keys = row.keys()
+    is_locked = bool(row["is_locked"]) if "is_locked" in keys else False
+    raw_status = (row["account_status"] if "account_status" in keys else "") or ""
+    account_status = raw_status or ("locked" if is_locked else "active")
+    role_val = str(row["role"] or "").lower()
     return {
         "id": row["id"],
         "username": row["username"],
         "email": row["email"],
         "full_name": row["full_name"],
-        "role": row["role"],
+        "role": role_val,
+        "role_code": role_val.upper(),
         "class_name": row["class_name"],
         "school_name": row["school_name"],
         "phone": row["phone"],
         "bio": row["bio"],
         "avatar_color": row["avatar_color"],
         "must_change_password": bool(row["must_change_password"]) if "must_change_password" in keys else False,
+        "is_locked": is_locked,
+        "account_status": account_status,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+    }
+
+
+def build_system_backup_payload(conn) -> dict:
+    """Tạo gói sao lưu dữ liệu hệ thống (JSON, không bao gồm mật khẩu băm) dành riêng cho Quản trị viên."""
+    users = [sanitize_user(r) for r in conn.execute("SELECT * FROM users ORDER BY id ASC").fetchall()]
+    topics = []
+    for r in conn.execute("SELECT id, order_index, title, subtitle, status, content_json, updated_at FROM topics ORDER BY order_index ASC").fetchall():
+        item = dict(r)
+        try:
+            item["content"] = json.loads(item.pop("content_json") or "{}")
+        except Exception:
+            item["content"] = {}
+        topics.append(item)
+
+    def _safe_all(sql):
+        try:
+            return [dict(r) for r in conn.execute(sql).fetchall()]
+        except Exception:
+            return []
+
+    return {
+        "backup_version": "1.0",
+        "exported_at": now_iso(),
+        "app": "Sinh học 12 (CT GDPT 2018)",
+        "counts": {
+            "users": len(users),
+            "topics": len(topics),
+        },
+        "users": users,
+        "topics": topics,
+        "lesson_progress": _safe_all("SELECT * FROM lesson_progress"),
+        "student_theory_reads": _safe_all("SELECT * FROM student_theory_reads"),
+        "student_exercise_records": _safe_all("SELECT * FROM student_exercise_records"),
+        "quiz_attempts": _safe_all("SELECT * FROM quiz_attempts"),
+        "student_daily_checkins": _safe_all("SELECT * FROM student_daily_checkins"),
+        "student_honor_profiles": _safe_all("SELECT * FROM student_honor_profiles"),
+        "student_quiz_badges": _safe_all("SELECT * FROM student_quiz_badges"),
+        "mock_exams": _safe_all("SELECT id, order_number, header_label, title, subtitle, duration_minutes, question_count, max_score, created_by_name, created_at, updated_at FROM mock_exams"),
+        "mock_exam_attempts": _safe_all("SELECT * FROM mock_exam_attempts"),
+        "login_logs": _safe_all("SELECT * FROM login_logs ORDER BY id DESC LIMIT 500"),
+        "password_change_logs": _safe_all("SELECT * FROM password_change_logs ORDER BY id DESC LIMIT 300"),
     }
 
 

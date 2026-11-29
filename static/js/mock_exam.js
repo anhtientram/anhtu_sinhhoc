@@ -697,7 +697,9 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
 
                       <div class="mock-exam-status-row">
                         <span>Tổng <strong>${ex.question_count}</strong> câu hỏi</span>
-                        ${ex.my_attempt_count > 0
+                        ${isTeacher
+                  ? `<span style="color:var(--text-muted);font-size:0.78rem;">Quản lý đề thi (Giáo viên)</span>`
+                  : ex.my_attempt_count > 0
                   ? `<span class="pill pill-emerald">Điểm cao nhất: <strong>${formatScoreVN(ex.my_best_score)}/${formatScoreVN(ex.max_score)}</strong> (${ex.my_attempt_count} lượt)</span>`
                   : `<span style="color:var(--text-muted);font-size:0.78rem;">Chưa làm bài</span>`
                 }
@@ -714,10 +716,13 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                 }
 
                       <div class="mock-exam-actions">
-                        <button type="button" class="btn btn-primary btn-sm" data-start-exam="${ex.id}" style="flex:1;">
-                          ▶ Bắt đầu làm bài
-                        </button>
-                        ${ex.my_last_attempt_id
+                        ${!isTeacher
+                  ? `<button type="button" class="btn btn-primary btn-sm" data-start-exam="${ex.id}" style="flex:1;">
+                             ▶ Bắt đầu làm bài
+                           </button>`
+                  : ""
+                }
+                        ${!isTeacher && ex.my_last_attempt_id
                   ? `<button type="button" class="btn btn-secondary btn-sm" data-review-attempt="${ex.my_last_attempt_id}">Xem lại</button>`
                   : ""
                 }

@@ -714,7 +714,7 @@ export function mountHonorBoardSection(container, { currentUser, showToast, onNa
               <span class="hb-sec-num">3</span>
               <h2 class="hb-sec-title">Hệ thống danh hiệu &amp; Bộ sưu tập huy hiệu (Hệ thống Ôn tập)</h2>
             </div>
-            ${typeof onNavigateTab === "function"
+            ${isStudent && typeof onNavigateTab === "function"
         ? `<button type="button" class="btn btn-primary btn-sm" id="hb-go-review-btn">Làm bài Ôn tập ngay →</button>`
         : ""
       }
@@ -835,9 +835,12 @@ export function mountHonorBoardSection(container, { currentUser, showToast, onNa
                               <div class="rt-user-cell">
                                 <span class="rt-avatar" style="background:${escapeHtml(r.avatar_color || "#0f766e")};">${escapeHtml(initialsOf(r.full_name || r.username))}</span>
                                 <div class="rt-stack">
-                                  <button type="button" class="rt-primary-link" data-open-honor-student="${r.user_id}" title="Xem trang thành tích cá nhân">
-                                    ${escapeHtml(r.full_name)} ${r.is_me ? `<span class="hb-you-tag">Bạn</span>` : ""}
-                                  </button>
+                                  ${!isStudent || r.is_me
+                  ? `<button type="button" class="rt-primary-link" data-open-honor-student="${r.user_id}" title="Xem trang thành tích cá nhân">
+                                       ${escapeHtml(r.full_name)} ${r.is_me ? `<span class="hb-you-tag">Bạn</span>` : ""}
+                                     </button>`
+                  : `<span class="rt-primary" title="${escapeHtml(r.full_name)}">${escapeHtml(r.full_name)}</span>`
+                }
                                   <span class="rt-sub">@${escapeHtml(r.username)} · ${r.total_study_days} ngày học</span>
                                 </div>
                               </div>

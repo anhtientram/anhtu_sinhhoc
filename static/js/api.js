@@ -479,6 +479,29 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
 
+  adminCreateUser: (payload) =>
+    apiRequest("/api/admin/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  adminUpdateUser: (userId, payload) =>
+    apiRequest(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  adminSetUserLocked: (userId, locked) =>
+    apiRequest(`/api/admin/users/${encodeURIComponent(userId)}/lock`, {
+      method: "POST",
+      body: JSON.stringify({ locked: Boolean(locked) }),
+    }),
+
+  adminBackupUrl: () => {
+    const token = encodeURIComponent(getToken());
+    return withBase(`/api/admin/backup?token=${token}`);
+  },
+
   adminDeleteUser: (userId) =>
     apiRequest(`/api/admin/users/${encodeURIComponent(userId)}/delete`, {
       method: "POST",
