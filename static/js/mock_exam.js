@@ -10,7 +10,7 @@
 
 import { api, formatDateTimeVN, formatDuration, nowVnIso, VN_TIMEZONE } from "./api.js";
 import { escapeHtml, formatBioHtml } from "./format.js";
-import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v22";
+import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v23";
 
 const LETTERS = ["A", "B", "C", "D"];
 

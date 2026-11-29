@@ -7,7 +7,7 @@
 import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./api.js";
 import { slimDocxFile } from "./docx_slim.js";
 import { escapeHtml, formatBioHtml } from "./format.js";
-import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v22";
+import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v23";
 import { openTopicPreviewModal } from "./topic_preview.js";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 

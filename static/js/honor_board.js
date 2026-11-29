@@ -7,6 +7,7 @@
 
 import { api, formatDateTimeVN, formatDuration } from "./api.js";
 import { escapeHtml } from "./format.js";
+import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v23";
 
 export const BADGE_META_MAP = {
   thach_dau: { code: "thach_dau", name: "Thách đấu", icon: "🏆", cls: "tier-thach-dau" },
@@ -327,54 +328,7 @@ export async function openStudentAchievementModal(userId, { currentUser, showToa
             <!-- Lịch sử bài kiểm tra & huy hiệu tương ứng -->
             <div>
               <h4 style="margin:0 0 10px;font-size:0.96rem;">📋 Lịch sử bài ôn tập &amp; Huy hiệu từng bài (${history.length})</h4>
-              <div class="rt-table-wrap" style="max-height:290px;overflow-y:auto;">
-                <table class="rt-table">
-                  <thead>
-                    <tr>
-                      <th>Chủ đề / Phạm vi</th>
-                      <th>Phần ôn tập</th>
-                      <th>Điểm / Tỷ lệ</th>
-                      <th>Danh hiệu bài làm</th>
-                      <th>Thời gian</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${history.length
-        ? history
-          .map(
-            (h) => `
-                          <tr>
-                            <td>
-                              <div class="rt-stack">
-                                <span class="rt-primary" title="${escapeHtml(h.topic_title)}">${escapeHtml(h.topic_title)}</span>
-                                <span class="rt-sub">${escapeHtml(h.lesson_scope || "Toàn chủ đề")}</span>
-                              </div>
-                            </td>
-                            <td class="rt-nowrap"><span class="rt-num-badge is-slate">${escapeHtml(QUIZ_TYPE_LABELS[h.quiz_type] || h.quiz_type)}</span></td>
-                            <td class="rt-nowrap">
-                              <div class="rt-stack">
-                                <span class="rt-primary">${fmtVNScore(h.score)} / ${fmtVNScore(h.max_score)} đ (${fmtVNNum(h.score_scale10, 1)}/10)</span>
-                                <span class="rt-sub">Đúng ${h.correct_count}/${h.total_questions} (${fmtVNScore(h.accuracy_pct)}%)</span>
-                              </div>
-                            </td>
-                            <td class="rt-nowrap">
-                              ${h.badge ? renderBadgePillHtml(h.badge.code) : `<span style="font-size:0.76rem;color:var(--text-muted);">Chưa đạt mức Bạch kim</span>`}
-                            </td>
-                            <td class="rt-nowrap">
-                              <div class="rt-stack">
-                                <span class="rt-primary">${formatDuration(h.duration_seconds)}</span>
-                                <span class="rt-sub">${formatDateTimeVN(h.submitted_at)}</span>
-                              </div>
-                            </td>
-                          </tr>
-                        `
-          )
-          .join("")
-        : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px;">Chưa có lượt làm bài ôn tập nào.</td></tr>`
-      }
-                  </tbody>
-                </table>
-              </div>
+              <div id="hb-prof-history-host"></div>
             </div>
           </div>
 
@@ -384,6 +338,66 @@ export async function openStudentAchievementModal(userId, { currentUser, showToa
         </div>
       </div>
     `;
+
+    const histPgStore = createPaginationStore({ honor_student_history: { pageSize: 10 } });
+    const renderHistorySection = () => {
+      const host = modalRoot.querySelector("#hb-prof-history-host");
+      if (!host) return;
+      const histPage = histPgStore.paginate("honor_student_history", history, 10);
+      host.innerHTML = `
+        <div class="rt-table-wrap">
+          <table class="rt-table">
+            <thead>
+              <tr>
+                <th>Chủ đề / Phạm vi</th>
+                <th>Phần ôn tập</th>
+                <th>Điểm / Tỷ lệ</th>
+                <th>Danh hiệu bài làm</th>
+                <th>Thời gian</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${histPage.items.length
+          ? histPage.items
+            .map(
+              (h) => `
+                    <tr>
+                      <td>
+                        <div class="rt-stack">
+                          <span class="rt-primary" title="${escapeHtml(h.topic_title)}">${escapeHtml(h.topic_title)}</span>
+                          <span class="rt-sub">${escapeHtml(h.lesson_scope || "Toàn chủ đề")}</span>
+                        </div>
+                      </td>
+                      <td class="rt-nowrap"><span class="rt-num-badge is-slate">${escapeHtml(QUIZ_TYPE_LABELS[h.quiz_type] || h.quiz_type)}</span></td>
+                      <td class="rt-nowrap">
+                        <div class="rt-stack">
+                          <span class="rt-primary">${fmtVNScore(h.score)} / ${fmtVNScore(h.max_score)} đ (${fmtVNNum(h.score_scale10, 1)}/10)</span>
+                          <span class="rt-sub">Đúng ${h.correct_count}/${h.total_questions} (${fmtVNScore(h.accuracy_pct)}%)</span>
+                        </div>
+                      </td>
+                      <td class="rt-nowrap">
+                        ${h.badge ? renderBadgePillHtml(h.badge.code) : `<span style="font-size:0.76rem;color:var(--text-muted);">Chưa đạt mức Bạch kim</span>`}
+                      </td>
+                      <td class="rt-nowrap">
+                        <div class="rt-stack">
+                          <span class="rt-primary">${formatDuration(h.duration_seconds)}</span>
+                          <span class="rt-sub">${formatDateTimeVN(h.submitted_at)}</span>
+                        </div>
+                      </td>
+                    </tr>
+                  `
+            )
+            .join("")
+          : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px;">Chưa có lượt làm bài ôn tập nào.</td></tr>`
+        }
+            </tbody>
+          </table>
+        </div>
+        ${renderAntdPagination(histPage, { unitLabel: "bài ôn tập", compact: true })}
+      `;
+      bindAntdPaginationEvents(host, histPgStore, () => renderHistorySection());
+    };
+    renderHistorySection();
 
     modalRoot.querySelector("#hb-prof-close")?.addEventListener("click", close);
     modalRoot.querySelector("#hb-prof-done")?.addEventListener("click", close);
@@ -408,6 +422,7 @@ export function mountHonorBoardSection(container, { currentUser, showToast, onNa
     period: "all", // 'all' | '30d' | '7d'
     data: null,
   };
+  const pgStore = createPaginationStore({ honor_leaderboard: { pageSize: 10 } });
 
   async function loadBoard(silent = false) {
     if (!silent) {
@@ -524,6 +539,7 @@ export function mountHonorBoardSection(container, { currentUser, showToast, onNa
       { days: 30, points: 3.0 },
     ];
     const lb = d.leaderboard || [];
+    const lbPage = pgStore.paginate("honor_leaderboard", lb, 10);
     const classes = d.classes || [];
     const top3 = lb.slice(0, 3);
 
@@ -817,8 +833,8 @@ export function mountHonorBoardSection(container, { currentUser, showToast, onNa
                 </tr>
               </thead>
               <tbody>
-                ${lb.length
-        ? lb
+                ${lbPage.items.length
+        ? lbPage.items
           .map((r) => {
             const rankBadge =
               r.rank === 1
@@ -866,25 +882,36 @@ export function mountHonorBoardSection(container, { currentUser, showToast, onNa
               </tbody>
             </table>
           </div>
+          ${renderAntdPagination(lbPage, { unitLabel: "học sinh" })}
         </section>
       </div>
     `;
+
+    bindAntdPaginationEvents(container, pgStore, (_key, prevScrollY) => {
+      render();
+      if (typeof window !== "undefined") {
+        requestAnimationFrame(() => window.scrollTo(0, prevScrollY));
+      }
+    });
 
     container.querySelectorAll("[data-hb-sort]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (st.sortBy === btn.dataset.hbSort) return;
         st.sortBy = btn.dataset.hbSort;
+        pgStore.resetPage("honor_leaderboard");
         loadBoard(true);
       });
     });
 
     container.querySelector("#hb-class-filter")?.addEventListener("change", (e) => {
       st.classFilter = e.target.value;
+      pgStore.resetPage("honor_leaderboard");
       loadBoard(true);
     });
 
     container.querySelector("#hb-period-filter")?.addEventListener("change", (e) => {
       st.period = e.target.value;
+      pgStore.resetPage("honor_leaderboard");
       loadBoard(true);
     });
 
