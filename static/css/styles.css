@@ -8451,3 +8451,569 @@ body.sh12-protected img {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   PREMIUM POLISH LAYER (v25)
+   Tinh chỉnh Header, chuẩn hóa màu Thanh chức năng, nâng cấp Banner chủ đề,
+   đồng bộ sắc độ 7 ảnh chủ đề, phân cấp nội dung bài học & Responsive
+   ========================================================================== */
+
+/* ---------- 1. REFINED HEADER (BREATHABLE · GROUPED · NEVER CLIPPED) ---------- */
+.app-topbar {
+  height: 58px;
+  padding: 0 18px;
+  gap: 12px;
+}
+
+.topbar-left-group {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 10px;
+}
+
+.topbar-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.menu-trigger-btn,
+.rail-toggle-btn {
+  height: 34px;
+  padding: 0 11px;
+  font-size: 0.81rem;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.topbar-brand-inline {
+  gap: 9px;
+  flex-shrink: 0;
+}
+
+.topbar-brand-logo {
+  width: 34px;
+  height: 34px;
+}
+
+.topbar-brand-name {
+  font-size: 0.9rem;
+  letter-spacing: 0.04em;
+}
+
+.topbar-brand-sub {
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+}
+
+.topbar-current-topic {
+  max-width: clamp(130px, 21vw, 300px);
+  min-width: 0;
+  flex: 0 1 auto;
+  padding-left: 11px;
+  border-left: 1px solid var(--border);
+  font-size: 0.81rem;
+  font-weight: 600;
+  color: var(--brand-slate);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.topbar-cluster-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.topbar-vsep {
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.topbar-author-badge {
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  background: var(--surface-subtle);
+  border-color: var(--border);
+  color: var(--brand-slate);
+}
+
+.topbar-author-badge strong {
+  color: var(--brand-navy);
+  font-weight: 700;
+}
+
+.topbar-admin-btn {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 0.8rem;
+  border-radius: 8px;
+}
+
+.topbar-user-chip {
+  height: 38px;
+  padding: 3px 11px 3px 5px;
+  gap: 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #FFFFFF;
+  flex-shrink: 0;
+}
+
+.topbar-user-chip:hover {
+  border-color: var(--brand-teal);
+  background: var(--brand-soft-mint);
+}
+
+.topbar-user-avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 0.71rem;
+}
+
+.topbar-user-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+  text-align: left;
+}
+
+.topbar-user-name {
+  max-width: 148px;
+  font-size: 0.79rem;
+  font-weight: 700;
+  color: var(--brand-navy);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-user-role {
+  font-size: 0.67rem;
+  font-weight: 600;
+  color: var(--brand-teal);
+  white-space: nowrap;
+}
+
+/* ---------- 2. STANDARDIZED CENTER NAVIGATION TABS (UNIFIED TEAL · NAVY · WHITE) ---------- */
+.center-tabs-bar {
+  padding: 6px;
+  gap: 6px;
+  border-radius: 14px;
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 10px rgba(11, 37, 43, 0.04);
+  margin-bottom: 18px;
+}
+
+.center-tab-card,
+.ctab-theory,
+.ctab-knowledge,
+.ctab-review,
+.ctab-honor,
+.ctab-progress,
+.ctab-teacher {
+  --ct-solid: #0B252B;
+  --ct-soft: #FFFFFF;
+  --ct-border: #DCEBE6;
+  --ct-ink: #2B454B;
+  --ct-glow: rgba(11, 37, 43, 0.16);
+}
+
+.center-tab-card {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-soft);
+  color: var(--ct-ink);
+  font-size: 0.84rem;
+  font-weight: 700;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.center-tab-card svg {
+  color: var(--brand-teal);
+  transition: color 0.15s ease;
+}
+
+.center-tab-card:hover:not(.active) {
+  transform: none;
+  background: var(--brand-soft-mint);
+  border-color: var(--primary-border);
+  color: var(--brand-navy);
+  box-shadow: none;
+}
+
+/* Subtle dedicated accent for Thi thử TN THPT within the unified palette */
+.ctab-mock {
+  --ct-solid: #107C78;
+  --ct-soft: #E5F5F0;
+  --ct-border: #9EE2D5;
+  --ct-ink: #0C6360;
+  --ct-glow: rgba(16, 124, 120, 0.22);
+}
+
+.ctab-mock:hover:not(.active) {
+  background: #D4EFE7;
+  border-color: var(--brand-teal);
+  color: var(--brand-navy);
+}
+
+.center-tab-card.active {
+  background: var(--brand-navy) !important;
+  border-color: var(--brand-navy) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 4px 14px rgba(11, 37, 43, 0.2) !important;
+}
+
+.ctab-mock.active {
+  background: var(--brand-teal) !important;
+  border-color: var(--brand-teal) !important;
+  box-shadow: 0 4px 14px rgba(16, 124, 120, 0.28) !important;
+}
+
+.center-tab-card.active svg {
+  color: var(--brand-mint) !important;
+}
+
+/* ---------- 3. UPGRADED TOPIC HERO BANNER (HIGH CONTRAST NAVY OVERLAY + SUBTLE SHEEN) ---------- */
+.bio-page-header.has-banner {
+  padding: 20px 24px;
+  border-radius: 16px;
+  margin-bottom: 18px;
+  background: var(--brand-navy) !important;
+  border: 1px solid rgba(53, 201, 176, 0.28) !important;
+  box-shadow: 0 10px 28px rgba(11, 37, 43, 0.14);
+}
+
+.bio-page-header.has-banner::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 85% 20%, rgba(53, 201, 176, 0.22) 0%, transparent 48%);
+  animation: bioBannerGlow 9s ease-in-out infinite alternate;
+}
+
+@keyframes bioBannerGlow {
+  0% { opacity: 0.55; }
+  100% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bio-page-header.has-banner::before {
+    animation: none;
+  }
+}
+
+.bio-page-header.has-banner .bio-header-banner-layer img {
+  opacity: 0.42;
+  filter: saturate(0.95) contrast(1.06);
+}
+
+.bio-page-header.has-banner .bio-header-banner-layer::after {
+  background: linear-gradient(
+    96deg,
+    rgba(11, 37, 43, 0.96) 0%,
+    rgba(11, 37, 43, 0.87) 48%,
+    rgba(11, 37, 43, 0.52) 100%
+  );
+}
+
+.bio-page-header.has-banner h1 {
+  font-size: clamp(1.22rem, 2vw, 1.52rem);
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  text-shadow: 0 1px 10px rgba(11, 37, 43, 0.4);
+}
+
+.bio-page-header.has-banner .bio-mode-segmented {
+  background: rgba(11, 37, 43, 0.78);
+  border: 1px solid rgba(53, 201, 176, 0.35);
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.bio-page-header.has-banner .bio-mode-segmented .seg-btn {
+  color: rgba(229, 245, 240, 0.88);
+  font-weight: 700;
+  border-radius: 7px;
+}
+
+.bio-page-header.has-banner .bio-mode-segmented .seg-btn:hover:not(.active) {
+  background: rgba(53, 201, 176, 0.14);
+  color: #FFFFFF;
+}
+
+.bio-page-header.has-banner .bio-mode-segmented .seg-btn.active {
+  background: var(--brand-teal);
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(16, 124, 120, 0.36);
+}
+
+.bio-page-header.has-banner #toggle-key-edit.btn-secondary {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(229, 245, 240, 0.34);
+  color: #FFFFFF;
+}
+
+.bio-page-header.has-banner #toggle-key-edit.btn-secondary:hover {
+  background: rgba(53, 201, 176, 0.24);
+  border-color: var(--brand-mint);
+}
+
+/* ---------- 4. UNIFIED VISUAL GRADING ACROSS ALL 7 TOPIC THUMBNAILS ---------- */
+.topic-vis-thumb {
+  width: 64px;
+  height: 44px;
+  aspect-ratio: 16 / 10;
+  border-radius: 8px;
+  border: 1px solid rgba(53, 201, 176, 0.26);
+  box-shadow: inset 0 0 0 1px rgba(11, 37, 43, 0.25);
+}
+
+.topic-vis-thumb img,
+.topic-lib-media img {
+  filter: saturate(0.94) contrast(1.06) brightness(0.95);
+}
+
+.topic-vis-thumb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    rgba(11, 37, 43, 0.26) 0%,
+    rgba(16, 124, 120, 0.12) 55%,
+    rgba(53, 201, 176, 0.10) 100%
+  );
+}
+
+/* ---------- 5. REFINED LESSON CONTENT HIERARCHY & PROGRESS CLARITY ---------- */
+.lesson-tabs-bar {
+  margin-bottom: 14px;
+}
+
+.prose-article {
+  padding: 22px 26px 26px;
+  border-radius: 16px;
+}
+
+.lesson-article-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lesson-article-title-col {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.lesson-article-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lesson-article-title {
+  margin: 7px 0 0;
+  font-size: 1.28rem;
+  font-weight: 800;
+  color: var(--brand-navy);
+  letter-spacing: -0.015em;
+  line-height: 1.32;
+}
+
+.lesson-mark-all-btn {
+  flex-shrink: 0;
+  border-radius: 9px;
+  padding: 8px 14px;
+  font-weight: 700;
+}
+
+.lesson-mark-all-btn.is-done {
+  background: #ECFDF5;
+  border: 1.5px solid #22C55E;
+  color: #15803D;
+}
+
+.lesson-mark-all-btn.is-done:hover {
+  background: #DCFCE7;
+  border-color: #16A34A;
+}
+
+.lesson-prog-card {
+  gap: 14px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background: #F7FBFA;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--brand-teal);
+}
+
+.lesson-prog-head strong {
+  color: var(--brand-navy);
+  font-weight: 800;
+}
+
+.prose-article .yccd-box {
+  margin: 14px 0 18px;
+  padding: 15px 18px;
+  border-radius: 12px;
+  background: var(--brand-soft-mint);
+  border: 1px solid var(--primary-border);
+  border-left: 4px solid var(--brand-teal);
+}
+
+.prose-article .yccd-box .theory-sec-head h3 {
+  color: var(--brand-navy);
+  font-size: 0.96rem;
+  font-weight: 800;
+}
+
+.prose-article .theory-section:not(.yccd-box) {
+  padding: 14px 0 16px;
+  border-bottom: 1px solid #EEF5F2;
+}
+
+.prose-article .theory-section:not(.yccd-box):last-of-type {
+  border-bottom: none;
+}
+
+.prose-article .theory-section.is-sec-done:not(.yccd-box) {
+  border-left: 3.5px solid #22C55E;
+  padding-left: 14px;
+  background: linear-gradient(90deg, rgba(236, 253, 245, 0.55) 0%, transparent 38%);
+  border-radius: 0 8px 8px 0;
+}
+
+/* ---------- 6. CLEAN NON-REPETITIVE FOOTER ---------- */
+.bio-workspace-footer {
+  padding: 14px 20px;
+}
+
+.bio-footer-curr {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--brand-mint);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(53, 201, 176, 0.12);
+  border: 1px solid rgba(53, 201, 176, 0.26);
+  white-space: nowrap;
+}
+
+/* ---------- 7. RESPONSIVE BREAKPOINTS (DESKTOP · LAPTOP · TABLET · MOBILE) ---------- */
+@media (max-width: 1360px) {
+  .topbar-author-badge {
+    display: none !important;
+  }
+}
+
+@media (max-width: 1120px) {
+  .topbar-current-topic {
+    display: none;
+  }
+}
+
+@media (max-width: 920px) {
+  .rail-toggle-btn span {
+    display: none;
+  }
+  .topbar-user-meta {
+    display: none;
+  }
+  .topbar-user-chip {
+    padding: 4px;
+  }
+  .topbar-vsep {
+    display: none;
+  }
+  .workspace-body {
+    padding: 14px 14px 44px;
+  }
+}
+
+@media (max-width: 680px) {
+  .app-topbar {
+    height: 54px;
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .menu-trigger-btn {
+    height: 36px;
+    padding: 0 10px;
+  }
+  .menu-trigger-btn span {
+    display: none;
+  }
+  .rail-toggle-btn {
+    display: none;
+  }
+  .topbar-admin-btn {
+    height: 36px;
+    padding: 0 10px;
+    font-size: 0.76rem;
+  }
+  .center-tabs-bar {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+    padding: 5px;
+  }
+  .center-tabs-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .center-tab-card {
+    flex: 0 0 auto;
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 0.81rem;
+  }
+  .bio-page-header.has-banner {
+    padding: 16px 16px;
+  }
+  .prose-article {
+    padding: 16px 15px 20px;
+  }
+  .lesson-article-title {
+    font-size: 1.12rem;
+  }
+  .lesson-mark-all-btn {
+    width: 100%;
+    min-height: 40px;
+  }
+  .theory-chk-btn {
+    min-height: 36px;
+    padding: 6px 12px;
+  }
+  .bio-workspace-footer {
+    padding: 14px 15px;
+  }
+}

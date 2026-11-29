@@ -1044,18 +1044,20 @@ function renderMainShell() {
       <!-- Top Header with Menu & Collapsible Topics Rail Toggle -->
       <header class="app-topbar">
         <div class="topbar-left-group">
-          <button class="menu-trigger-btn" id="btn-toggle-menu" aria-label="Mở thanh công cụ Menu">
-            ${ICONS.menu}
-            <span>Menu</span>
-          </button>
+          <div class="topbar-nav-group">
+            <button class="menu-trigger-btn" id="btn-toggle-menu" aria-label="Mở thanh công cụ Menu">
+              ${ICONS.menu}
+              <span>Menu</span>
+            </button>
 
-          <button class="rail-toggle-btn ${state.topicsRailCollapsed ? "is-collapsed" : "is-open"}" id="btn-toggle-rail" aria-expanded="${!state.topicsRailCollapsed}" aria-controls="topics-rail" title="${state.topicsRailCollapsed ? "Hiện thanh Chủ đề Sinh học 12" : "Ẩn thanh Chủ đề Sinh học 12"}">
-            ${ICONS.panelLeft}
-            <span>${state.topicsRailCollapsed ? "Hiện Chủ đề" : "Ẩn Chủ đề"}</span>
-          </button>
+            <button class="rail-toggle-btn ${state.topicsRailCollapsed ? "is-collapsed" : "is-open"}" id="btn-toggle-rail" aria-expanded="${!state.topicsRailCollapsed}" aria-controls="topics-rail" title="${state.topicsRailCollapsed ? "Hiện thanh Chủ đề Sinh học 12" : "Ẩn thanh Chủ đề Sinh học 12"}">
+              ${ICONS.panelLeft}
+              <span>${state.topicsRailCollapsed ? "Chủ đề" : "Ẩn chủ đề"}</span>
+            </button>
+          </div>
 
           <div class="topbar-brand-inline" id="btn-brand-home" title="SINH HỌC 12 — Hệ thống Giảng dạy &amp; Ôn tập">
-            <img src="${BRAND_INFO.logoMarkUrl()}" alt="Logo Sinh học 12" class="topbar-brand-logo" width="36" height="36" />
+            <img src="${BRAND_INFO.logoMarkUrl()}" alt="Logo Sinh học 12" class="topbar-brand-logo" width="34" height="34" />
             <div class="topbar-brand-text">
               <span class="topbar-brand-name">${BRAND_INFO.name}</span>
               <span class="topbar-brand-sub">${BRAND_INFO.subtitle}</span>
@@ -1070,44 +1072,51 @@ function renderMainShell() {
         </div>
 
         <div class="topbar-actions">
-          <span class="topbar-author-badge" title="${BRAND_INFO.copyrightLine2}">
-            ${ICONS.feather}
-            <span><strong>${BRAND_INFO.author}</strong></span>
-          </span>
-          ${!isStaff
+          <div class="topbar-cluster-actions">
+            <span class="topbar-author-badge" title="${BRAND_INFO.copyrightLine2}">
+              ${ICONS.feather}
+              <span><strong>${BRAND_INFO.author}</strong></span>
+            </span>
+            ${!isStaff
       ? state.activeSession
         ? `
-                  <div class="attendance-pill" title="Tự động ghi nhận thời gian học tập">
-                    <span class="pulse-dot"></span>
-                    <span>Vào ${formatTimeShort(state.activeSession.enter_time)} · <span id="live-session-clock">${formatDuration(state.sessionElapsedSeconds)}</span></span>
-                  </div>
-                  <button class="btn btn-sm btn-danger" id="btn-leave-class">Rời lớp</button>
-                `
+                    <div class="attendance-pill" title="Tự động ghi nhận thời gian học tập">
+                      <span class="pulse-dot"></span>
+                      <span>Vào ${formatTimeShort(state.activeSession.enter_time)} · <span id="live-session-clock">${formatDuration(state.sessionElapsedSeconds)}</span></span>
+                    </div>
+                    <button class="btn btn-sm btn-danger" id="btn-leave-class">Rời lớp</button>
+                  `
         : `
-                  <div class="attendance-pill paused"><span>Đã rời lớp</span></div>
-                  <button class="btn btn-sm btn-primary" id="btn-reenter-class">Vào học lại</button>
-                `
+                    <div class="attendance-pill paused"><span>Đã rời lớp</span></div>
+                    <button class="btn btn-sm btn-primary" id="btn-reenter-class">Vào học lại</button>
+                  `
       : `
-                ${
-                  isAdminView
-                    ? `<button type="button" class="topbar-back-study-btn" data-tab="theory" title="Quay lại giao diện bài học">← Về bài học</button>`
-                    : ""
-                }
-                <button
-                  type="button"
-                  class="topbar-admin-btn ${state.activeTab === "teacher" ? "active" : ""}"
-                  data-tab="teacher"
-                  title="${isAdmin ? "Mở bảng Quản trị hệ thống" : "Mở bảng Quản lý lớp học"}"
-                >
-                  ${ICONS.barChart}
-                  <span>${isAdmin ? "Quản trị hệ thống" : "Quản lý lớp học"}</span>
-                </button>
-                <span class="pill pill-primary topbar-role-pill">${state.teacherPreviewAsStudent ? "Xem như Học sinh" : roleDisplayName(user.role)}</span>
-              `
+                  ${
+                    isAdminView
+                      ? `<button type="button" class="topbar-back-study-btn" data-tab="theory" title="Quay lại giao diện bài học">← Về bài học</button>`
+                      : ""
+                  }
+                  <button
+                    type="button"
+                    class="topbar-admin-btn ${state.activeTab === "teacher" ? "active" : ""}"
+                    data-tab="teacher"
+                    title="${isAdmin ? "Mở bảng Quản trị hệ thống" : "Mở bảng Quản lý lớp học"}"
+                  >
+                    ${ICONS.barChart}
+                    <span>${isAdmin ? "Quản trị" : "Quản lý lớp"}</span>
+                  </button>
+                `
     }
-          <button type="button" class="topbar-user-chip" data-tab="profile" title="Mở Hồ sơ cá nhân (${escapeHtml(user.full_name)})">
+          </div>
+
+          <span class="topbar-vsep" aria-hidden="true"></span>
+
+          <button type="button" class="topbar-user-chip" data-tab="profile" title="Hồ sơ cá nhân — ${escapeHtml(user.full_name)} (${state.teacherPreviewAsStudent ? "Xem như Học sinh" : roleDisplayName(user.role)})">
             <span class="topbar-user-avatar" style="background:${escapeHtml(user.avatar_color || "#107C78")}">${getInitials(user.full_name)}</span>
-            <span class="topbar-user-name">${escapeHtml(user.full_name)}</span>
+            <span class="topbar-user-meta">
+              <span class="topbar-user-name">${escapeHtml(user.full_name)}</span>
+              <span class="topbar-user-role">${state.teacherPreviewAsStudent ? "Xem như Học sinh" : isStaff ? roleDisplayName(user.role) : escapeHtml(user.class_name || "Học sinh")}</span>
+            </span>
           </button>
         </div>
       </header>
@@ -1335,16 +1344,13 @@ function renderMainShell() {
 
           <footer class="bio-workspace-footer" aria-label="Thông tin bản quyền và tác giả">
             <div class="bio-footer-left">
-              <img src="${BRAND_INFO.logoMarkUrl()}" alt="Logo Sinh học 12" class="bio-footer-logo" width="38" height="38" />
+              <img src="${BRAND_INFO.logoMarkUrl()}" alt="Logo Sinh học 12" class="bio-footer-logo" width="34" height="34" />
               <div>
                 <div class="bio-footer-title">${BRAND_INFO.copyrightLine1}</div>
-                <div class="bio-footer-sub">${BRAND_INFO.copyrightLine2} · ${BRAND_INFO.curriculum}</div>
+                <div class="bio-footer-sub">${BRAND_INFO.copyrightLine2}</div>
               </div>
             </div>
-            <div class="bio-footer-author">
-              ${ICONS.feather}
-              <span>Sở hữu: <strong>${BRAND_INFO.author}</strong></span>
-            </div>
+            <div class="bio-footer-curr">${BRAND_INFO.curriculum}</div>
           </footer>
         </section>
       </div>
@@ -1747,16 +1753,16 @@ function renderTheoryTab(container) {
     </div>
 
     <article class="card prose-article ${isTeacherPreview ? "is-teacher-preview" : ""}">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border);">
-        <div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <div class="lesson-article-head">
+        <div class="lesson-article-title-col">
+          <div class="lesson-article-badges">
             <span class="pill pill-primary">${escapeHtml(activeLesson.number)}</span>
             ${isTeacherPreview ? `<span class="pill pill-amber">👁 Xem trước bài giảng (Giáo viên)</span>` : `<span id="theory-lesson-status-pill">${lessonStatusBadge}</span>`}
           </div>
-          <h2 style="margin:6px 0 0;font-size:1.25rem;font-weight:700;">${formatBioHtml(activeLesson.title)}</h2>
+          <h2 class="lesson-article-title">${formatBioHtml(activeLesson.title)}</h2>
         </div>
         ${!isTeacherPreview
-      ? `<button class="btn btn-sm ${isDone ? "btn-soft" : "btn-primary"}" id="btn-mark-lesson">
+      ? `<button class="btn btn-sm lesson-mark-all-btn ${isDone ? "is-done" : "btn-primary"}" id="btn-mark-lesson">
                  ${isDone ? "✓ Đã hoàn thành cả bài (Nhấn để bỏ)" : "☑ Đánh dấu hoàn thành cả bài"}
                </button>`
       : ""
@@ -1878,7 +1884,7 @@ function renderTheoryTab(container) {
         const markBtn = bodyEl.querySelector("#btn-mark-lesson");
         if (markBtn) {
           const allDone = Boolean(res.lesson_completed);
-          markBtn.className = `btn btn-sm ${allDone ? "btn-soft" : "btn-primary"}`;
+          markBtn.className = `btn btn-sm lesson-mark-all-btn ${allDone ? "is-done" : "btn-primary"}`;
           markBtn.textContent = allDone ? "✓ Đã hoàn thành cả bài (Nhấn để bỏ)" : "☑ Đánh dấu hoàn thành cả bài";
         }
         if (nextCompleted && res.lesson_completed) {
