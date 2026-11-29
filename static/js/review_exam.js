@@ -344,9 +344,21 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
   }
 
   function getBriefingMeta() {
-    const readyMcq = (review.mcq || []).filter((q) => q.answer_key_ready !== false && q.correct_index !== null && q.correct_index !== undefined);
-    const readyTf = (review.true_false || []).filter((q) => q.answer_key_ready !== false && (q.statements || []).length > 0 && q.statements.every((s) => s.answer !== null && s.answer !== undefined));
-    const readySa = (review.short_answer || []).filter((q) => q.answer_key_ready !== false && ((q.accepted_answers || q.accepted || []).length > 0));
+    const keysVisible = topic.can_view_review_keys !== false;
+    const readyMcq = (review.mcq || []).filter((q) => {
+      if (q.answer_key_ready === false) return false;
+      return keysVisible ? (q.correct_index !== null && q.correct_index !== undefined) : true;
+    });
+    const readyTf = (review.true_false || []).filter((q) => {
+      if (q.answer_key_ready === false) return false;
+      const stmts = q.statements || [];
+      if (!stmts.length) return false;
+      return keysVisible ? stmts.every((s) => s.answer !== null && s.answer !== undefined) : true;
+    });
+    const readySa = (review.short_answer || []).filter((q) => {
+      if (q.answer_key_ready === false) return false;
+      return keysVisible ? ((q.accepted_answers || q.accepted || []).length > 0) : true;
+    });
 
     if (st.selectedMode === "mcq") {
       const lsObj = lessons.find((l) => l.id === st.selectedLessonId) || lessons[0];

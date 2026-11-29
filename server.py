@@ -684,28 +684,39 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     for q in (rev.get("mcq") or []):
                         if not isinstance(q, dict):
                             continue
+                        is_ready = (q.get("answer_key_ready") is not False) and (q.get("correct_index") is not None)
                         qc = {k: v for k, v in q.items() if k not in ("correct_index", "explanation")}
+                        qc["answer_key_ready"] = bool(is_ready)
                         clean_mcq.append(qc)
                     clean_tf = []
                     for q in (rev.get("true_false") or []):
                         if not isinstance(q, dict):
                             continue
+                        raw_stmts = [st for st in (q.get("statements") or []) if isinstance(st, dict)]
+                        is_ready = (
+                            (q.get("answer_key_ready") is not False)
+                            and len(raw_stmts) > 0
+                            and all(st.get("answer") is not None for st in raw_stmts)
+                        )
                         qc = {k: v for k, v in q.items() if k != "explanation"}
                         qc["statements"] = [
                             {sk: sv for sk, sv in st.items() if sk not in ("answer", "explanation")}
-                            for st in (q.get("statements") or [])
-                            if isinstance(st, dict)
+                            for st in raw_stmts
                         ]
+                        qc["answer_key_ready"] = bool(is_ready)
                         clean_tf.append(qc)
                     clean_sa = []
                     for q in (rev.get("short_answer") or []):
                         if not isinstance(q, dict):
                             continue
+                        acc = q.get("accepted_answers") or q.get("accepted") or []
+                        is_ready = (q.get("answer_key_ready") is not False) and len(acc) > 0
                         qc = {
                             k: v
                             for k, v in q.items()
                             if k not in ("accepted_answers", "accepted", "explanation")
                         }
+                        qc["answer_key_ready"] = bool(is_ready)
                         clean_sa.append(qc)
                     out["review"] = {
                         "mcq": clean_mcq,
