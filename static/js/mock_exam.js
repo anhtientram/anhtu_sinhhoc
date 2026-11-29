@@ -559,7 +559,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
     const roleBanner = isAdmin
       ? `<span class="pill pill-primary">Quản trị viên · Toàn quyền thêm, sửa, xoá đề &amp; xem điểm</span>`
       : isTeacher
-        ? `<span class="pill pill-amber">Giáo viên · Quyền tải lên &amp; thêm đề mới (không xoá đề đã tạo)</span>`
+        ? `<span class="pill pill-amber">Giáo viên · Quyền tải lên, thêm &amp; chỉnh sửa đề (không xoá đề đã tạo)</span>`
         : `<span class="pill pill-emerald">Học sinh · Chọn đề thi &amp; làm bài 45 phút</span>`;
 
     container.innerHTML = `

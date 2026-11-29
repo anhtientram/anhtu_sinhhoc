@@ -215,10 +215,10 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     });
     const updatedQ = res.question;
     if (updatedQ && Array.isArray(review[kind])) {
-      const idxInRev = review[kind].findIndex((x) => x.id === qId);
+      const idxInRev = review[kind].findIndex((x) => String(x.id) === String(qId));
       if (idxInRev >= 0) review[kind][idxInRev] = updatedQ;
       if (Array.isArray(activeLists[kind])) {
-        const idxInAct = activeLists[kind].findIndex((x) => x.id === qId);
+        const idxInAct = activeLists[kind].findIndex((x) => String(x.id) === String(qId));
         if (idxInAct >= 0) {
           activeLists[kind][idxInAct] = kind === "mcq" ? prepareMcqForDisplay(updatedQ, false) : updatedQ;
         }
@@ -251,8 +251,11 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
   }
 
   function openQuestionEditorModal(kind, qId) {
-    const q = (review[kind] || []).find((x) => x.id === qId);
-    if (!q) return;
+    const q = (review[kind] || []).find((x) => String(x.id) === String(qId));
+    if (!q) {
+      showToast("Không tìm thấy dữ liệu câu hỏi để chỉnh sửa.", "error");
+      return;
+    }
     const modalRoot = document.getElementById("modal-root");
     if (!modalRoot) return;
 
@@ -291,8 +294,11 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     let lastFocusedEl = null;
     let saving = false;
 
+    const prevBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const closeModal = () => {
       document.removeEventListener("keydown", onEsc);
+      document.body.style.overflow = prevBodyOverflow;
       modalRoot.innerHTML = "";
     };
     const onEsc = (e) => {
@@ -1357,7 +1363,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
 
     container.querySelectorAll("[data-set-mcq-key]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const q = (review.mcq || []).find((x) => x.id === btn.dataset.setMcqKey);
+        const q = (review.mcq || []).find((x) => String(x.id) === String(btn.dataset.setMcqKey));
         if (!q) return;
         const nextIdx = Number(btn.dataset.keyIdx);
         try {
@@ -1375,7 +1381,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
 
     container.querySelectorAll("[data-set-tf-key]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const q = (review.true_false || []).find((x) => x.id === btn.dataset.setTfKey);
+        const q = (review.true_false || []).find((x) => String(x.id) === String(btn.dataset.setTfKey));
         if (!q) return;
         const nextStmts = (q.statements || []).map((s) =>
           s.key === btn.dataset.stmtKey ? { ...s, answer: btn.dataset.tfVal === "true" } : { ...s }
@@ -1395,7 +1401,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
 
     container.querySelectorAll("[data-save-sa-key]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const q = (review.short_answer || []).find((x) => x.id === btn.dataset.saveSaKey);
+        const q = (review.short_answer || []).find((x) => String(x.id) === String(btn.dataset.saveSaKey));
         const inp = container.querySelector(`[data-sa-key-input="${btn.dataset.saveSaKey}"]`);
         if (!q || !inp) return;
         const parts = inp.value
@@ -1418,7 +1424,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     container.querySelectorAll("[data-set-level-id]").forEach((sel) => {
       sel.addEventListener("change", async () => {
         const kind = sel.dataset.setLevelKind;
-        const q = (review[kind] || []).find((x) => x.id === sel.dataset.setLevelId);
+        const q = (review[kind] || []).find((x) => String(x.id) === String(sel.dataset.setLevelId));
         if (!q) return;
         try {
           await saveSingleQuestionToServer(

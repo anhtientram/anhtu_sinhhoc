@@ -21,8 +21,8 @@ import {
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
 } from "./interactive_blocks.js";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v14";
-import { mountQuizSection } from "./quiz.js?v=20261129-v14";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v15";
+import { mountQuizSection } from "./quiz.js?v=20261129-v15";
 import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js";
 import { mountTeacherDashboard } from "./teacher.js";
 import { mountYoutubeLibrary } from "./youtube_videos.js";

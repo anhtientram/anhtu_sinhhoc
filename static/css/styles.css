@@ -2294,7 +2294,7 @@ body.presentation-mode .center-tabs-bar {
   position: fixed;
   bottom: 20px;
   right: 20px;
-  z-index: 100;
+  z-index: 3000;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -5013,7 +5013,74 @@ body.sh12-protected img {
   }
 }
 
-/* ================== QUESTION & ANSWER EDITOR (ADMIN & TEACHER) ================== */
+/* ================== GENERIC MODAL OVERLAY & QUESTION/ANSWER EDITOR ================== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+  animation: modalFadeIn 0.14s ease-out;
+}
+
+@keyframes modalFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.modal-dialog {
+  width: 100%;
+  max-width: 780px;
+  max-height: 92vh;
+  background: var(--surface, #ffffff);
+  border-radius: 16px;
+  border: 1px solid var(--border, #dfe8e4);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.32);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--text, #0f1f1c);
+}
+
+.modal-header {
+  padding: 15px 20px;
+  background: linear-gradient(135deg, #f0fdfa 0%, #ffffff 100%);
+  border-bottom: 1px solid var(--border, #dfe8e4);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.modal-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.modal-footer {
+  padding: 13px 20px;
+  background: var(--surface-subtle, #f7faf9);
+  border-top: 1px solid var(--border, #dfe8e4);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
 .q-edit-btn {
   display: inline-flex;
   align-items: center;
