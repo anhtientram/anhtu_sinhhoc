@@ -4883,33 +4883,35 @@ body.sh12-protected img {
   position: absolute;
   inset: 0;
   background: linear-gradient(
-    90deg,
-    rgba(244, 252, 249, 0.97) 0%,
-    rgba(244, 252, 249, 0.91) 38%,
-    rgba(244, 252, 249, 0.56) 68%,
-    rgba(244, 252, 249, 0.14) 100%
+    96deg,
+    rgba(11, 37, 43, 0.96) 0%,
+    rgba(11, 37, 43, 0.87) 48%,
+    rgba(11, 37, 43, 0.52) 100%
   );
 }
 
 .page-header.bio-page-header.has-banner {
-  background: #f4fcf9;
+  background: var(--brand-navy);
 }
 
 .page-header.bio-page-header.has-banner .bio-page-header-main h1 {
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 10px rgba(11, 37, 43, 0.42);
 }
 
 .page-header.bio-page-header.has-banner .pill {
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(255, 255, 255, 0.15);
+  color: #F5FAF8;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 
 .page-header.bio-page-header.has-banner .bio-mode-segmented {
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  background: rgba(11, 37, 43, 0.86);
+  border: 1px solid rgba(53, 201, 176, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(4, 16, 20, 0.32);
 }
 
 .rt-banner-thumb {
@@ -4969,9 +4971,9 @@ body.sh12-protected img {
   .bio-header-banner-layer::after {
     background: linear-gradient(
       180deg,
-      rgba(244, 252, 249, 0.94) 0%,
-      rgba(244, 252, 249, 0.86) 60%,
-      rgba(244, 252, 249, 0.72) 100%
+      rgba(11, 37, 43, 0.96) 0%,
+      rgba(11, 37, 43, 0.88) 62%,
+      rgba(11, 37, 43, 0.72) 100%
     );
   }
 }
@@ -8734,35 +8736,70 @@ body.sh12-protected img {
   );
 }
 
-.bio-page-header.has-banner h1 {
+.page-header.bio-page-header.has-banner h1,
+.page-header.bio-page-header.has-banner .bio-page-header-main h1 {
   font-size: clamp(1.22rem, 2vw, 1.52rem);
   font-weight: 800;
   letter-spacing: -0.015em;
-  text-shadow: 0 1px 10px rgba(11, 37, 43, 0.4);
+  color: #FFFFFF !important;
+  text-shadow: 0 1px 10px rgba(11, 37, 43, 0.45) !important;
 }
 
-.bio-page-header.has-banner .bio-mode-segmented {
-  background: rgba(11, 37, 43, 0.78);
-  border: 1px solid rgba(53, 201, 176, 0.35);
+.page-header.bio-page-header.has-banner .pill {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #F5FAF8 !important;
+  border: 1px solid rgba(255, 255, 255, 0.30) !important;
+  font-weight: 700;
+}
+
+.page-header.bio-page-header.has-banner .pill-primary {
+  background: rgba(16, 124, 120, 0.48) !important;
+  color: #E8FBF7 !important;
+  border: 1px solid rgba(53, 201, 176, 0.58) !important;
+}
+
+.page-header.bio-page-header.has-banner .pill-muted {
+  background: rgba(255, 255, 255, 0.15) !important;
+  color: #F5FAF8 !important;
+  border: 1px solid rgba(255, 255, 255, 0.30) !important;
+}
+
+.page-header.bio-page-header.has-banner .pill-green {
+  background: rgba(21, 128, 61, 0.48) !important;
+  color: #DCFCE7 !important;
+  border: 1px solid rgba(134, 239, 172, 0.56) !important;
+}
+
+.page-header.bio-page-header.has-banner .pill-amber {
+  background: rgba(180, 83, 9, 0.52) !important;
+  color: #FEF3C7 !important;
+  border: 1px solid rgba(253, 230, 138, 0.58) !important;
+}
+
+.page-header.bio-page-header.has-banner .bio-mode-segmented {
+  background: rgba(11, 37, 43, 0.86) !important;
+  border: 1px solid rgba(53, 201, 176, 0.44) !important;
   padding: 4px;
   border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(4, 16, 20, 0.32) !important;
 }
 
-.bio-page-header.has-banner .bio-mode-segmented .seg-btn {
-  color: rgba(229, 245, 240, 0.88);
+.page-header.bio-page-header.has-banner .bio-mode-segmented .seg-btn {
+  background: transparent !important;
+  color: #E5F5F0 !important;
   font-weight: 700;
   border-radius: 7px;
 }
 
-.bio-page-header.has-banner .bio-mode-segmented .seg-btn:hover:not(.active) {
-  background: rgba(53, 201, 176, 0.14);
-  color: #FFFFFF;
+.page-header.bio-page-header.has-banner .bio-mode-segmented .seg-btn:hover:not(.active) {
+  background: rgba(53, 201, 176, 0.22) !important;
+  color: #FFFFFF !important;
 }
 
-.bio-page-header.has-banner .bio-mode-segmented .seg-btn.active {
-  background: var(--brand-teal);
-  color: #FFFFFF;
-  box-shadow: 0 2px 8px rgba(16, 124, 120, 0.36);
+.page-header.bio-page-header.has-banner .bio-mode-segmented .seg-btn.active {
+  background: var(--brand-teal) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 2px 10px rgba(16, 124, 120, 0.44) !important;
 }
 
 .bio-page-header.has-banner #toggle-key-edit.btn-secondary {
