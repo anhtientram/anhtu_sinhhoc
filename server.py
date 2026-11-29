@@ -76,11 +76,24 @@ from student_excel import (
     validate_username,
 )
 from honor_board import (
+    BADGE_BY_CODE,
     award_badge_for_quiz_attempt,
     build_honor_board_payload,
     build_student_honor_detail,
     record_daily_learning_activity,
     verify_and_grade_review_submission,
+)
+from progress_control import (
+    build_high_error_lessons_stats,
+    build_my_progress_dashboard,
+    get_active_review_session,
+    get_user_exercise_drafts,
+    get_user_theory_section_states,
+    save_exercise_draft,
+    save_review_session_answers,
+    start_review_session,
+    submit_review_session,
+    toggle_theory_section_status,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -726,7 +739,42 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     "SELECT * FROM lesson_progress WHERE user_id = ?",
                     (user["id"],),
                 ).fetchall()
-                return self.send_json(200, {"progress": [dict(r) for r in rows]})
+                sec_states = get_user_theory_section_states(conn, int(user["id"]))
+                return self.send_json(
+                    200,
+                    {
+                        "progress": [dict(r) for r in rows],
+                        "sections_by_lesson": sec_states["sections_by_lesson"],
+                        "exercise_records": sec_states["exercise_records"],
+                    },
+                )
+
+            if path == "/api/progress/theory-sections":
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                return self.send_json(200, get_user_theory_section_states(conn, int(user["id"])))
+
+            if path == "/api/progress/exercise-drafts":
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                topic_id = (qs.get("topic_id", [""])[0] or "").strip()
+                return self.send_json(200, get_user_exercise_drafts(conn, int(user["id"]), topic_id))
+
+            if path == "/api/progress/my-dashboard":
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                return self.send_json(200, build_my_progress_dashboard(conn, int(user["id"])))
+
+            if path == "/api/review/sessions/active":
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                topic_id = (qs.get("topic_id", [""])[0] or "").strip()
+                active_sess = get_active_review_session(conn, int(user["id"]), topic_id)
+                return self.send_json(200, {"session": active_sess})
 
             # Teacher-only endpoints
             if path == "/api/teacher/overview":
@@ -943,6 +991,27 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         "SELECT COUNT(*) FROM password_change_logs WHERE is_read = 0"
                     ).fetchone()[0]
 
+                # Gắn danh hiệu cao nhất & tổng danh hiệu vào từng học sinh + thống kê bài sai nhiều
+                badge_summary_rows = conn.execute(
+                    "SELECT user_id, badge_code, COUNT(*) AS cnt FROM student_quiz_badges GROUP BY user_id, badge_code"
+                ).fetchall()
+                b_by_user = {}
+                for br in badge_summary_rows:
+                    b_by_user.setdefault(int(br["user_id"]), {})[br["badge_code"]] = int(br["cnt"] or 0)
+                for st_item in student_list:
+                    bc = b_by_user.get(int(st_item["id"]), {})
+                    highest_code = ""
+                    for code in ("thach_dau", "cao_thu", "tinh_anh", "kim_cuong", "bach_kim"):
+                        if bc.get(code, 0) > 0:
+                            highest_code = code
+                            break
+                    st_item["highest_badge_code"] = highest_code
+                    st_item["highest_badge"] = BADGE_BY_CODE.get(highest_code)
+                    st_item["total_badges"] = sum(bc.values())
+                    st_item["badge_counts"] = bc
+
+                high_error_lessons = build_high_error_lessons_stats(conn)
+
                 return self.send_json(
                     200,
                     {
@@ -976,6 +1045,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         "login_logs": [dict(l) for l in login_logs],
                         "attempts": enriched_attempts_desc[:200],
                         "password_change_logs": pw_logs,
+                        "high_error_lessons": high_error_lessons,
                     },
                 )
 
@@ -2200,6 +2270,68 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 return self.send_json(200, {"ok": True})
 
+            # Phân hệ 1 (Lý thuyết): Đánh dấu / Bỏ đánh dấu từng đề mục lý thuyết độc lập
+            if path == "/api/progress/theory-section":
+                user = self.require_user(conn, qs, body)
+                if not user:
+                    return
+                topic_id = str(body.get("topic_id") or "").strip()
+                lesson_id = str(body.get("lesson_id") or "").strip()
+                section_key = str(body.get("section_key") or "").strip()
+                if not topic_id or not lesson_id or not section_key:
+                    return self.send_json(400, {"error": "Thiếu thông tin đề mục lý thuyết."})
+                res_sec = toggle_theory_section_status(
+                    conn,
+                    user_id=int(user["id"]),
+                    topic_id=topic_id,
+                    lesson_id=lesson_id,
+                    section_key=section_key,
+                    section_heading=str(body.get("section_heading") or section_key).strip(),
+                    completed=bool(body.get("completed", True)),
+                    total_sections=int(body.get("total_sections") or 0),
+                    lesson_number=str(body.get("lesson_number") or "").strip(),
+                    lesson_title=str(body.get("lesson_title") or "").strip(),
+                )
+                honor_chk = None
+                if user["role"] == "student" and res_sec["completed"]:
+                    try:
+                        honor_chk = record_daily_learning_activity(conn, int(user["id"]), source="theory_section")
+                    except Exception:
+                        honor_chk = None
+                res_sec["honor_checkin"] = honor_chk
+                return self.send_json(200, res_sec)
+
+            # Phân hệ 3 (Hệ thống ôn tập): Bắt đầu lượt làm bài kiểm soát chặt (5:3:2, đồng hồ, khóa tạo đề mới)
+            if path == "/api/review/sessions/start":
+                user = self.require_user(conn, qs, body)
+                if not user:
+                    return
+                code, res_start = start_review_session(
+                    conn,
+                    user_id=int(user["id"]),
+                    topic_id=str(body.get("topic_id") or "chu-de-1").strip(),
+                    quiz_type=str(body.get("quiz_type") or "mcq").strip(),
+                    lesson_id=str(body.get("lesson_id") or "").strip(),
+                    mcq_count=int(body.get("mcq_count") or 20),
+                )
+                return self.send_json(code, res_start)
+
+            # Phân hệ 3 (Hệ thống ôn tập): Nộp bài & chấm điểm máy chủ
+            m_rev_sub = re.match(r"^/api/review/sessions/([a-zA-Z0-9_-]+)/submit$", path)
+            if m_rev_sub:
+                user = self.require_user(conn, qs, body)
+                if not user:
+                    return
+                res_sub = submit_review_session(
+                    conn,
+                    user_id=int(user["id"]),
+                    session_uid=m_rev_sub.group(1),
+                    answers_override=body.get("answers") if isinstance(body.get("answers"), dict) else None,
+                    auto_timeout=bool(body.get("auto_timeout")),
+                )
+                status_code = res_sub.pop("status_code", 200)
+                return self.send_json(status_code, res_sub)
+
             # Ghi nhận tự động các mục Lý thuyết học sinh đã đọc trong phiên học
             if path == "/api/analytics/theory-read":
                 user = self.require_user(conn, qs, body)
@@ -2262,6 +2394,15 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     uid_key = str(rec.get("unit_id") or "").strip()
                     if not uid_key:
                         continue
+                    ans_cnt = int(rec.get("answered_count") or 0)
+                    tot_it = max(1, int(rec.get("total_items") or 1))
+                    if user["role"] == "student" and ans_cnt < tot_it:
+                        return self.send_json(
+                            400,
+                            {
+                                "error": f"Vui lòng hoàn thành tất cả {tot_it} câu hỏi trong phần bài tập này trước khi kiểm tra đáp án (hiện mới trả lời {ans_cnt}/{tot_it})."
+                            },
+                        )
                     upsert_exercise_record(
                         conn,
                         user["id"],
@@ -2270,14 +2411,20 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         str(rec.get("lesson_label") or lesson_label),
                         uid_key,
                         str(rec.get("unit_title") or uid_key),
-                        int(rec.get("correct_count") or 0),
-                        int(rec.get("answered_count") or 0),
-                        int(rec.get("total_items") or 1),
+                        min(tot_it, max(0, int(rec.get("correct_count") or 0))),
+                        min(tot_it, max(0, ans_cnt)),
+                        tot_it,
                         ts=ts,
                     )
                     saved += 1
                 conn.commit()
-                return self.send_json(200, {"ok": True, "saved": saved})
+                honor_chk = None
+                if user["role"] == "student" and saved > 0:
+                    try:
+                        honor_chk = record_daily_learning_activity(conn, int(user["id"]), source=f"exercise_{source_tab}")
+                    except Exception:
+                        honor_chk = None
+                return self.send_json(200, {"ok": True, "saved": saved, "honor_checkin": honor_chk})
 
             # Admin: Create new topic
             if path == "/api/topics":
@@ -3153,6 +3300,41 @@ class Bio12Handler(BaseHTTPRequestHandler):
 
     def _dispatch_put(self, conn, path, qs, body):
         if True:
+            # Lưu nháp bài tập Lý thuyết / Hệ thống kiến thức (tự động khôi phục sau khi đăng xuất/đăng nhập lại)
+            if path == "/api/progress/exercise-draft":
+                user = self.require_user(conn, qs, body)
+                if not user:
+                    return
+                topic_id = str(body.get("topic_id") or "").strip()
+                source_tab = str(body.get("source_tab") or "theory").strip()
+                scope_key = str(body.get("scope_key") or "").strip()
+                if not topic_id or not scope_key:
+                    return self.send_json(400, {"error": "Thiếu topic_id hoặc scope_key."})
+                res_d = save_exercise_draft(
+                    conn,
+                    user_id=int(user["id"]),
+                    topic_id=topic_id,
+                    source_tab=source_tab,
+                    scope_key=scope_key,
+                    answers=body.get("answers") or {},
+                    checked_units=body.get("checked_units") or [],
+                )
+                return self.send_json(200, res_d)
+
+            # Tự động lưu câu trả lời trong lượt làm bài Ôn tập đang mở
+            m_rev_ans = re.match(r"^/api/review/sessions/([a-zA-Z0-9_-]+)/answers$", path)
+            if m_rev_ans:
+                user = self.require_user(conn, qs, body)
+                if not user:
+                    return
+                code, res_a = save_review_session_answers(
+                    conn,
+                    user_id=int(user["id"]),
+                    session_uid=m_rev_ans.group(1),
+                    answers=body.get("answers") or {},
+                )
+                return self.send_json(code, res_a)
+
             # Update user profile (Student or Teacher)
             if path == "/api/profile":
                 user = self.require_user(conn, qs, body)

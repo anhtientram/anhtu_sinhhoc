@@ -246,6 +246,37 @@ export async function openStudentAchievementModal(userId, { currentUser, showToa
               </div>
             </div>
 
+            ${data.learning_progress
+        ? (() => {
+          const lp = data.learning_progress;
+          const deltaVal = lp.review_improvement_delta;
+          const deltaTag =
+            deltaVal !== null && deltaVal !== undefined
+              ? ` · ${deltaVal > 0 ? `↗ +${fmtVNNum(deltaVal, 2)}đ` : deltaVal < 0 ? `↘ ${fmtVNNum(deltaVal, 2)}đ` : "→ ổn định"}`
+              : "";
+          return `
+                  <div class="hb-progress-sync">
+                    <div class="hb-progress-sync-title">📊 Tiến độ học tập đồng bộ 3 phân hệ</div>
+                    <div class="hb-progress-sync-grid">
+                      <div class="hb-ps-cell">
+                        <span class="hb-ps-lbl">1. Lý thuyết hoàn thành</span>
+                        <strong>${lp.completed_lessons ?? 0}/${lp.total_lessons ?? 0} bài (${fmtVNNum(lp.theory_completion_pct ?? 0, 1)}%)</strong>
+                      </div>
+                      <div class="hb-ps-cell">
+                        <span class="hb-ps-lbl">2. Hệ thống kiến thức</span>
+                        <strong>${lp.ks_answered_questions ?? 0}/${lp.ks_total_questions ?? 0} câu · Đúng ${lp.ks_accuracy_pct !== null && lp.ks_accuracy_pct !== undefined ? `${fmtVNNum(lp.ks_accuracy_pct, 1)}%` : "Chưa chấm"}</strong>
+                      </div>
+                      <div class="hb-ps-cell">
+                        <span class="hb-ps-lbl">3. Hệ thống ôn tập</span>
+                        <strong>${lp.review_total_submitted ?? 0} đề · TB ${lp.review_avg_score_10 !== null && lp.review_avg_score_10 !== undefined ? `${fmtVNNum(lp.review_avg_score_10, 2)}/10` : "—"} · Cao nhất ${lp.review_best_score_10 !== null && lp.review_best_score_10 !== undefined ? `${fmtVNNum(lp.review_best_score_10, 2)}/10` : "—"}${deltaTag}</strong>
+                      </div>
+                    </div>
+                  </div>
+                `;
+        })()
+        : ""
+      }
+
             <!-- Khích lệ & Lịch 14 ngày gần nhất -->
             <div class="hb-streak-banner">
               <div style="font-size:0.86rem;font-weight:600;color:#0f4c46;">

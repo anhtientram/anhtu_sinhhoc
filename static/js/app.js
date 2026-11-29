@@ -17,15 +17,20 @@ import { initContentGuard, setContentGuardAdmin } from "./content_guard.js?v=202
 import { escapeHtml, formatBioHtml } from "./format.js";
 import {
   bindInteractiveExerciseEvents,
+  clearExerciseState,
   collectInteractiveUnitIds,
+  getLessonExerciseSummary,
+  hydrateExerciseState,
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
-} from "./interactive_blocks.js";
-import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v17";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v17";
-import { mountQuizSection } from "./quiz.js?v=20261129-v17";
-import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v17";
-import { mountTeacherDashboard } from "./teacher.js?v=20261129-v17";
+} from "./interactive_blocks.js?v=20261129-v18";
+import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v18";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v18";
+import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v18";
+import { mountQuizSection } from "./quiz.js?v=20261129-v18";
+import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261129-v18";
+import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v18";
+import { mountTeacherDashboard } from "./teacher.js?v=20261129-v18";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");
@@ -92,6 +97,8 @@ const state = {
   lastHeartbeatTs: 0,
 
   completedLessonIds: new Set(),
+  theorySectionsByLesson: {}, // { lesson_id: Set<section_key> }
+  reviewStaffMode: "edit", // 'edit' (Admin/GV sửa câu hỏi) | 'exam' (Phòng ôn tập chuẩn 5:3:2)
   mySessions: [],
 
   loginRole: "admin", // 'admin' | 'teacher' | 'student'
@@ -248,6 +255,8 @@ async function handleLeaveClass(shouldLogout = false) {
 
   if (shouldLogout) {
     stopMockExamTimers();
+    stopControlledReviewTimer();
+    clearExerciseState();
     try {
       await api.logout();
     } catch { }
@@ -257,6 +266,8 @@ async function handleLeaveClass(shouldLogout = false) {
     state.topicsList = [];
     state.topicCache = {};
     state.activeTopic = null;
+    state.completedLessonIds = new Set();
+    state.theorySectionsByLesson = {};
     state.activeTab = "theory";
     state.theoryMode = "lessons";
     state.knowledgeMode = "source";
@@ -391,10 +402,30 @@ async function switchTopicSmoothly(targetId, preferredLessonId = "", skipUrlSync
 
 async function loadMyProgressAndSessions() {
   try {
-    const [progRes, sessRes] = await Promise.all([api.myProgress(), api.mySessions()]);
+    const [progRes, sessRes, draftsRes] = await Promise.all([
+      api.myProgress(),
+      api.mySessions(),
+      api.getExerciseDrafts().catch(() => ({ answers: {}, checked_units: [] })),
+    ]);
     state.completedLessonIds = new Set(
       (progRes.progress || []).filter((p) => p.completed).map((p) => p.lesson_id)
     );
+    const secMap = {};
+    const rawSecByLesson = progRes.sections_by_lesson || {};
+    Object.entries(rawSecByLesson).forEach(([lid, secObj]) => {
+      const doneSet = new Set();
+      if (secObj && typeof secObj === "object") {
+        Object.entries(secObj).forEach(([skey, isDone]) => {
+          if (isDone) doneSet.add(skey);
+        });
+      }
+      secMap[lid] = doneSet;
+    });
+    state.theorySectionsByLesson = secMap;
+    hydrateExerciseState({
+      answers: draftsRes?.answers || {},
+      checked_units: draftsRes?.checked_units || [],
+    });
     state.mySessions = sessRes.sessions || [];
   } catch { }
 }
@@ -742,6 +773,7 @@ function renderQuickTabsMiniHtml(activeTab) {
       <button type="button" class="sticky-qtab ${activeTab === "review" ? "active" : ""}" data-quick-tab="review" title="3. Hệ thống ôn tập">Ôn tập</button>
       <button type="button" class="sticky-qtab ${activeTab === "mock_exam" ? "active" : ""}" data-quick-tab="mock_exam" title="Thi thử TN THPT">Thi thử</button>
       <button type="button" class="sticky-qtab ${activeTab === "honor_board" ? "active" : ""}" data-quick-tab="honor_board" title="Bảng Vinh Danh Học Sinh">🏆 Vinh danh</button>
+      <button type="button" class="sticky-qtab ${activeTab === "my_progress" ? "active" : ""}" data-quick-tab="my_progress" title="Tiến độ học tập của tôi">📊 Tiến độ</button>
       <button type="button" class="sticky-qtab sticky-qtab-top" data-scroll-top title="Lên đầu trang">↑</button>
     </div>
   `;
@@ -764,6 +796,9 @@ function ensureQuickNavDelegated() {
       if (!nextTab) return;
       if (state.activeTab === "mock_exam" && nextTab !== "mock_exam") {
         stopMockExamTimers();
+      }
+      if (state.activeTab === "review" && nextTab !== "review") {
+        stopControlledReviewTimer();
       }
       if (state.activeTab === "theory" && nextTab !== "theory") {
         cleanupTheoryObserver();
@@ -868,6 +903,8 @@ function renderMainShell() {
     ? "Thi thử Tốt nghiệp THPT"
     : state.activeTab === "honor_board"
     ? "🏆 Bảng Vinh Danh Học Sinh"
+    : state.activeTab === "my_progress"
+    ? "📊 Tiến độ học tập của tôi"
     : state.activeTab === "profile"
     ? "Hồ sơ cá nhân"
     : topic?.title || "";
@@ -970,6 +1007,7 @@ function renderMainShell() {
             <button class="drawer-item ${state.activeTab === "review" ? "active" : ""}" data-drawer-tab="review">${ICONS.checkSquare}<span>3. Hệ thống ôn tập (3 phần)</span></button>
             <button class="drawer-item ${state.activeTab === "mock_exam" ? "active" : ""}" data-drawer-tab="mock_exam">${ICONS.award}<span>Thi thử Tốt nghiệp THPT</span></button>
             <button class="drawer-item ${state.activeTab === "honor_board" ? "active" : ""}" data-drawer-tab="honor_board">${ICONS.trophy}<span>🏆 Bảng Vinh Danh Học Sinh</span></button>
+            <button class="drawer-item ${state.activeTab === "my_progress" ? "active" : ""}" data-drawer-tab="my_progress">${ICONS.barChart}<span>📊 Tiến độ học tập của tôi</span></button>
             ${!effectiveStudentView
       ? `<button class="drawer-item ${state.activeTab === "teacher" ? "active" : ""}" data-drawer-tab="teacher">${ICONS.barChart}<span>${isAdmin ? "Quản trị &amp; Quản lý lớp" : "Quản lý lớp học"}</span></button>`
       : ""
@@ -1087,10 +1125,14 @@ function renderMainShell() {
               <span class="topic-color-title">Thi thử Tốt nghiệp THPT</span>
             </button>
 
-            <div class="topics-rail-divider">Vinh danh &amp; Động lực</div>
+            <div class="topics-rail-divider">Vinh danh &amp; Tiến độ</div>
             <button class="topic-color-card topic-theme-honor ${state.activeTab === "honor_board" ? "active" : ""}" data-tab="honor_board">
               <span class="topic-color-badge">🏆 XẾP HẠNG · HUY HIỆU</span>
               <span class="topic-color-title">Bảng Vinh Danh Học Sinh</span>
+            </button>
+            <button class="topic-color-card topic-theme-progress ${state.activeTab === "my_progress" ? "active" : ""}" data-tab="my_progress">
+              <span class="topic-color-badge">📊 3 PHÂN HỆ · BIỂU ĐỒ</span>
+              <span class="topic-color-title">Tiến độ học tập của tôi</span>
             </button>
           </div>
 
@@ -1126,6 +1168,9 @@ function renderMainShell() {
                   </button>
                   <button class="center-tab-card ctab-honor ${state.activeTab === "honor_board" ? "active" : ""}" data-tab="honor_board">
                     ${ICONS.trophy}<span>🏆 Bảng Vinh Danh</span>
+                  </button>
+                  <button class="center-tab-card ctab-progress ${state.activeTab === "my_progress" ? "active" : ""}" data-tab="my_progress">
+                    ${ICONS.barChart}<span>📊 Tiến độ của tôi</span>
                   </button>
                 </nav>
               `
@@ -1193,6 +1238,8 @@ function renderMainShell() {
   document.getElementById("drawer-backdrop")?.addEventListener("click", () => setDrawer(false));
 
   document.getElementById("btn-brand-home")?.addEventListener("click", () => {
+    stopMockExamTimers();
+    stopControlledReviewTimer();
     state.activeTab = "theory";
     syncCurrentUrl(false);
     render();
@@ -1201,9 +1248,11 @@ function renderMainShell() {
   document.querySelectorAll("[data-select-topic]").forEach((btn) => {
     btn.addEventListener("click", () => {
       stopMockExamTimers();
+      stopControlledReviewTimer();
       if (
         state.activeTab === "mock_exam" ||
         state.activeTab === "honor_board" ||
+        state.activeTab === "my_progress" ||
         state.activeTab === "teacher" ||
         state.activeTab === "profile"
       ) {
@@ -1216,6 +1265,7 @@ function renderMainShell() {
   document.querySelectorAll("[data-drawer-lesson]").forEach((btn) => {
     btn.addEventListener("click", () => {
       stopMockExamTimers();
+      stopControlledReviewTimer();
       state.mobileMenuOpen = false;
       state.activeTab = "theory";
       state.theoryMode = "lessons";
@@ -1230,6 +1280,9 @@ function renderMainShell() {
       const nextTab = btn.dataset.tab || btn.dataset.drawerTab;
       if (state.activeTab === "mock_exam" && nextTab !== "mock_exam") {
         stopMockExamTimers();
+      }
+      if (state.activeTab === "review" && nextTab !== "review") {
+        stopControlledReviewTimer();
       }
       if (state.activeTab === "theory" && nextTab !== "theory") {
         cleanupTheoryObserver();
@@ -1304,6 +1357,36 @@ function renderMainShell() {
         syncCurrentUrl(false);
         render();
         window.scrollTo({ top: 0, behavior: "smooth" });
+      },
+    });
+  } else if (state.activeTab === "my_progress") {
+    mountProgressDashboard(tabView, {
+      currentUser: state.user,
+      showToast,
+      onNavigateTab: (nextTab) => {
+        state.activeTab = nextTab;
+        syncCurrentUrl(false);
+        render();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      },
+      onOpenHonorProfile: () => {
+        if (state.user?.id) {
+          openStudentAchievementModal(state.user.id, { currentUser: state.user, showToast });
+        }
+      },
+      onJumpToLesson: async (topicId, lessonId, targetTab = "theory") => {
+        stopControlledReviewTimer();
+        state.activeTab = targetTab || "theory";
+        state.theoryMode = "lessons";
+        state.knowledgeMode = "source";
+        if (topicId && topicId !== state.activeTopicId) {
+          await switchTopicSmoothly(topicId, lessonId || "");
+        } else {
+          if (lessonId) state.activeLessonId = lessonId;
+          syncCurrentUrl(false);
+          render();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
       },
     });
   } else if (state.activeTab === "teacher") {
@@ -1382,7 +1465,11 @@ function renderTheoryTab(container) {
   const ytCount = (topic.youtube_videos || []).length;
   const canManageYt = state.user?.role === "admin" && !state.teacherPreviewAsStudent;
 
-  const doneCount = lessons.filter((l) => state.completedLessonIds.has(l.id)).length;
+  const doneCount = lessons.filter((l) => {
+    const lSecs = l.sections || [];
+    const lSet = state.theorySectionsByLesson[l.id] || new Set();
+    return lSecs.length > 0 ? lSecs.every((_, i) => lSet.has(`sec-${i}`)) : state.completedLessonIds.has(l.id);
+  }).length;
 
   container.innerHTML = `
     <div class="page-header bio-page-header ${topic.banner_image ? "has-banner" : ""}">
@@ -1433,9 +1520,51 @@ function renderTheoryTab(container) {
     return;
   }
 
-  const isDone = state.completedLessonIds.has(activeLesson.id);
-  const allLessonBlocks = (activeLesson.sections || []).flatMap((sec) => sec.blocks || []);
+  const lessonSections = activeLesson.sections || [];
+  const totalSections = lessonSections.length;
+  if (!state.theorySectionsByLesson[activeLesson.id]) {
+    state.theorySectionsByLesson[activeLesson.id] = new Set();
+  }
+  const checkedSet = state.theorySectionsByLesson[activeLesson.id];
+  const checkedSectionsCount = lessonSections.filter((_, idx) => checkedSet.has(`sec-${idx}`)).length;
+  const isDone = totalSections > 0 ? checkedSectionsCount >= totalSections : state.completedLessonIds.has(activeLesson.id);
+  const theoryPct = totalSections > 0 ? Math.round((checkedSectionsCount * 1000) / totalSections) / 10 : 0;
+  const lessonStatusBadge =
+    checkedSectionsCount === 0
+      ? `<span class="pill pill-muted">Chưa học</span>`
+      : checkedSectionsCount < totalSections
+      ? `<span class="pill pill-amber">Đang học (${theoryPct}%)</span>`
+      : `<span class="pill pill-green">✓ Hoàn thành bài</span>`;
+
+  const allLessonBlocks = lessonSections.flatMap((sec) => sec.blocks || []);
   const lessonInteractiveIds = collectInteractiveUnitIds(allLessonBlocks);
+
+  // Render trước các khối bài học để cập nhật bộ đếm câu hỏi bài tập trong unitStatsRegistry
+  const sectionsHtml = lessonSections
+    .map((sec, sIdx) => {
+      const isYccd = /yêu cầu cần đạt/i.test(sec.heading || "");
+      const secKey = `sec-${sIdx}`;
+      const secHeading = (sec.heading || `Mục ${sIdx + 1}`).trim();
+      const isSecChecked = checkedSet.has(secKey);
+      const secBlocksHtml = (sec.blocks || []).length
+        ? renderDocumentBlocks(sec.blocks, false)
+        : `<ul style="margin:0;padding-left:20px;color:var(--text-secondary);">${(sec.points || []).map((pt) => `<li>${formatBioHtml(pt)}</li>`).join("")}</ul>`;
+      return `
+        <section class="theory-section ${isYccd ? "yccd-box" : ""} ${isSecChecked ? "is-sec-done" : ""}" data-section-key="${secKey}" data-section-heading="${escapeHtml(secHeading)}">
+          <div class="theory-sec-head">
+            <h3>${formatBioHtml(sec.heading)}</h3>
+            <button type="button" class="theory-chk-btn ${isSecChecked ? "is-checked" : ""}" data-toggle-theory-sec="${secKey}" data-sec-heading="${escapeHtml(secHeading)}" aria-pressed="${isSecChecked}" title="${isSecChecked ? "Nhấn để bỏ đánh dấu đã học đề mục này" : "Nhấn để đánh dấu đã hoàn thành đề mục này"}">
+              <span class="theory-chk-box">${isSecChecked ? "✓" : ""}</span>
+              <span>${isSecChecked ? "Đã học" : "Đánh dấu đã học"}</span>
+            </button>
+          </div>
+          ${secBlocksHtml}
+        </section>
+      `;
+    })
+    .join("");
+
+  const exSum = getLessonExerciseSummary(lessonInteractiveIds);
 
   bodyEl.innerHTML = `
     <div class="sticky-sentinel" data-sticky-sub-sentinel aria-hidden="true"></div>
@@ -1443,11 +1572,13 @@ function renderTheoryTab(container) {
       <div class="sticky-lessons-list">
         ${lessons
       .map((l) => {
-        const done = state.completedLessonIds.has(l.id);
+        const lSecs = l.sections || [];
+        const lSet = state.theorySectionsByLesson[l.id] || new Set();
+        const lDone = lSecs.length > 0 ? lSecs.every((_, i) => lSet.has(`sec-${i}`)) : state.completedLessonIds.has(l.id);
         return `
             <button class="lesson-pill-tab ${l.id === activeLesson.id ? "active" : ""}" data-lesson-id="${l.id}" title="${escapeHtml(l.number)}: ${escapeHtml(l.title)}">
-              <span class="lesson-pill-short">${escapeHtml(l.number)}${done ? " ✓" : ""}</span>
-              <span class="lesson-pill-full">${escapeHtml(l.number)}: ${escapeHtml(l.title)}${done ? " ✓" : ""}</span>
+              <span class="lesson-pill-short">${escapeHtml(l.number)}${lDone ? " ✓" : ""}</span>
+              <span class="lesson-pill-full">${escapeHtml(l.number)}: ${escapeHtml(l.title)}${lDone ? " ✓" : ""}</span>
             </button>
           `;
       })
@@ -1457,34 +1588,45 @@ function renderTheoryTab(container) {
     </div>
 
     <article class="card prose-article">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--border);">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border);">
         <div>
-          <span class="pill pill-primary">${escapeHtml(activeLesson.number)}</span>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="pill pill-primary">${escapeHtml(activeLesson.number)}</span>
+            <span id="theory-lesson-status-pill">${lessonStatusBadge}</span>
+          </div>
           <h2 style="margin:6px 0 0;font-size:1.25rem;font-weight:700;">${formatBioHtml(activeLesson.title)}</h2>
         </div>
         <button class="btn btn-sm ${isDone ? "btn-soft" : "btn-primary"}" id="btn-mark-lesson">
-          ${isDone ? "Đã hoàn thành" : "Đánh dấu đã học"}
+          ${isDone ? "✓ Đã hoàn thành cả bài (Nhấn để bỏ)" : "☑ Đánh dấu hoàn thành cả bài"}
         </button>
+      </div>
+
+      <!-- Thẻ Tiến độ riêng biệt: Lý thuyết vs Bài tập vận dụng trong bài -->
+      <div class="lesson-prog-card" id="theory-lesson-prog-card">
+        <div class="lesson-prog-item">
+          <div class="lesson-prog-head">
+            <span class="lesson-prog-lbl">📘 Tiến độ Lý thuyết (đánh dấu từng đề mục)</span>
+            <strong id="theory-sec-progress-text">${checkedSectionsCount}/${totalSections} đề mục (${theoryPct}%)</strong>
+          </div>
+          <div class="progress-bar-track"><div class="progress-bar-fill" id="theory-sec-progress-bar" style="width:${Math.min(100, theoryPct)}%;"></div></div>
+        </div>
+        ${exSum.totalItems > 0
+      ? `
+          <div class="lesson-prog-item">
+            <div class="lesson-prog-head">
+              <span class="lesson-prog-lbl">✍️ Tiến độ Bài tập trong bài</span>
+              <strong id="theory-ex-progress-text">${exSum.answeredItems}/${exSum.totalItems} câu (${exSum.completionPct}%) · Tỉ lệ đúng: ${exSum.accuracyPct !== null ? `${exSum.accuracyPct}%` : "Chưa chấm"}</strong>
+            </div>
+            <div class="progress-bar-track"><div class="progress-bar-fill fill-blue" id="theory-ex-progress-bar" style="width:${Math.min(100, exSum.completionPct)}%;"></div></div>
+          </div>
+        `
+      : ""
+    }
       </div>
 
       ${renderInteractiveToolbar(lessonInteractiveIds, `bài ${activeLesson.number}`)}
 
-      ${(activeLesson.sections || [])
-      .map((sec, sIdx) => {
-        const isYccd = /yêu cầu cần đạt/i.test(sec.heading || "");
-        const secKey = `sec-${sIdx}`;
-        const secHeading = (sec.heading || `Mục ${sIdx + 1}`).trim();
-        return `
-          <section class="theory-section ${isYccd ? "yccd-box" : ""}" data-section-key="${secKey}" data-section-heading="${escapeHtml(secHeading)}">
-            <h3>${formatBioHtml(sec.heading)}</h3>
-            ${(sec.blocks || []).length
-            ? renderDocumentBlocks(sec.blocks, false)
-            : `<ul style="margin:0;padding-left:20px;color:var(--text-secondary);">${(sec.points || []).map((pt) => `<li>${formatBioHtml(pt)}</li>`).join("")}</ul>`
-          }
-          </section>
-        `;
-      })
-      .join("")}
+      ${sectionsHtml}
 
       <div id="lesson-interactive-sim"></div>
 
@@ -1495,14 +1637,91 @@ function renderTheoryTab(container) {
     </article>
   `;
 
+  const updateTheoryExerciseStatsDom = (sum) => {
+    const txtEl = bodyEl.querySelector("#theory-ex-progress-text");
+    const barEl = bodyEl.querySelector("#theory-ex-progress-bar");
+    if (txtEl && sum) {
+      txtEl.textContent = `${sum.answeredItems}/${sum.totalItems} câu (${sum.completionPct}%) · Tỉ lệ đúng: ${sum.accuracyPct !== null ? `${sum.accuracyPct}%` : "Chưa chấm"}`;
+    }
+    if (barEl && sum) {
+      barEl.style.width = `${Math.min(100, sum.completionPct || 0)}%`;
+    }
+  };
+
   bindInteractiveExerciseEvents(bodyEl, lessonInteractiveIds, () => renderTheoryTab(container), {
     topicId: topic.id,
     sourceTab: "theory",
+    scopeKey: activeLesson.id,
     lessonLabel: `${activeLesson.number}: ${activeLesson.title}`,
+    showToast,
+    onStatsChanged: updateTheoryExerciseStatsDom,
   });
 
-  // Tự động theo dõi các mục Lý thuyết học sinh đã đọc trong phiên học
-  setupTheorySectionObserver(bodyEl, topic, activeLesson);
+  // Đánh dấu / bỏ đánh dấu từng đề mục lý thuyết độc lập (lưu ngay về máy chủ)
+  bodyEl.querySelectorAll("[data-toggle-theory-sec]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const secKey = btn.dataset.toggleTheorySec;
+      const secHeading = btn.dataset.secHeading || secKey;
+      const curSet = state.theorySectionsByLesson[activeLesson.id] || new Set();
+      const nextCompleted = !curSet.has(secKey);
+      btn.disabled = true;
+      try {
+        const res = await api.toggleTheorySection({
+          topic_id: topic.id,
+          lesson_id: activeLesson.id,
+          lesson_number: activeLesson.number || "",
+          lesson_title: activeLesson.title || "",
+          section_key: secKey,
+          section_heading: secHeading,
+          completed: nextCompleted,
+          total_sections: totalSections,
+        });
+        const nextSet = new Set(res.done_section_keys || []);
+        state.theorySectionsByLesson[activeLesson.id] = nextSet;
+        if (res.lesson_completed) {
+          state.completedLessonIds.add(activeLesson.id);
+        } else {
+          state.completedLessonIds.delete(activeLesson.id);
+        }
+        clientCache.invalidateTeacherData();
+
+        // Cập nhật UI tức thì mà không làm mất vị trí cuộn
+        btn.classList.toggle("is-checked", nextCompleted);
+        btn.setAttribute("aria-pressed", String(nextCompleted));
+        btn.innerHTML = `<span class="theory-chk-box">${nextCompleted ? "✓" : ""}</span><span>${nextCompleted ? "Đã học" : "Đánh dấu đã học"}</span>`;
+        btn.closest("section.theory-section")?.classList.toggle("is-sec-done", nextCompleted);
+
+        const cnt = res.studied_sections ?? nextSet.size;
+        const pct = res.theory_pct ?? (totalSections > 0 ? Math.round((cnt * 1000) / totalSections) / 10 : 0);
+        const secTxt = bodyEl.querySelector("#theory-sec-progress-text");
+        const secBar = bodyEl.querySelector("#theory-sec-progress-bar");
+        const statusHost = bodyEl.querySelector("#theory-lesson-status-pill");
+        if (secTxt) secTxt.textContent = `${cnt}/${totalSections} đề mục (${pct}%)`;
+        if (secBar) secBar.style.width = `${Math.min(100, pct)}%`;
+        if (statusHost) {
+          statusHost.innerHTML =
+            cnt === 0
+              ? `<span class="pill pill-muted">Chưa học</span>`
+              : cnt < totalSections
+              ? `<span class="pill pill-amber">Đang học (${pct}%)</span>`
+              : `<span class="pill pill-green">✓ Hoàn thành bài</span>`;
+        }
+        const markBtn = bodyEl.querySelector("#btn-mark-lesson");
+        if (markBtn) {
+          const allDone = Boolean(res.lesson_completed);
+          markBtn.className = `btn btn-sm ${allDone ? "btn-soft" : "btn-primary"}`;
+          markBtn.textContent = allDone ? "✓ Đã hoàn thành cả bài (Nhấn để bỏ)" : "☑ Đánh dấu hoàn thành cả bài";
+        }
+        if (nextCompleted && res.lesson_completed) {
+          showToast(`🎉 Bạn đã hoàn thành 100% đề mục Lý thuyết của ${activeLesson.number}!`, "success");
+        }
+      } catch (err) {
+        showToast(err.message || "Không thể lưu trạng thái đề mục.", "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
 
   if (activeLesson.interactive_diagram) {
     mountInteractiveDiagram(bodyEl.querySelector("#lesson-interactive-sim"), activeLesson.interactive_diagram);
@@ -1520,33 +1739,35 @@ function renderTheoryTab(container) {
   });
 
   bodyEl.querySelector("#btn-mark-lesson")?.addEventListener("click", async () => {
+    const curSet = state.theorySectionsByLesson[activeLesson.id] || new Set();
+    const currentlyAllDone = totalSections > 0 ? lessonSections.every((_, i) => curSet.has(`sec-${i}`)) : state.completedLessonIds.has(activeLesson.id);
+    const targetCompleted = !currentlyAllDone;
     try {
-      const allSectionsPayload = (activeLesson.sections || []).map((sec, sIdx) => ({
-        key: `sec-${sIdx}`,
-        heading: (sec.heading || `Mục ${sIdx + 1}`).trim(),
-        duration_delta: 10,
-        completed: 1,
-      }));
-      await Promise.all([
-        api.saveProgress({
-          topic_id: topic.id,
-          lesson_id: activeLesson.id,
-          completed: true,
-          checkpoint_score: 1,
-        }),
-        api.recordTheoryReads({
+      for (let sIdx = 0; sIdx < lessonSections.length; sIdx += 1) {
+        const sec = lessonSections[sIdx];
+        const secKey = `sec-${sIdx}`;
+        const secHeading = (sec.heading || `Mục ${sIdx + 1}`).trim();
+        await api.toggleTheorySection({
           topic_id: topic.id,
           lesson_id: activeLesson.id,
           lesson_number: activeLesson.number || "",
           lesson_title: activeLesson.title || "",
-          mark_lesson_done: true,
-          sections: allSectionsPayload,
-        }),
-      ]);
-      state.completedLessonIds.add(activeLesson.id);
-      allSectionsPayload.forEach((s) => recordedTheorySectionKeys.add(`${activeLesson.id}::${s.key}`));
+          section_key: secKey,
+          section_heading: secHeading,
+          completed: targetCompleted,
+          total_sections: totalSections,
+        });
+      }
+      if (targetCompleted) {
+        state.completedLessonIds.add(activeLesson.id);
+        state.theorySectionsByLesson[activeLesson.id] = new Set(lessonSections.map((_, i) => `sec-${i}`));
+        showToast(`Đã đánh dấu hoàn thành tất cả ${totalSections} đề mục của ${activeLesson.number}.`, "success");
+      } else {
+        state.completedLessonIds.delete(activeLesson.id);
+        state.theorySectionsByLesson[activeLesson.id] = new Set();
+        showToast(`Đã bỏ đánh dấu hoàn thành của ${activeLesson.number}.`, "info");
+      }
       clientCache.invalidateTeacherData();
-      showToast(`Đã lưu tiến độ ${activeLesson.number} (${allSectionsPayload.length} mục lý thuyết)`, "success");
       renderTheoryTab(container);
     } catch (err) {
       showToast(err.message, "error");
@@ -1629,6 +1850,28 @@ function renderKnowledgeTab(container) {
     if (ksMode === "source" && units.length) {
       const unit = units[activeUnitIdx] || units[0];
       const unitInteractiveIds = collectInteractiveUnitIds(unit.blocks || []);
+      const renderedBlocksHtml = renderDocumentBlocks(unit.blocks, true);
+      const ksSum = getLessonExerciseSummary(unitInteractiveIds);
+
+      const renderKsStatsHtml = (sum) => `
+        <div class="ks-stats-grid">
+          <div class="ks-stat-box"><span>Tổng số câu</span><strong>${sum.totalItems}</strong></div>
+          <div class="ks-stat-box is-blue"><span>Đã làm</span><strong>${sum.answeredItems}</strong></div>
+          <div class="ks-stat-box is-gray"><span>Chưa làm</span><strong>${sum.unansweredItems}</strong></div>
+          <div class="ks-stat-box is-green"><span>Đúng</span><strong>${sum.gradedItems > 0 ? sum.correctItems : "—"}</strong></div>
+          <div class="ks-stat-box is-red"><span>Sai</span><strong>${sum.gradedItems > 0 ? sum.wrongItems : "—"}</strong></div>
+          <div class="ks-stat-box"><span>Hoàn thành</span><strong>${sum.completionPct}%</strong></div>
+          <div class="ks-stat-box is-teal"><span>Tỉ lệ đúng</span><strong>${sum.accuracyPct !== null ? `${sum.accuracyPct}%` : "Chưa chấm"}</strong></div>
+        </div>
+        <div class="ks-legend-bar">
+          <span class="ex-q-state ex-st-empty">Chưa làm</span>
+          <span class="ex-q-state ex-st-answered">Đã làm</span>
+          <span class="ex-q-state ex-st-correct">Đúng</span>
+          <span class="ex-q-state ex-st-wrong">Sai</span>
+          <span class="ks-legend-note">Hoàn thành đủ 100% câu hỏi trong phiếu để mở khóa nút <strong>Kiểm tra đáp án</strong> (bài làm tự lưu lên máy chủ).</span>
+        </div>
+      `;
+
       bodyEl.innerHTML = `
         <div class="sticky-sentinel" data-sticky-sub-sentinel aria-hidden="true"></div>
         <div class="lesson-tabs-bar sticky-subnav">
@@ -1651,17 +1894,24 @@ function renderKnowledgeTab(container) {
           <div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border);">
             <span class="pill pill-primary">${escapeHtml(unit.lesson_number)}</span>
             <h2 style="margin:6px 0 4px;font-size:1.2rem;">${formatBioHtml(unit.lesson_title)}</h2>
-            <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">Học sinh nhập đáp án trực tiếp vào các ô trả lời rồi bấm <strong>Kiểm tra đáp án</strong> để đối chiếu kết quả đúng ngay kế bên.</p>
+            <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">Học sinh hoàn thành tất cả các ô trả lời để mở khóa <strong>Kiểm tra đáp án</strong> và xem kết quả đúng ngay kế bên.</p>
           </div>
+          <div class="ks-stats-card" id="ks-stats-card">${renderKsStatsHtml(ksSum)}</div>
           ${renderInteractiveToolbar(unitInteractiveIds, `phiếu ${unit.lesson_number}`)}
-          ${renderDocumentBlocks(unit.blocks, true)}
+          ${renderedBlocksHtml}
         </article>
       `;
 
       bindInteractiveExerciseEvents(bodyEl, unitInteractiveIds, draw, {
         topicId: topic.id,
         sourceTab: "knowledge",
+        scopeKey: `ks-${activeUnitIdx}`,
         lessonLabel: `${unit.lesson_number || ""}: ${unit.lesson_title || ""}`.replace(/^:\s*/, ""),
+        showToast,
+        onStatsChanged: (sum) => {
+          const cardEl = bodyEl.querySelector("#ks-stats-card");
+          if (cardEl && sum) cardEl.innerHTML = renderKsStatsHtml(sum);
+        },
       });
 
       bodyEl.querySelectorAll("[data-ks-unit]").forEach((btn) => {
@@ -1779,28 +2029,74 @@ function renderKnowledgeTab(container) {
 
 // ================== TAB 3: HỆ THỐNG ÔN TẬP ==================
 function renderReviewTab(container) {
+  stopControlledReviewTimer();
   const topic = state.activeTopic;
   if (!topic || !topic.review) {
     container.innerHTML = `<div class="empty-state"><div class="empty-state-title">Chưa có câu hỏi ôn tập</div></div>`;
     return;
   }
   const canEditKeys = isStaffRole(state.user?.role) && !state.teacherPreviewAsStudent;
-  mountQuizSection(container, topic, state.user, showToast, {
-    canEditKeys,
-    onOpenHonorBoard: () => {
-      state.activeTab = "honor_board";
-      syncCurrentUrl(false);
-      render();
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    },
-    onTopicUpdated: (updated) => {
-      if (!updated) return;
-      state.activeTopic = updated;
-      if (updated.id) {
-        state.topicCache[updated.id] = updated;
-        clientCache.setTopic(updated.id, updated);
-      }
-    },
+  const openHonorBoard = () => {
+    stopControlledReviewTimer();
+    state.activeTab = "honor_board";
+    syncCurrentUrl(false);
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const switchToTopic = async (tid) => {
+    stopControlledReviewTimer();
+    if (tid && tid !== state.activeTopicId) {
+      await switchTopicSmoothly(tid);
+    }
+  };
+  const onTopicUpdated = (updated) => {
+    if (!updated) return;
+    state.activeTopic = updated;
+    if (updated.id) {
+      state.topicCache[updated.id] = updated;
+      clientCache.setTopic(updated.id, updated);
+    }
+  };
+
+  if (canEditKeys) {
+    container.innerHTML = `
+      <div class="staff-review-switcher">
+        <span style="font-size:0.82rem;font-weight:700;color:var(--text-secondary);">Chế độ dành cho Quản trị viên / Giáo viên:</span>
+        <div class="segmented">
+          <button type="button" class="seg-btn ${state.reviewStaffMode === "edit" ? "active" : ""}" id="btn-staff-rev-edit">🛠 Ngân hàng câu hỏi &amp; Sửa đáp án</button>
+          <button type="button" class="seg-btn ${state.reviewStaffMode === "exam" ? "active" : ""}" id="btn-staff-rev-exam">🎓 Phòng Ôn tập Chuẩn 5:3:2 (Học sinh)</button>
+        </div>
+      </div>
+      <div id="review-mode-mount"></div>
+    `;
+    container.querySelector("#btn-staff-rev-edit")?.addEventListener("click", () => {
+      state.reviewStaffMode = "edit";
+      renderReviewTab(container);
+    });
+    container.querySelector("#btn-staff-rev-exam")?.addEventListener("click", () => {
+      state.reviewStaffMode = "exam";
+      renderReviewTab(container);
+    });
+    const mountEl = container.querySelector("#review-mode-mount");
+    if (state.reviewStaffMode === "exam") {
+      mountControlledReviewSection(mountEl, topic, state.user, showToast, {
+        onOpenHonorBoard: openHonorBoard,
+        onSwitchToTopic: switchToTopic,
+      });
+    } else {
+      mountQuizSection(mountEl, topic, state.user, showToast, {
+        canEditKeys: true,
+        onOpenHonorBoard: openHonorBoard,
+        onTopicUpdated,
+      });
+    }
+    return;
+  }
+
+  // Học sinh (hoặc GV đang xem như Học sinh): luôn dùng Phòng Ôn tập có kiểm soát chuẩn 5:3:2
+  mountControlledReviewSection(container, topic, state.user, showToast, {
+    onOpenHonorBoard: openHonorBoard,
+    onSwitchToTopic: switchToTopic,
   });
 }
 
@@ -2129,6 +2425,9 @@ window.addEventListener("popstate", async () => {
   const route = applyRouteGuardForUser(parseRoute(), state.user);
   if (state.activeTab === "mock_exam" && route.activeTab !== "mock_exam") {
     stopMockExamTimers();
+  }
+  if (state.activeTab === "review" && route.activeTab !== "review") {
+    stopControlledReviewTimer();
   }
   if (state.activeTab === "theory" && route.activeTab !== "theory") {
     cleanupTheoryObserver();

@@ -224,6 +224,8 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   let memberClassFilter = "";
   let memberSearchFilter = "";
   let reportTopicFilter = "";
+  let reportLessonFilter = "";
+  let reportIncompleteOnly = false;
   let reportStudentFilter = "";
   let reportModal = null; // null | { kind: 'student'|'attempt', loading, error, data, tab, prevStudentId }
   let studentExcelResult = null;
@@ -1775,13 +1777,37 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
     };
     const filteredStudents = (overview.students || []).filter((s) => {
       if (classFilter && s.class_name !== classFilter) return false;
+      if (reportIncompleteOnly && (s.theory_pct || 0) >= 100 && (s.review_rounds_count || 0) > 0) return false;
       if (q && !`${s.full_name} ${s.username} ${s.class_name || ""}`.toLowerCase().includes(q)) return false;
       return true;
     });
+    const lessonOptionsSet = new Set();
+    (overview.attempts || []).forEach((a) => {
+      if (reportTopicFilter && a.topic_id !== reportTopicFilter) return;
+      if (a.lesson_filter_label && a.lesson_filter_label !== "Toàn chủ đề") {
+        lessonOptionsSet.add(a.lesson_filter_label);
+      }
+    });
+    (overview.high_error_lessons || []).forEach((h) => {
+      if (reportTopicFilter && h.topic_id !== reportTopicFilter) return;
+      if (h.lesson) lessonOptionsSet.add(h.lesson);
+    });
+    const lessonOptions = Array.from(lessonOptionsSet).sort((a, b) => a.localeCompare(b, "vi"));
+    if (reportLessonFilter && !lessonOptions.includes(reportLessonFilter)) {
+      reportLessonFilter = "";
+    }
+
     const filteredAttempts = (overview.attempts || []).filter((a) => {
       if (classFilter && a.class_name !== classFilter) return false;
       if (reportTopicFilter && a.topic_id !== reportTopicFilter) return false;
+      if (reportLessonFilter && (a.lesson_filter_label || "") !== reportLessonFilter) return false;
       if (q && !`${a.full_name} ${a.username} ${a.topic_title || ""} ${a.lesson_filter_label || ""}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const filteredHighError = (overview.high_error_lessons || []).filter((h) => {
+      if (reportTopicFilter && h.topic_id !== reportTopicFilter) return false;
+      if (reportLessonFilter && (h.lesson || "") !== reportLessonFilter) return false;
       return true;
     });
 
@@ -1826,7 +1852,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                 <option value="">Tất cả các lớp</option>
                 ${classes.map((c) => `<option value="${escapeHtml(c)}" ${classFilter === c ? "selected" : ""}>Lớp ${escapeHtml(c)}</option>`).join("")}
               </select>
-              <select id="rep-topic-filter" class="form-control form-control-sm" style="width:auto;max-width:250px;">
+              <select id="rep-topic-filter" class="form-control form-control-sm" style="width:auto;max-width:240px;">
                 <option value="">Tất cả Chủ đề (${curSum.total_topics || 0})</option>
                 ${(curSum.topics || [])
         .map(
@@ -1835,7 +1861,20 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         )
         .join("")}
               </select>
-              <input id="rep-student-search" class="form-control form-control-sm" style="width:210px;" placeholder="Tìm học sinh, @tài khoản..." value="${escapeHtml(reportStudentFilter)}" />
+              <select id="rep-lesson-filter" class="form-control form-control-sm" style="width:auto;max-width:220px;">
+                <option value="">Tất cả Bài học</option>
+                ${lessonOptions
+        .map(
+          (ls) =>
+            `<option value="${escapeHtml(ls)}" ${reportLessonFilter === ls ? "selected" : ""}>${escapeHtml(ls)}</option>`
+        )
+        .join("")}
+              </select>
+              <input id="rep-student-search" class="form-control form-control-sm" style="width:200px;" placeholder="Tìm học sinh, @tài khoản..." value="${escapeHtml(reportStudentFilter)}" />
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:600;color:var(--text-secondary);cursor:pointer;user-select:none;">
+                <input type="checkbox" id="rep-incomplete-only" ${reportIncompleteOnly ? "checked" : ""} />
+                Chỉ HS chưa hoàn thành
+              </label>
             </div>
             <a class="btn btn-primary btn-sm" href="${api.exportLearningReportUrl(classFilter)}" target="_blank">
               📥 Xuất báo cáo học tập (CSV)
@@ -1952,6 +1991,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                   <span class="rt-metric-meta">${s.review_rounds_count || 0} đợt</span>
                                 </div>
                                 <span class="rt-metric-meta">${s.review_questions_total ? `Đúng ${s.review_correct_total}/${s.review_questions_total} câu/ý` : "Chưa có lượt"}</span>
+                                ${s.highest_badge
+              ? `<span class="rt-metric-meta" style="color:${escapeHtml(s.highest_badge.color || "#0f766e")};font-weight:700;">${escapeHtml(s.highest_badge.icon || "🏅")} ${escapeHtml(s.highest_badge.name)}${s.total_badges > 1 ? ` (×${s.total_badges})` : ""}</span>`
+              : ""
+            }
                               </div>
                             </td>
                             <td class="rt-td-actions">
@@ -2036,6 +2079,59 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
           })
           .join("")
         : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:24px;">Chưa có đợt làm bài ôn tập nào phù hợp.</td></tr>`
+      }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Bảng 3: Thống kê bài học có tỷ lệ trả lời sai cao -->
+        <div class="card">
+          <div class="rt-card-head">
+            <div>
+              <h3 class="card-title" style="margin:0 0 2px;">📉 3. Thống kê bài học có tỷ lệ trả lời sai cao (${filteredHighError.length})</h3>
+              <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                Xếp hạng các bài học/phiếu kiến thức học sinh hay trả lời sai nhất để giáo viên tập trung củng cố trên lớp.
+              </p>
+            </div>
+          </div>
+          <div class="rt-table-wrap">
+            <table class="rt-table">
+              <thead>
+                <tr>
+                  <th>Chủ đề</th>
+                  <th>Bài học / Phiếu kiến thức</th>
+                  <th>Nguồn</th>
+                  <th>Tổng lượt trả lời</th>
+                  <th>Số câu sai</th>
+                  <th>Tỷ lệ sai</th>
+                  <th>Tỷ lệ đúng</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filteredHighError.length
+        ? filteredHighError
+          .map((item) => {
+            const wCls = item.wrong_pct >= 50 ? "is-red" : item.wrong_pct >= 30 ? "is-amber" : "is-teal";
+            return `
+                        <tr>
+                          <td><span class="rt-truncate" title="${escapeHtml(item.topic_title)}">${escapeHtml(item.topic_title)}</span></td>
+                          <td><strong style="color:#0f172a;">${escapeHtml(item.lesson)}</strong></td>
+                          <td class="rt-nowrap"><span class="rt-num-badge is-slate">${escapeHtml(item.source || "Ôn tập")}</span></td>
+                          <td class="rt-nowrap">${item.total_answers}</td>
+                          <td class="rt-nowrap" style="color:var(--red);font-weight:700;">${item.wrong_answers}</td>
+                          <td class="rt-nowrap">
+                            <div style="display:flex;align-items:center;gap:8px;">
+                              <span class="rt-num-badge ${wCls}">${item.wrong_pct}%</span>
+                              <div class="rt-bar" style="width:70px;"><div class="rt-bar-fill" style="width:${Math.min(100, item.wrong_pct)}%;background:${item.wrong_pct >= 50 ? "#dc2626" : item.wrong_pct >= 30 ? "#d97706" : "#0f766e"};"></div></div>
+                            </div>
+                          </td>
+                          <td class="rt-nowrap"><span class="rt-num-badge ${accBadgeClass(item.accuracy_pct)}">${item.accuracy_pct}%</span></td>
+                        </tr>
+                      `;
+          })
+          .join("")
+        : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:20px;">Chưa có dữ liệu trả lời sai để thống kê.</td></tr>`
       }
               </tbody>
             </table>
@@ -3083,6 +3179,15 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
     });
     container.querySelector("#rep-topic-filter")?.addEventListener("change", (e) => {
       reportTopicFilter = e.target.value;
+      reportLessonFilter = "";
+      render();
+    });
+    container.querySelector("#rep-lesson-filter")?.addEventListener("change", (e) => {
+      reportLessonFilter = e.target.value;
+      render();
+    });
+    container.querySelector("#rep-incomplete-only")?.addEventListener("change", (e) => {
+      reportIncompleteOnly = Boolean(e.target.checked);
       render();
     });
     container.querySelector("#rep-student-search")?.addEventListener("input", (e) => {

@@ -894,6 +894,34 @@ def build_student_honor_detail(conn, target_user_id: int) -> Optional[Dict]:
 
     next_milestone = next((m for m in STREAK_MILESTONES if m > st["current_streak"]), 30)
 
+    # Đồng bộ thống kê tiến độ 3 phân hệ (Lý thuyết, Hệ thống kiến thức, Hệ thống ôn tập)
+    learning_progress = None
+    try:
+        from progress_control import build_my_progress_dashboard
+        dash = build_my_progress_dashboard(conn, target_user_id)
+        if dash:
+            th = dash.get("theory") or {}
+            kn = dash.get("knowledge") or {}
+            rv = dash.get("review") or {}
+            learning_progress = {
+                "completed_lessons": th.get("completed_lessons", 0),
+                "total_lessons": th.get("total_lessons", 0),
+                "theory_completion_pct": th.get("completion_pct", 0.0),
+                "studied_sections": th.get("studied_sections", 0),
+                "total_sections": th.get("total_sections", 0),
+                "ks_answered_questions": kn.get("answered_questions", 0),
+                "ks_total_questions": kn.get("total_questions", 0),
+                "ks_correct_questions": kn.get("correct_questions", 0),
+                "ks_accuracy_pct": kn.get("accuracy_pct"),
+                "review_total_submitted": rv.get("total_submitted", 0),
+                "review_avg_score_10": rv.get("avg_score_10"),
+                "review_best_score_10": rv.get("best_score_10"),
+                "review_avg_accuracy_pct": rv.get("avg_accuracy_pct"),
+                "review_improvement_delta": rv.get("improvement_delta"),
+            }
+    except Exception:
+        learning_progress = None
+
     return {
         "student": {
             "id": u["id"],
@@ -914,6 +942,7 @@ def build_student_honor_detail(conn, target_user_id: int) -> Optional[Dict]:
             "next_milestone": next_milestone,
             "streak_message": build_streak_encouragement(st["current_streak"], is_new_day=False),
         },
+        "learning_progress": learning_progress,
         "recent_calendar": _build_recent_days_calendar(dates_set, days=14),
         "badge_collection": badge_collection,
         "attempt_history": history_items,

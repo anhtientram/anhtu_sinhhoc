@@ -613,6 +613,55 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     }),
+
+  // ------------------ KIỂM SOÁT TIẾN ĐỘ & PHIÊN ÔN TẬP ------------------
+  toggleTheorySection: (payload) =>
+    apiRequest("/api/progress/theory-section", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getTheorySections: () => apiRequest("/api/progress/theory-sections"),
+
+  getExerciseDrafts: (topicId = "") =>
+    apiRequest(
+      topicId
+        ? `/api/progress/exercise-drafts?topic_id=${encodeURIComponent(topicId)}`
+        : "/api/progress/exercise-drafts"
+    ),
+
+  saveExerciseDraft: (payload) =>
+    apiRequest("/api/progress/exercise-draft", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  getMyProgressDashboard: () => apiRequest("/api/progress/my-dashboard"),
+
+  getActiveReviewSession: (topicId = "") =>
+    apiRequest(
+      topicId
+        ? `/api/review/sessions/active?topic_id=${encodeURIComponent(topicId)}`
+        : "/api/review/sessions/active"
+    ),
+
+  startReviewSession: (payload) =>
+    apiRequest("/api/review/sessions/start", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  saveReviewSessionAnswers: (sessionUid, answers) =>
+    apiRequest(`/api/review/sessions/${encodeURIComponent(sessionUid)}/answers`, {
+      method: "PUT",
+      body: JSON.stringify({ answers }),
+    }),
+
+  submitReviewSession: (sessionUid, payload = {}) =>
+    apiRequest(`/api/review/sessions/${encodeURIComponent(sessionUid)}/submit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 /**

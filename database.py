@@ -605,6 +605,46 @@ CREATE TABLE IF NOT EXISTS student_quiz_badges (
 );
 
 CREATE INDEX IF NOT EXISTS idx_quiz_badges_user ON student_quiz_badges(user_id, awarded_at DESC);
+
+CREATE TABLE IF NOT EXISTS student_exercise_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    topic_id TEXT NOT NULL,
+    source_tab TEXT NOT NULL DEFAULT 'theory',
+    scope_key TEXT NOT NULL DEFAULT '',
+    answers_json TEXT NOT NULL DEFAULT '{}',
+    checked_units_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL,
+    UNIQUE(user_id, topic_id, source_tab, scope_key),
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_ex_drafts_user ON student_exercise_drafts(user_id, topic_id, source_tab);
+
+CREATE TABLE IF NOT EXISTS student_review_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_uid TEXT UNIQUE NOT NULL,
+    user_id INTEGER NOT NULL,
+    topic_id TEXT NOT NULL,
+    lesson_id TEXT NOT NULL DEFAULT '',
+    lesson_label TEXT NOT NULL DEFAULT 'Toàn chủ đề',
+    quiz_type TEXT NOT NULL,
+    question_count INTEGER NOT NULL DEFAULT 20,
+    duration_seconds INTEGER NOT NULL DEFAULT 900,
+    max_score REAL NOT NULL DEFAULT 10.0,
+    status TEXT NOT NULL DEFAULT 'in_progress',
+    questions_json TEXT NOT NULL DEFAULT '{}',
+    answers_json TEXT NOT NULL DEFAULT '{}',
+    result_json TEXT NOT NULL DEFAULT '{}',
+    started_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    submitted_at TEXT,
+    attempt_id INTEGER,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_sessions_user ON student_review_sessions(user_id, status, updated_at DESC);
 """
 
 MYSQL_SCHEMA_STATEMENTS = [
@@ -854,6 +894,46 @@ MYSQL_SCHEMA_STATEMENTS = [
         INDEX idx_quiz_badges_user (user_id, awarded_at),
         CONSTRAINT fk_quiz_badges_attempt FOREIGN KEY (attempt_id) REFERENCES quiz_attempts(id) ON DELETE CASCADE,
         CONSTRAINT fk_quiz_badges_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS student_exercise_drafts (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        topic_id VARCHAR(120) NOT NULL,
+        source_tab VARCHAR(32) NOT NULL DEFAULT 'theory',
+        scope_key VARCHAR(160) NOT NULL DEFAULT '',
+        answers_json LONGTEXT NOT NULL,
+        checked_units_json LONGTEXT NOT NULL,
+        updated_at VARCHAR(40) NOT NULL,
+        UNIQUE KEY uq_ex_draft (user_id, topic_id, source_tab, scope_key),
+        INDEX idx_ex_drafts_user (user_id, topic_id, source_tab),
+        CONSTRAINT fk_ex_drafts_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS student_review_sessions (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        session_uid VARCHAR(80) UNIQUE NOT NULL,
+        user_id INT NOT NULL,
+        topic_id VARCHAR(120) NOT NULL,
+        lesson_id VARCHAR(120) NOT NULL DEFAULT '',
+        lesson_label VARCHAR(255) NOT NULL DEFAULT 'Toàn chủ đề',
+        quiz_type VARCHAR(32) NOT NULL,
+        question_count INT NOT NULL DEFAULT 20,
+        duration_seconds INT NOT NULL DEFAULT 900,
+        max_score DOUBLE NOT NULL DEFAULT 10.0,
+        status VARCHAR(24) NOT NULL DEFAULT 'in_progress',
+        questions_json LONGTEXT NOT NULL,
+        answers_json LONGTEXT NOT NULL,
+        result_json LONGTEXT NOT NULL,
+        started_at VARCHAR(40) NOT NULL,
+        expires_at VARCHAR(40) NOT NULL,
+        submitted_at VARCHAR(40) NULL,
+        attempt_id INT NULL,
+        updated_at VARCHAR(40) NOT NULL,
+        INDEX idx_review_sessions_user (user_id, status, updated_at),
+        CONSTRAINT fk_review_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
 ]
@@ -1316,13 +1396,15 @@ def upsert_theory_read(
     duration_delta: int = 0,
     completed: int = 1,
     ts: str = None,
+    explicit_toggle: bool = False,
 ):
     ts = ts or now_iso()
     delta = max(0, int(duration_delta or 0))
     comp = 1 if completed else 0
     if IS_MYSQL:
+        comp_expr = "VALUES(completed)" if explicit_toggle else "GREATEST(completed, VALUES(completed))"
         conn.execute(
-            """
+            f"""
             INSERT INTO student_theory_reads
             (user_id, topic_id, lesson_id, lesson_number, lesson_title, section_key, section_heading,
              time_spent_seconds, completed, first_viewed_at, last_viewed_at)
@@ -1332,7 +1414,7 @@ def upsert_theory_read(
               lesson_title = VALUES(lesson_title),
               section_heading = VALUES(section_heading),
               time_spent_seconds = time_spent_seconds + VALUES(time_spent_seconds),
-              completed = GREATEST(completed, VALUES(completed)),
+              completed = {comp_expr},
               last_viewed_at = VALUES(last_viewed_at)
             """,
             (
@@ -1350,8 +1432,9 @@ def upsert_theory_read(
             ),
         )
     else:
+        comp_expr = "excluded.completed" if explicit_toggle else "MAX(student_theory_reads.completed, excluded.completed)"
         conn.execute(
-            """
+            f"""
             INSERT INTO student_theory_reads
             (user_id, topic_id, lesson_id, lesson_number, lesson_title, section_key, section_heading,
              time_spent_seconds, completed, first_viewed_at, last_viewed_at)
@@ -1361,7 +1444,7 @@ def upsert_theory_read(
               lesson_title = excluded.lesson_title,
               section_heading = excluded.section_heading,
               time_spent_seconds = student_theory_reads.time_spent_seconds + excluded.time_spent_seconds,
-              completed = MAX(student_theory_reads.completed, excluded.completed),
+              completed = {comp_expr},
               last_viewed_at = excluded.last_viewed_at
             """,
             (

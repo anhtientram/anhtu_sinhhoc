@@ -7,10 +7,92 @@
 import { escapeHtml, formatBioHtml } from "./format.js";
 import { api, clientCache, withBase } from "./api.js";
 
-// Lưu trữ tạm bài làm và trạng thái đã kiểm tra trong phiên học (không mất khi chuyển tab/bài)
+// Lưu trữ bài làm và trạng thái đã kiểm tra (đồng bộ tự động lên máy chủ theo tài khoản học sinh)
 const answerStore = new Map(); // fieldKey -> string | boolean | number
 const checkedUnits = new Set(); // groupId or tableId
-const unitStatsRegistry = new Map(); // unitId -> { unit_id, unit_title, correct_count, answered_count, total_items }
+const unitStatsRegistry = new Map(); // unitId -> { unit_id, unit_title, correct_count, answered_count, total_items, wrong_count, checked }
+const unitFieldKeysRegistry = new Map(); // unitId -> Array<string> (field keys thuộc đơn vị bài tập)
+let _draftSaveTimer = null;
+
+export function hydrateExerciseState({ answers = {}, checked_units = [] } = {}) {
+  answerStore.clear();
+  checkedUnits.clear();
+  if (answers && typeof answers === "object") {
+    Object.entries(answers).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") {
+        answerStore.set(k, v);
+      }
+    });
+  }
+  if (Array.isArray(checked_units)) {
+    checked_units.forEach((uid) => {
+      if (uid) checkedUnits.add(String(uid));
+    });
+  }
+}
+
+export function clearExerciseState() {
+  answerStore.clear();
+  checkedUnits.clear();
+  unitStatsRegistry.clear();
+  unitFieldKeysRegistry.clear();
+  if (_draftSaveTimer) {
+    clearTimeout(_draftSaveTimer);
+    _draftSaveTimer = null;
+  }
+}
+
+export function getLessonExerciseSummary(unitIds = []) {
+  let totalItems = 0;
+  let answeredItems = 0;
+  let correctItems = 0;
+  let wrongItems = 0;
+  let gradedItems = 0;
+  let allUnitsReady = unitIds.length > 0;
+
+  for (const uid of unitIds || []) {
+    const rec = unitStatsRegistry.get(uid);
+    if (!rec) continue;
+    const tot = Math.max(0, Number(rec.total_items || 0));
+    const ans = Math.min(tot, Math.max(0, Number(rec.answered_count || 0)));
+    totalItems += tot;
+    answeredItems += ans;
+    if (ans < tot) allUnitsReady = false;
+    if (checkedUnits.has(uid)) {
+      const corr = Math.min(tot, Math.max(0, Number(rec.correct_count || 0)));
+      gradedItems += tot;
+      correctItems += corr;
+      wrongItems += Math.max(0, tot - corr);
+    }
+  }
+  const unansweredItems = Math.max(0, totalItems - answeredItems);
+  const completionPct = totalItems > 0 ? Math.round((answeredItems * 1000) / totalItems) / 10 : 0;
+  const accuracyPct = gradedItems > 0 ? Math.round((correctItems * 1000) / gradedItems) / 10 : null;
+  return {
+    totalItems,
+    answeredItems,
+    unansweredItems,
+    correctItems,
+    wrongItems,
+    gradedItems,
+    completionPct,
+    accuracyPct,
+    allUnitsReady: totalItems > 0 && allUnitsReady,
+  };
+}
+
+function getFieldStatusMeta(fieldKey, val, meta, isChecked) {
+  const hasVal = String(val ?? "").trim() !== "";
+  if (isChecked) {
+    const ev = evaluateAnswer(val, meta);
+    if (ev.status === "correct") return { cls: "ex-st-correct", text: "Đúng" };
+    if (ev.status === "wrong") return { cls: "ex-st-wrong", text: "Sai" };
+    if (ev.status === "compare") return { cls: "ex-st-correct", text: "Đã đối chiếu" };
+    return { cls: "ex-st-empty", text: "Chưa làm" };
+  }
+  if (hasVal) return { cls: "ex-st-answered", text: "Đã làm" };
+  return { cls: "ex-st-empty", text: "Chưa làm" };
+}
 
 function cleanUnitTitle(raw, fallback) {
   const txt = String(raw || "")
@@ -103,6 +185,7 @@ function renderSideAnswerBox(evalRes, officialAnswer) {
 function renderFieldControl(fieldKey, meta, isChecked) {
   const val = answerStore.has(fieldKey) ? String(answerStore.get(fieldKey)) : "";
   const evalRes = isChecked ? evaluateAnswer(val, meta) : null;
+  const fStatus = getFieldStatusMeta(fieldKey, val, meta, isChecked);
   const stateCls = isChecked
     ? evalRes.status === "correct"
       ? "ex-input-correct"
@@ -111,7 +194,11 @@ function renderFieldControl(fieldKey, meta, isChecked) {
       : evalRes.status === "empty"
       ? "ex-input-empty"
       : "ex-input-compare"
+    : val.trim()
+    ? "ex-input-answered"
     : "";
+
+  const statusPill = `<span class="ex-q-state ${fStatus.cls}" data-qstate-key="${escapeHtml(fieldKey)}">${escapeHtml(fStatus.text)}</span>`;
 
   if (meta.mode === "true_false") {
     const isT = val === "Đúng";
@@ -119,9 +206,12 @@ function renderFieldControl(fieldKey, meta, isChecked) {
     return `
       <div class="ex-pair ${isChecked ? "is-checked" : ""}" data-field-wrap="${escapeHtml(fieldKey)}">
         <div class="ex-student-col">
-          <div class="ex-tf-group" data-tf-key="${escapeHtml(fieldKey)}">
-            <button type="button" class="ex-tf-btn ${isT ? "selected-true" : ""}" data-tf-val="Đúng">Đúng</button>
-            <button type="button" class="ex-tf-btn ${isF ? "selected-false" : ""}" data-tf-val="Sai">Sai</button>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="ex-tf-group" data-tf-key="${escapeHtml(fieldKey)}">
+              <button type="button" class="ex-tf-btn ${isT ? "selected-true" : ""}" data-tf-val="Đúng">Đúng</button>
+              <button type="button" class="ex-tf-btn ${isF ? "selected-false" : ""}" data-tf-val="Sai">Sai</button>
+            </div>
+            ${statusPill}
           </div>
         </div>
         ${isChecked ? renderSideAnswerBox(evalRes, meta.answer) : ""}
@@ -137,17 +227,27 @@ function renderFieldControl(fieldKey, meta, isChecked) {
 
   return `
     <div class="ex-pair ${isChecked ? "is-checked" : ""}" data-field-wrap="${escapeHtml(fieldKey)}">
-      <div class="ex-student-col">${controlHtml}</div>
+      <div class="ex-student-col">
+        <div style="display:flex;align-items:flex-start;gap:8px;">
+          <div style="flex:1;min-width:0;">${controlHtml}</div>
+          ${statusPill}
+        </div>
+      </div>
       ${isChecked ? renderSideAnswerBox(evalRes, meta.answer) : ""}
     </div>
   `;
 }
 
 function renderActionBar(unitId, isChecked, summaryText = "") {
+  const rec = unitStatsRegistry.get(unitId);
+  const tot = rec ? Math.max(0, Number(rec.total_items || 0)) : 0;
+  const ans = rec ? Math.min(tot, Math.max(0, Number(rec.answered_count || 0))) : 0;
+  const missing = Math.max(0, tot - ans);
+  const isLocked = tot > 0 && missing > 0;
   return `
     <div class="ex-action-bar" data-ex-bar="${escapeHtml(unitId)}">
-      <button type="button" class="btn btn-sm btn-primary" data-ex-check="${escapeHtml(unitId)}">
-        ${isChecked ? "Cập nhật kết quả kiểm tra" : "Kiểm tra đáp án"}
+      <button type="button" class="btn btn-sm btn-primary" data-ex-check="${escapeHtml(unitId)}" ${isLocked ? "disabled" : ""} title="${isLocked ? `Còn ${missing} câu chưa trả lời` : "Kiểm tra đáp án"}">
+        ${isLocked ? `🔒 Kiểm tra đáp án (${ans}/${tot})` : isChecked ? "Cập nhật kết quả kiểm tra" : "Kiểm tra đáp án"}
       </button>
       ${
         isChecked
@@ -155,7 +255,13 @@ function renderActionBar(unitId, isChecked, summaryText = "") {
           : ""
       }
       <button type="button" class="btn btn-sm btn-ghost" data-ex-reset="${escapeHtml(unitId)}">Làm lại</button>
-      ${summaryText ? `<span class="ex-score-pill">${escapeHtml(summaryText)}</span>` : ""}
+      ${
+        isLocked
+          ? `<span class="ex-lock-hint" data-ex-lock-hint="${escapeHtml(unitId)}">Cần hoàn thành đủ ${tot} câu (còn thiếu ${missing} câu) để mở khóa kiểm tra đáp án</span>`
+          : summaryText
+          ? `<span class="ex-score-pill">${escapeHtml(summaryText)}</span>`
+          : ""
+      }
     </div>
   `;
 }
@@ -186,12 +292,16 @@ function computeGroupMetrics(itemsMeta) {
 
 function computeGroupSummary(unitId, itemsMeta, unitTitle = "") {
   const m = computeGroupMetrics(itemsMeta);
+  unitFieldKeysRegistry.set(unitId, {
+    mode: "fields",
+    keys: itemsMeta.map((x) => x.key),
+  });
   unitStatsRegistry.set(unitId, {
     unit_id: unitId,
     unit_title: cleanUnitTitle(unitTitle, unitId),
     correct_count: m.correctCount,
     answered_count: m.answered,
-    total_items: m.totalItems,
+    total_items: Math.max(1, m.rawTotal),
   });
   if (!checkedUnits.has(unitId)) return "";
   if (m.exactTotal > 0) {
@@ -243,6 +353,10 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       })
       .join("");
 
+    unitFieldKeysRegistry.set(tid, {
+      mode: "fields",
+      keys: rows.map((_, ri) => `${tid}::tf::${ri}`),
+    });
     unitStatsRegistry.set(tid, {
       unit_id: tid,
       unit_title: tableTitle,
@@ -326,6 +440,11 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       })
       .join("");
 
+    unitFieldKeysRegistry.set(tid, {
+      mode: "any_check",
+      keys: body.map((_, bi) => `${tid}::chk::${bi + 1}`),
+      total: Math.max(1, totalCount),
+    });
     unitStatsRegistry.set(tid, {
       unit_id: tid,
       unit_title: tableTitle,
@@ -419,6 +538,10 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       })
       .join("");
 
+    unitFieldKeysRegistry.set(tid, {
+      mode: "radio_keys",
+      keys: Object.keys(radioAnswers).map((rIdx) => `${tid}::rad::${rIdx}`),
+    });
     unitStatsRegistry.set(tid, {
       unit_id: tid,
       unit_title: tableTitle,
@@ -545,6 +668,13 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       })
       .join("");
 
+    unitFieldKeysRegistry.set(tid, {
+      mode: "multi_and_fill",
+      rows: Object.keys(rowAnswers).map((rIdx) => ({
+        textKey: `${tid}::mtxt::${rIdx}`,
+        chkKeys: checkCols.map((ci) => `${tid}::mchk::${rIdx}:${ci}`),
+      })),
+    });
     unitStatsRegistry.set(tid, {
       unit_id: tid,
       unit_title: tableTitle,
@@ -645,6 +775,10 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       })
       .join("");
 
+    unitFieldKeysRegistry.set(tid, {
+      mode: "multi_rows",
+      rows: Object.keys(rowAnswers).map((rIdx) => checkCols.map((ci) => `${tid}::cm::${rIdx}:${ci}`)),
+    });
     unitStatsRegistry.set(tid, {
       unit_id: tid,
       unit_title: tableTitle,
@@ -802,15 +936,17 @@ export function collectInteractiveUnitIds(blocks) {
 export function renderInteractiveToolbar(allUnitIds, label = "bài học này") {
   if (!allUnitIds.length) return "";
   const allChecked = allUnitIds.every((id) => checkedUnits.has(id));
+  const summary = getLessonExerciseSummary(allUnitIds);
+  const lockAll = summary.totalItems > 0 && summary.unansweredItems > 0;
   return `
-    <div class="ex-master-toolbar">
+    <div class="ex-master-toolbar" data-ex-master-bar>
       <div class="ex-master-info">
         <strong>Bài tập tương tác trong ${escapeHtml(label)}:</strong>
-        <span>${allUnitIds.length} phần bài tập có ô nhập &amp; đối chiếu đáp án chuẩn kế bên.</span>
+        <span data-ex-master-meta>Đã trả lời <strong>${summary.answeredItems}/${summary.totalItems}</strong> câu (${summary.completionPct}%)${summary.accuracyPct !== null ? ` · Tỷ lệ đúng: <strong>${summary.accuracyPct}%</strong>` : " · Hoàn thành đủ tất cả câu để mở khóa kiểm tra đáp án"}</span>
       </div>
       <div class="ex-master-actions">
-        <button type="button" class="btn btn-sm btn-primary" data-ex-check-all="1">
-          ${allChecked ? "Cập nhật kiểm tra tất cả" : "Kiểm tra tất cả đáp án"}
+        <button type="button" class="btn btn-sm btn-primary" data-ex-check-all="1" ${lockAll ? "disabled" : ""} title="${lockAll ? `Còn ${summary.unansweredItems} câu chưa trả lời` : "Kiểm tra tất cả đáp án"}">
+          ${lockAll ? `🔒 Kiểm tra tất cả (${summary.answeredItems}/${summary.totalItems})` : allChecked ? "Cập nhật kiểm tra tất cả" : "Kiểm tra tất cả đáp án"}
         </button>
         ${
           allChecked
@@ -940,30 +1076,182 @@ export function renderDocumentBlocksInteractive(blocks, editableEmptyCells = fal
 }
 
 // ================== EVENT BINDING (delegated on container) ==================
+function recomputeUnitAnsweredCount(uid) {
+  const reg = unitFieldKeysRegistry.get(uid);
+  const rec = unitStatsRegistry.get(uid);
+  if (!reg || !rec) return rec;
+  let ans = 0;
+  if (reg.mode === "fields") {
+    for (const k of reg.keys) {
+      if (String(answerStore.get(k) ?? "").trim() !== "") ans++;
+    }
+    rec.total_items = Math.max(1, reg.keys.length);
+    rec.answered_count = ans;
+  } else if (reg.mode === "any_check") {
+    const anyMarked = reg.keys.some((k) => Boolean(answerStore.get(k)));
+    rec.total_items = Math.max(1, reg.total || reg.keys.length);
+    rec.answered_count = anyMarked ? rec.total_items : 0;
+  } else if (reg.mode === "radio_keys") {
+    for (const k of reg.keys) {
+      if (answerStore.has(k) && Number(answerStore.get(k)) >= 0) ans++;
+    }
+    rec.total_items = Math.max(1, reg.keys.length);
+    rec.answered_count = ans;
+  } else if (reg.mode === "multi_and_fill") {
+    for (const r of reg.rows) {
+      const hasTxt = String(answerStore.get(r.textKey) ?? "").trim() !== "";
+      const hasChk = r.chkKeys.some((k) => Boolean(answerStore.get(k)));
+      if (hasTxt || hasChk) ans++;
+    }
+    rec.total_items = Math.max(1, reg.rows.length);
+    rec.answered_count = ans;
+  } else if (reg.mode === "multi_rows") {
+    for (const rowKeys of reg.rows) {
+      if (rowKeys.some((k) => Boolean(answerStore.get(k)))) ans++;
+    }
+    rec.total_items = Math.max(1, reg.rows.length);
+    rec.answered_count = ans;
+  }
+  return rec;
+}
+
 export function bindInteractiveExerciseEvents(container, allUnitIds, rerender, trackCtx = null) {
   if (!container) return;
 
-  const persistExerciseUnits = (unitIds) => {
-    if (!trackCtx || !trackCtx.topicId || !unitIds.length) return;
+  const collectScopeDraftPayload = () => {
+    const scopeAnswers = {};
+    const scopeChecked = [];
+    for (const uid of allUnitIds || []) {
+      if (checkedUnits.has(uid)) scopeChecked.push(uid);
+      const reg = unitFieldKeysRegistry.get(uid);
+      if (reg) {
+        if (reg.keys) {
+          reg.keys.forEach((k) => {
+            if (answerStore.has(k)) scopeAnswers[k] = answerStore.get(k);
+          });
+        } else if (reg.rows) {
+          reg.rows.forEach((r) => {
+            if (Array.isArray(r)) {
+              r.forEach((k) => {
+                if (answerStore.has(k)) scopeAnswers[k] = answerStore.get(k);
+              });
+            } else if (r && typeof r === "object") {
+              if (answerStore.has(r.textKey)) scopeAnswers[r.textKey] = answerStore.get(r.textKey);
+              (r.chkKeys || []).forEach((k) => {
+                if (answerStore.has(k)) scopeAnswers[k] = answerStore.get(k);
+              });
+            }
+          });
+        }
+      }
+    }
+    return { answers: scopeAnswers, checked_units: scopeChecked };
+  };
+
+  const scheduleDraftSave = (immediate = false) => {
+    if (!trackCtx || !trackCtx.topicId || !trackCtx.scopeKey) return;
+    const doSave = () => {
+      const payload = collectScopeDraftPayload();
+      api
+        .saveExerciseDraft({
+          topic_id: trackCtx.topicId,
+          source_tab: trackCtx.sourceTab || "theory",
+          scope_key: trackCtx.scopeKey,
+          answers: payload.answers,
+          checked_units: payload.checked_units,
+        })
+        .catch(() => {});
+    };
+    if (_draftSaveTimer) clearTimeout(_draftSaveTimer);
+    if (immediate) doSave();
+    else _draftSaveTimer = setTimeout(doSave, 700);
+  };
+
+  const updateLockStateLive = () => {
+    for (const uid of allUnitIds || []) {
+      const rec = recomputeUnitAnsweredCount(uid);
+      if (!rec) continue;
+      const tot = rec.total_items;
+      const ans = rec.answered_count;
+      const missing = Math.max(0, tot - ans);
+      const btn = container.querySelector(`[data-ex-check="${CSS.escape(uid)}"]`);
+      if (btn) {
+        btn.disabled = missing > 0;
+        btn.textContent =
+          missing > 0
+            ? `🔒 Kiểm tra đáp án (${ans}/${tot})`
+            : checkedUnits.has(uid)
+            ? "Cập nhật kết quả kiểm tra"
+            : "Kiểm tra đáp án";
+      }
+      const hint = container.querySelector(`[data-ex-lock-hint="${CSS.escape(uid)}"]`);
+      if (hint) {
+        if (missing > 0) {
+          hint.style.display = "";
+          hint.textContent = `Cần hoàn thành đủ ${tot} câu (còn thiếu ${missing} câu) để mở khóa kiểm tra đáp án`;
+        } else {
+          hint.style.display = "none";
+        }
+      }
+    }
+    const summary = getLessonExerciseSummary(allUnitIds);
+    const masterBtn = container.querySelector("[data-ex-check-all]");
+    if (masterBtn) {
+      const lockAll = summary.totalItems > 0 && summary.unansweredItems > 0;
+      masterBtn.disabled = lockAll;
+      const allChecked = allUnitIds.every((id) => checkedUnits.has(id));
+      masterBtn.textContent = lockAll
+        ? `🔒 Kiểm tra tất cả (${summary.answeredItems}/${summary.totalItems})`
+        : allChecked
+        ? "Cập nhật kiểm tra tất cả"
+        : "Kiểm tra tất cả đáp án";
+    }
+    const masterMeta = container.querySelector("[data-ex-master-meta]");
+    if (masterMeta) {
+      masterMeta.innerHTML = `Đã trả lời <strong>${summary.answeredItems}/${summary.totalItems}</strong> câu (${summary.completionPct}%)${
+        summary.accuracyPct !== null
+          ? ` · Tỷ lệ đúng: <strong>${summary.accuracyPct}%</strong>`
+          : summary.unansweredItems > 0
+          ? ` · Còn thiếu ${summary.unansweredItems} câu`
+          : " · Đã sẵn sàng kiểm tra đáp án!"
+      }`;
+    }
+    trackCtx?.onStatsChanged?.(summary);
+  };
+
+  const persistExerciseUnits = async (unitIds) => {
+    if (!trackCtx || !trackCtx.topicId || !unitIds.length) return { ok: true };
     const records = unitIds
-      .map((uid) => unitStatsRegistry.get(uid))
+      .map((uid) => recomputeUnitAnsweredCount(uid))
       .filter(Boolean);
-    if (!records.length) return;
-    api
-      .recordExerciseChecks({
-        topic_id: trackCtx.topicId,
-        source_tab: trackCtx.sourceTab || "theory",
-        lesson_label: trackCtx.lessonLabel || "",
-        records,
-      })
-      .then(() => clientCache.invalidateTeacherData())
-      .catch(() => {});
+    if (!records.length) return { ok: true };
+    const res = await api.recordExerciseChecks({
+      topic_id: trackCtx.topicId,
+      source_tab: trackCtx.sourceTab || "theory",
+      lesson_label: trackCtx.lessonLabel || "",
+      records,
+    });
+    clientCache.invalidateTeacherData();
+    if (res?.honor_checkin?.is_new_day && res.honor_checkin.message) {
+      trackCtx?.showToast?.(`🔥 ${res.honor_checkin.message}`, "success");
+    }
+    return res;
   };
 
   // Lưu giá trị input/textarea ngay khi học sinh gõ (không rerender để không mất focus)
   container.querySelectorAll("[data-ex-key]").forEach((el) => {
     el.addEventListener("input", () => {
-      answerStore.set(el.dataset.exKey, el.value);
+      const k = el.dataset.exKey;
+      answerStore.set(k, el.value);
+      const hasVal = el.value.trim() !== "";
+      el.classList.toggle("ex-input-answered", hasVal && !el.classList.contains("ex-input-correct") && !el.classList.contains("ex-input-wrong"));
+      const badge = container.querySelector(`[data-qstate-key="${CSS.escape(k)}"]`);
+      if (badge && !badge.classList.contains("ex-st-correct") && !badge.classList.contains("ex-st-wrong")) {
+        badge.className = `ex-q-state ${hasVal ? "ex-st-answered" : "ex-st-empty"}`;
+        badge.textContent = hasVal ? "Đã làm" : "Chưa làm";
+      }
+      updateLockStateLive();
+      scheduleDraftSave(false);
     });
   });
 
@@ -977,6 +1265,13 @@ export function bindInteractiveExerciseEvents(container, allUnitIds, rerender, t
           b.classList.remove("selected-true", "selected-false");
         });
         btn.classList.add(btn.dataset.tfVal === "Đúng" ? "selected-true" : "selected-false");
+        const badge = container.querySelector(`[data-qstate-key="${CSS.escape(key)}"]`);
+        if (badge) {
+          badge.className = "ex-q-state ex-st-answered";
+          badge.textContent = "Đã làm";
+        }
+        updateLockStateLive();
+        scheduleDraftSave(false);
       });
     });
   });
@@ -990,6 +1285,8 @@ export function bindInteractiveExerciseEvents(container, allUnitIds, rerender, t
       btn.classList.toggle("is-marked", next);
       btn.setAttribute("aria-pressed", next ? "true" : "false");
       btn.textContent = next ? "✕" : "";
+      updateLockStateLive();
+      scheduleDraftSave(false);
     });
   });
 
@@ -1005,6 +1302,8 @@ export function bindInteractiveExerciseEvents(container, allUnitIds, rerender, t
         sib.setAttribute("aria-pressed", isMe ? "true" : "false");
         sib.textContent = isMe ? "✕" : "";
       });
+      updateLockStateLive();
+      scheduleDraftSave(false);
     });
   });
 
@@ -1014,13 +1313,26 @@ export function bindInteractiveExerciseEvents(container, allUnitIds, rerender, t
     requestAnimationFrame(() => window.scrollTo(0, y));
   };
 
-  // Kiểm tra đáp án từng nhóm / bảng
+  // Kiểm tra đáp án từng nhóm / bảng (khóa nếu chưa làm đủ)
   container.querySelectorAll("[data-ex-check]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       const uid = btn.dataset.exCheck;
+      const rec = recomputeUnitAnsweredCount(uid);
+      if (rec && rec.answered_count < rec.total_items) {
+        trackCtx?.showToast?.(
+          `Vui lòng hoàn thành đủ ${rec.total_items} câu (còn thiếu ${rec.total_items - rec.answered_count} câu) trước khi kiểm tra đáp án!`,
+          "error"
+        );
+        return;
+      }
       checkedUnits.add(uid);
       keepScrollRerender();
-      persistExerciseUnits([uid]);
+      scheduleDraftSave(true);
+      try {
+        await persistExerciseUnits([uid]);
+      } catch (err) {
+        trackCtx?.showToast?.(err.message || "Không thể lưu kết quả kiểm tra.", "error");
+      }
     });
   });
 
@@ -1029,6 +1341,7 @@ export function bindInteractiveExerciseEvents(container, allUnitIds, rerender, t
     btn.addEventListener("click", () => {
       checkedUnits.delete(btn.dataset.exHide);
       keepScrollRerender();
+      scheduleDraftSave(true);
     });
   });
 
@@ -1043,19 +1356,34 @@ export function bindInteractiveExerciseEvents(container, allUnitIds, rerender, t
         }
       }
       keepScrollRerender();
+      scheduleDraftSave(true);
     });
   });
 
-  // Thanh điều khiển tổng của cả bài học / phiếu
-  container.querySelector("[data-ex-check-all]")?.addEventListener("click", () => {
+  // Thanh điều khiển tổng của cả bài học / phiếu (khóa nếu chưa làm hết tất cả câu)
+  container.querySelector("[data-ex-check-all]")?.addEventListener("click", async () => {
+    const summary = getLessonExerciseSummary(allUnitIds);
+    if (summary.totalItems > 0 && summary.unansweredItems > 0) {
+      trackCtx?.showToast?.(
+        `Bạn còn ${summary.unansweredItems} câu chưa trả lời. Vui lòng hoàn thành toàn bộ bài trước khi kiểm tra đáp án!`,
+        "error"
+      );
+      return;
+    }
     allUnitIds.forEach((id) => checkedUnits.add(id));
     keepScrollRerender();
-    persistExerciseUnits(allUnitIds);
+    scheduleDraftSave(true);
+    try {
+      await persistExerciseUnits(allUnitIds);
+    } catch (err) {
+      trackCtx?.showToast?.(err.message || "Không thể lưu kết quả kiểm tra.", "error");
+    }
   });
 
   container.querySelector("[data-ex-hide-all]")?.addEventListener("click", () => {
     allUnitIds.forEach((id) => checkedUnits.delete(id));
     keepScrollRerender();
+    scheduleDraftSave(true);
   });
 
   container.querySelector("[data-ex-reset-all]")?.addEventListener("click", () => {
@@ -1068,5 +1396,8 @@ export function bindInteractiveExerciseEvents(container, allUnitIds, rerender, t
       }
     });
     keepScrollRerender();
+    scheduleDraftSave(true);
   });
+
+  updateLockStateLive();
 }
