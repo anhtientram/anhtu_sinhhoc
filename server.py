@@ -70,6 +70,8 @@ from mock_exam_parser import (
 )
 from student_excel import (
     build_student_import_template_xlsx,
+    derive_class_from_sbd,
+    generate_student_password_from_name,
     parse_students_from_file,
     validate_username,
 )
@@ -931,6 +933,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     )
                     self.send_header("Content-Length", str(len(xlsx_bytes)))
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
                     self.send_header("Access-Control-Allow-Origin", "*")
                     self.send_header(
                         "Content-Disposition",
@@ -1821,6 +1824,9 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     if not class_name:
                         class_name = "Tổ Sinh học"
                 elif user["role"] == "student":
+                    auto_class = derive_class_from_sbd(user["username"])
+                    if auto_class and not class_name:
+                        class_name = auto_class
                     if not full_name or not class_name or not school_name or not phone or not new_password:
                         return self.send_json(
                             400,
@@ -1832,10 +1838,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
 
                 if len(new_password) < 6:
                     return self.send_json(400, {"error": "Mật khẩu mới cần tối thiểu 6 ký tự."})
-                if new_password == DEFAULT_USER_PASSWORD:
+                if new_password == DEFAULT_USER_PASSWORD or verify_password(new_password, user["password_hash"]):
                     return self.send_json(
                         400,
-                        {"error": f"Mật khẩu mới phải khác mật khẩu mặc định ({DEFAULT_USER_PASSWORD})."},
+                        {"error": "Mật khẩu mới phải khác mật khẩu mặc định ban đầu."},
                     )
 
                 ts = now_iso()
@@ -2598,24 +2604,41 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 return self.send_json(200, {"ok": True})
 
-            # Admin & Teacher: Thêm Học sinh thủ công (1 hoặc nhiều dòng: tên đăng nhập viết liền không dấu + mật khẩu mặc định 123456@)
+            # Admin & Teacher: Thêm Học sinh thủ công (hỗ trợ SBD + Họ và Tên -> tự sinh mật khẩu chữ cái đầu + @123 và tự động tạo lớp từ SBD)
             if path == "/api/staff/students":
                 staff = self.require_teacher(conn, qs, body)
                 if not staff:
                     return
                 items = body.get("students")
                 if not isinstance(items, list):
-                    items = [{"username": body.get("username") or "", "password": body.get("password") or DEFAULT_USER_PASSWORD}]
+                    items = [
+                        {
+                            "username": body.get("username") or "",
+                            "full_name": body.get("full_name") or "",
+                            "password": body.get("password") or "",
+                            "class_name": body.get("class_name") or "",
+                        }
+                    ]
 
                 created = []
+                created_students = []
                 skipped = []
                 errors = []
                 ts = now_iso()
                 colors = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"]
 
                 for idx, it in enumerate(items, 1):
-                    raw_u = (it.get("username") if isinstance(it, dict) else str(it)) or ""
-                    raw_p = (it.get("password") if isinstance(it, dict) else "") or DEFAULT_USER_PASSWORD
+                    if isinstance(it, dict):
+                        raw_u = it.get("username") or it.get("sbd") or ""
+                        raw_name = str(it.get("full_name") or "").strip()
+                        raw_p = str(it.get("password") or "").strip()
+                        raw_cls = str(it.get("class_name") or "").strip()
+                    else:
+                        raw_u = str(it or "")
+                        raw_name = ""
+                        raw_p = ""
+                        raw_cls = ""
+
                     uname, err = validate_username(raw_u)
                     if err:
                         errors.append(f"Dòng {idx}: {err}")
@@ -2624,19 +2647,27 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     if exists:
                         skipped.append(uname)
                         continue
-                    pwd = raw_p.strip() or DEFAULT_USER_PASSWORD
+                    if raw_p:
+                        pwd = raw_p
+                    elif raw_name:
+                        pwd = generate_student_password_from_name(raw_name)
+                    else:
+                        pwd = DEFAULT_USER_PASSWORD
+                    class_name = raw_cls or derive_class_from_sbd(uname)
+                    display_name = raw_name or f"HS ({uname})"
                     avatar_color = colors[sum(ord(c) for c in uname) % len(colors)]
                     conn.execute(
                         """
                         INSERT INTO users
                         (username, email, password_hash, full_name, role, class_name, school_name, phone, bio, avatar_color, must_change_password, created_by, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, 'student', '', '', '', '', ?, 1, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, 'student', ?, '', '', '', ?, 1, ?, ?, ?)
                         """,
                         (
                             uname,
                             f"{uname}@hocsinh.sinhhoc12.local",
                             hash_password(pwd),
-                            f"HS ({uname})",
+                            display_name,
+                            class_name,
                             avatar_color,
                             staff["id"],
                             ts,
@@ -2644,6 +2675,14 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         ),
                     )
                     created.append(uname)
+                    created_students.append(
+                        {
+                            "username": uname,
+                            "full_name": display_name,
+                            "class_name": class_name,
+                            "password": pwd,
+                        }
+                    )
 
                 conn.commit()
                 if not created and errors:
@@ -2656,9 +2695,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         "ok": True,
                         "created_count": len(created),
                         "created_usernames": created,
+                        "created_students": created_students,
                         "skipped": skipped,
                         "errors": errors,
-                        "message": f"Đã tạo {len(created)} tài khoản học sinh (mật khẩu mặc định: {DEFAULT_USER_PASSWORD}).",
+                        "message": f"Đã tạo thành công {len(created)} tài khoản học sinh (tự động mật khẩu theo họ tên & lớp theo SBD).",
                     },
                 )
 
@@ -2681,6 +2721,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     return self.send_json(400, {"error": "Không tìm thấy dòng học sinh nào trong file."})
 
                 created = []
+                created_students = []
                 skipped = []
                 errors = []
                 ts = now_iso()
@@ -2695,19 +2736,29 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     if exists:
                         skipped.append(uname)
                         continue
-                    pwd = (item.get("password") or DEFAULT_USER_PASSWORD).strip() or DEFAULT_USER_PASSWORD
+                    raw_name = str(item.get("full_name") or "").strip()
+                    raw_pwd = str(item.get("password") or "").strip()
+                    if raw_pwd:
+                        pwd = raw_pwd
+                    elif raw_name:
+                        pwd = generate_student_password_from_name(raw_name)
+                    else:
+                        pwd = DEFAULT_USER_PASSWORD
+                    class_name = str(item.get("class_name") or "").strip() or derive_class_from_sbd(uname)
+                    display_name = raw_name or f"HS ({uname})"
                     avatar_color = colors[sum(ord(c) for c in uname) % len(colors)]
                     conn.execute(
                         """
                         INSERT INTO users
                         (username, email, password_hash, full_name, role, class_name, school_name, phone, bio, avatar_color, must_change_password, created_by, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, 'student', '', '', '', '', ?, 1, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, 'student', ?, '', '', '', ?, 1, ?, ?, ?)
                         """,
                         (
                             uname,
                             f"{uname}@hocsinh.sinhhoc12.local",
                             hash_password(pwd),
-                            f"HS ({uname})",
+                            display_name,
+                            class_name,
                             avatar_color,
                             staff["id"],
                             ts,
@@ -2715,6 +2766,14 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         ),
                     )
                     created.append(uname)
+                    created_students.append(
+                        {
+                            "username": uname,
+                            "full_name": display_name,
+                            "class_name": class_name,
+                            "password": pwd,
+                        }
+                    )
 
                 conn.commit()
                 return self.send_json(
@@ -2723,6 +2782,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         "ok": True,
                         "created_count": len(created),
                         "created_usernames": created,
+                        "created_students": created_students,
                         "skipped": skipped,
                         "errors": errors,
                         "message": f"Đã nhập thành công {len(created)} học sinh từ '{filename}' (bỏ qua {len(skipped)} trùng, {len(errors)} lỗi).",

@@ -21,10 +21,10 @@ import {
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
 } from "./interactive_blocks.js";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v15";
-import { mountQuizSection } from "./quiz.js?v=20261129-v15";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v16";
+import { mountQuizSection } from "./quiz.js?v=20261129-v16";
 import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js";
-import { mountTeacherDashboard } from "./teacher.js";
+import { mountTeacherDashboard } from "./teacher.js?v=20261129-v16";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");
@@ -402,7 +402,7 @@ function renderAuthView() {
     student: {
       title: "Đăng nhập Học sinh",
       desc: "Học lý thuyết, hệ thống kiến thức, làm bài ôn tập 3 phần và ghi nhận thời gian vào/rời lớp.",
-      placeholder: "Tên đăng nhập viết liền không dấu",
+      placeholder: "Nhập SBD (VD: 120101) hoặc tên đăng nhập",
     },
   };
   const cur = roleMeta[state.loginRole] || roleMeta.student;
@@ -496,7 +496,7 @@ function renderAuthView() {
 
           <div class="demo-box" style="margin-top:18px;">
             <p style="margin:0;line-height:1.5;">
-              Tài khoản <strong>Giáo viên</strong> do Quản trị viên cấp; tài khoản <strong>Học sinh</strong> do Quản trị viên hoặc Giáo viên cấp (mật khẩu mặc định lần đầu: <code>123456@</code>). Khi đăng nhập lần đầu, hệ thống sẽ yêu cầu cập nhật thông tin và đổi mật khẩu mới.
+              Tài khoản <strong>Giáo viên</strong> do Quản trị viên cấp; tài khoản <strong>Học sinh</strong> đăng nhập bằng <strong>SBD</strong> (VD: <code>120101</code>) với mật khẩu mặc định là <strong>chữ cái đầu Họ Tên viết thường không dấu + <code>@123</code></strong> (VD: <code>nhka@123</code>). Khi đăng nhập lần đầu, hệ thống tự động nhận lớp theo SBD và yêu cầu đổi mật khẩu mới.
             </p>
           </div>
         </div>
@@ -518,10 +518,25 @@ function renderAuthView() {
   });
 }
 
+// ================== TỰ ĐỘNG SUY RA LỚP TỪ SBD 6 CHỮ SỐ ==================
+function parseSbdClassInfo(username = "") {
+  const m = String(username || "").trim().match(/^(\d{2})(\d{2})(\d{2})$/);
+  if (!m) return null;
+  return {
+    sbd: m[0],
+    grade: m[1],
+    classOrder: m[2],
+    studentOrder: m[3],
+    className: `${m[1]}A${m[2]}`,
+  };
+}
+
 // ================== BẮT BUỘC CẬP NHẬT THÔNG TIN & ĐỔI MẬT KHẨU LẦN ĐẦU ==================
 function renderFirstLoginSetupView() {
   const user = state.user;
   const isTeacher = user.role === "teacher";
+  const sbdInfo = !isTeacher ? parseSbdClassInfo(user.username) : null;
+  const autoClassName = sbdInfo ? sbdInfo.className : (user.class_name || "");
 
   appEl.innerHTML = `
     <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg);">
@@ -535,13 +550,13 @@ function renderFirstLoginSetupView() {
           Cập nhật thông tin ${isTeacher ? "Giáo viên" : "Học sinh"} &amp; Đổi mật khẩu mới
         </h2>
         <p style="margin:0 0 18px;font-size:0.86rem;color:var(--text-secondary);line-height:1.5;">
-          Xin chào <strong>@${escapeHtml(user.username)}</strong>. Để bắt đầu sử dụng hệ thống, vui lòng hoàn tất thông tin cá nhân và thiết lập mật khẩu mới (khác <code>123456@</code>). Dữ liệu đổi mật khẩu sẽ được báo về cho Quản trị viên.
+          Xin chào <strong>@${escapeHtml(user.username)}</strong>. Để bắt đầu sử dụng hệ thống, vui lòng kiểm tra thông tin cá nhân và thiết lập mật khẩu mới (khác mật khẩu mặc định ban đầu). Dữ liệu đổi mật khẩu sẽ được báo về cho Quản trị viên.
         </p>
 
         <form id="first-login-form">
           <div class="form-group">
             <label>${isTeacher ? "Họ, tên GV *" : "Họ, tên HS *"}</label>
-            <input class="form-control" name="full_name" required value="${escapeHtml(/^(?:GV|HS)\s*\(/i.test(user.full_name || "") ? "" : user.full_name || "")}" placeholder="${isTeacher ? "VD: Nguyễn Thị Minh" : "VD: Trần Văn An"}" />
+            <input class="form-control" name="full_name" required value="${escapeHtml(/^(?:GV|HS)\s*\(/i.test(user.full_name || "") ? "" : user.full_name || "")}" placeholder="${isTeacher ? "VD: Nguyễn Thị Minh" : "VD: Nguyễn Hoàng Khánh An"}" />
           </div>
 
           ${isTeacher
@@ -560,8 +575,14 @@ function renderFirstLoginSetupView() {
       : `
                 <div class="form-row-2">
                   <div class="form-group">
-                    <label>Lớp *</label>
-                    <input class="form-control" name="class_name" required value="${escapeHtml(user.class_name || "")}" placeholder="VD: 12A1" />
+                    <label>Lớp * ${sbdInfo ? `<span style="color:var(--primary);font-weight:700;">(Tự động từ SBD)</span>` : ""}</label>
+                    <input class="form-control" name="class_name" required value="${escapeHtml(autoClassName)}" placeholder="VD: 12A01" style="${sbdInfo ? "font-weight:700;background:#f0fdfa;border-color:var(--primary-border);" : ""}" />
+                    ${sbdInfo
+          ? `<small style="display:block;margin-top:4px;font-size:0.75rem;color:var(--primary);">
+                           SBD <strong>${escapeHtml(sbdInfo.sbd)}</strong> → Khối ${escapeHtml(sbdInfo.grade)}, Lớp ${escapeHtml(sbdInfo.classOrder)}, STT ${escapeHtml(sbdInfo.studentOrder)} ⇒ <strong>${escapeHtml(sbdInfo.className)}</strong>
+                         </small>`
+          : ""
+        }
                   </div>
                   <div class="form-group">
                     <label>Số điện thoại *</label>
@@ -606,13 +627,13 @@ function renderFirstLoginSetupView() {
       return;
     }
     if (newPwd === "123456@") {
-      showToast("Mật khẩu mới phải khác mật khẩu mặc định 123456@.", "error");
+      showToast("Mật khẩu mới phải khác mật khẩu mặc định ban đầu.", "error");
       return;
     }
     try {
       const res = await api.firstLoginSetup({
         full_name: fd.get("full_name"),
-        class_name: fd.get("class_name") || "",
+        class_name: fd.get("class_name") || autoClassName || "",
         school_name: fd.get("school_name"),
         phone: fd.get("phone"),
         new_password: newPwd,

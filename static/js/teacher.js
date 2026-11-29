@@ -28,6 +28,68 @@ function initialsOf(name = "") {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+function stripVietnameseAccents(text = "") {
+  return String(text || "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function generateStudentPasswordFromName(fullName = "") {
+  const clean = stripVietnameseAccents(fullName).trim();
+  if (!clean) return "123456@";
+  const tokens = clean.match(/[A-Za-z0-9]+/g) || [];
+  const init = tokens.map((t) => t[0].toLowerCase()).join("");
+  return init ? `${init}@123` : "123456@";
+}
+
+function parseSbdClassInfo(sbd = "") {
+  const m = String(sbd || "").trim().match(/^(\d{2})(\d{2})(\d{2})$/);
+  if (!m) return null;
+  return {
+    sbd: m[0],
+    grade: m[1],
+    classOrder: m[2],
+    studentOrder: m[3],
+    className: `${m[1]}A${m[2]}`,
+  };
+}
+
+function parseManualStudentLines(rawText = "") {
+  const lines = String(rawText || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const out = [];
+  for (const line of lines) {
+    let parts = [];
+    if (line.includes("\t")) {
+      parts = line.split("\t").map((s) => s.trim());
+    } else if (/[,;|]/.test(line)) {
+      parts = line.split(/[,;|]/).map((s) => s.trim());
+    } else if (/\s+[-–—]\s+/.test(line)) {
+      parts = line.split(/\s+[-–—]\s+/).map((s) => s.trim());
+    } else {
+      const m = line.match(/^([A-Za-z0-9._-]+)\s+(.+)$/);
+      parts = m ? [m[1].trim(), m[2].trim()] : [line];
+    }
+    const username = String(parts[0] || "").trim().replace(/\.0+$/, "");
+    if (!username) continue;
+    const fullName = String(parts[1] || "").trim();
+    const explicitPwd = String(parts[2] || "").trim();
+    const password = explicitPwd || (fullName ? generateStudentPasswordFromName(fullName) : "123456@");
+    const sbdInfo = parseSbdClassInfo(username);
+    out.push({
+      username,
+      full_name: fullName,
+      password,
+      class_name: sbdInfo ? sbdInfo.className : "",
+    });
+  }
+  return out;
+}
+
 function compactDateVN(iso) {
   const full = formatDateTimeVN(iso);
   if (!full || full === "—" || full === "-") return "—";
@@ -2515,62 +2577,91 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         <!-- QUẢN TRỊ VIÊN & GIÁO VIÊN: THÊM HỌC SINH (THỦ CÔNG HOẶC FILE EXCEL) -->
         <div class="card">
           <div style="margin-bottom:14px;">
-            <h3 class="card-title" style="margin:0 0 2px;">Thêm tài khoản Học sinh (Nhập thủ công hoặc File Excel)</h3>
-            <p style="margin:0;font-size:0.83rem;color:var(--text-muted);">
-              Tài khoản học sinh gồm <strong>Tên đăng nhập (viết liền không dấu)</strong> và mật khẩu mặc định <code>123456@</code>. Sau khi đăng nhập lần đầu, học sinh sẽ bắt buộc cập nhật Họ tên, Lớp, Trường, SĐT và đổi mật khẩu mới.
+            <h3 class="card-title" style="margin:0 0 4px;">Thêm tài khoản Học sinh (Tự động theo SBD &amp; Họ tên)</h3>
+            <p style="margin:0;font-size:0.83rem;color:var(--text-muted);line-height:1.5;">
+              <strong>ID đăng nhập:</strong> cột <code>SBD</code> (VD: <code>120101</code> → tự động tạo lớp <code>12A01</code>, STT <code>01</code>) ·
+              <strong>Mật khẩu mặc định:</strong> tự động lấy các chữ cái đầu của <strong>Họ và Tên</strong> (viết thường không dấu) + <code>@123</code> (VD: <em>Nguyễn Hoàng Khánh An</em> → <code>nhka@123</code>).
             </p>
           </div>
 
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;">
             <!-- Nhập thủ công -->
             <form id="staff-add-student-form" style="padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);">
-              <div style="font-weight:700;font-size:0.9rem;margin-bottom:10px;">Cách 1. Nhập thủ công</div>
-              <div class="form-group">
-                <label>Tên đăng nhập viết liền không dấu (có thể nhập nhiều dòng, mỗi dòng 1 HS) *</label>
-                <textarea class="form-control" name="usernames" rows="3" required placeholder="nguyenvanan&#10;tranthibinh"></textarea>
+              <div style="font-weight:700;font-size:0.9rem;margin-bottom:8px;">Cách 1. Nhập thủ công (hoặc dán từ Excel)</div>
+              <div class="form-group" style="margin-bottom:10px;">
+                <label>Mỗi dòng 1 học sinh theo dạng: <code>SBD, Họ và Tên</code> (tự tạo mật khẩu &amp; lớp)</label>
+                <textarea id="manual-students-input" class="form-control" name="students_text" rows="4" required placeholder="120101, Nguyễn Hoàng Khánh An&#10;120102, Trần Hải An&#10;120103, Mai Văn Anh"></textarea>
               </div>
-              <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
-                <div class="form-group" style="margin:0;width:160px;">
-                  <label>Mật khẩu mặc định</label>
-                  <input class="form-control form-control-sm" name="password" value="123456@" readonly style="font-weight:700;" />
-                </div>
+              <div id="manual-students-preview" style="display:none;margin-bottom:10px;padding:8px 10px;border-radius:8px;background:#f0fdfa;border:1px solid var(--primary-border);font-size:0.78rem;line-height:1.5;"></div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span style="font-size:0.76rem;color:var(--text-muted);">Hỗ trợ phân tách bằng dấu phẩy <code>,</code> hoặc Tab (dán trực tiếp 2 cột từ Excel).</span>
                 <button type="submit" class="btn btn-primary btn-sm">Tạo tài khoản HS</button>
               </div>
             </form>
 
             <!-- Nhập từ file Excel -->
             <div style="padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--surface-tint);">
-              <div style="font-weight:700;font-size:0.9rem;margin-bottom:8px;">Cách 2. Nhập hàng loạt từ File Excel (.xlsx)</div>
-              <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 12px;line-height:1.45;">
-                Tải file Excel mẫu gồm 2 cột (<code>Ten dang nhap</code>, <code>Mat khau mac dinh</code>), điền danh sách học sinh rồi tải lên hệ thống.
+              <div style="font-weight:700;font-size:0.9rem;margin-bottom:8px;">Cách 2. Nhập hàng loạt từ File Excel (.xlsx / .csv)</div>
+              <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 10px;line-height:1.5;">
+                File mẫu gồm 3 cột: <code>SBD</code> (ID đăng nhập), <code>Họ và Tên</code> và <code>Mật khẩu mặc định</code> (có thể <strong>để trống</strong> để hệ thống tự sinh <code>&lt;chữ cái đầu họ tên&gt;@123</code>). Khi học sinh đăng nhập lần đầu, hệ thống tự động tạo lớp theo SBD (<code>120101</code> → <code>12A01</code>).
               </p>
               <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
                 <a class="btn btn-secondary btn-sm" href="${api.studentImportTemplateUrl()}" target="_blank" id="btn-dl-student-template">
-                  Tải file Excel mẫu (.xlsx)
+                  📥 Tải file Excel mẫu (.xlsx)
                 </a>
                 <label class="btn btn-primary btn-sm" style="cursor:pointer;">
-                  ${studentExcelLoading ? "Đang nhập Excel..." : "Tải lên file Excel (.xlsx/.csv)"}
+                  ${studentExcelLoading ? "Đang nhập Excel..." : "📤 Tải lên file Excel (.xlsx/.csv)"}
                   <input type="file" id="student-excel-input" accept=".xlsx,.csv" style="display:none;" ${studentExcelLoading ? "disabled" : ""} />
                 </label>
               </div>
-              ${studentExcelResult
-        ? `
-                    <div style="margin-top:12px;padding:10px 12px;border-radius:8px;background:#fff;border:1px solid var(--primary-border);font-size:0.82rem;">
-                      <strong style="color:var(--green);">${escapeHtml(studentExcelResult.message || "")}</strong>
-                      ${(studentExcelResult.skipped || []).length
-          ? `<div style="color:var(--amber);margin-top:4px;">Đã tồn tại (bỏ qua): ${escapeHtml(studentExcelResult.skipped.join(", "))}</div>`
-          : ""
-        }
-                      ${(studentExcelResult.errors || []).length
-          ? `<div style="color:var(--red);margin-top:4px;">Lỗi: ${escapeHtml(studentExcelResult.errors.slice(0, 5).join(" | "))}</div>`
-          : ""
-        }
-                    </div>
-                  `
-        : ""
-      }
             </div>
           </div>
+
+          ${studentExcelResult
+        ? `
+              <div style="margin-top:14px;padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid var(--primary-border);font-size:0.82rem;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                  <strong style="color:var(--green);">${escapeHtml(studentExcelResult.message || "")}</strong>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-import-res" style="padding:2px 8px;font-size:0.74rem;">Ẩn kết quả</button>
+                </div>
+                ${(studentExcelResult.created_students || []).length
+          ? `
+                      <div class="rt-table-wrap" style="max-height:220px;overflow-y:auto;margin-top:8px;">
+                        <table class="rt-table">
+                          <thead>
+                            <tr><th>ID (SBD)</th><th>Họ và Tên</th><th>Lớp tự động</th><th>Mật khẩu mặc định</th></tr>
+                          </thead>
+                          <tbody>
+                            ${studentExcelResult.created_students
+            .map(
+              (cs) => `
+                                <tr>
+                                  <td><strong>${escapeHtml(cs.username)}</strong></td>
+                                  <td>${escapeHtml(cs.full_name)}</td>
+                                  <td>${cs.class_name ? `<span class="rt-num-badge is-teal">${escapeHtml(cs.class_name)}</span>` : "—"}</td>
+                                  <td><code>${escapeHtml(cs.password)}</code></td>
+                                </tr>
+                              `
+            )
+            .join("")}
+                          </tbody>
+                        </table>
+                      </div>
+                    `
+          : ""
+        }
+                ${(studentExcelResult.skipped || []).length
+          ? `<div style="color:var(--amber);margin-top:6px;">Đã tồn tại (bỏ qua): ${escapeHtml(studentExcelResult.skipped.join(", "))}</div>`
+          : ""
+        }
+                ${(studentExcelResult.errors || []).length
+          ? `<div style="color:var(--red);margin-top:6px;">Lỗi: ${escapeHtml(studentExcelResult.errors.slice(0, 5).join(" | "))}</div>`
+          : ""
+        }
+              </div>
+            `
+        : ""
+      }
         </div>
 
         <!-- DANH SÁCH HỌC SINH & SỐ LẦN TRUY CẬP -->
@@ -2900,23 +2991,51 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         });
       });
 
+      const manualTa = container.querySelector("#manual-students-input");
+      const manualPreview = container.querySelector("#manual-students-preview");
+      if (manualTa && manualPreview) {
+        const updateManualPreview = () => {
+          const parsed = parseManualStudentLines(manualTa.value);
+          if (!parsed.length) {
+            manualPreview.style.display = "none";
+            manualPreview.innerHTML = "";
+            return;
+          }
+          manualPreview.style.display = "block";
+          const shown = parsed.slice(0, 6);
+          manualPreview.innerHTML = `
+            <div style="font-weight:700;color:var(--primary);margin-bottom:4px;">Xem trước tự động (${parsed.length} học sinh):</div>
+            ${shown
+              .map(
+                (p) =>
+                  `<div>• ID: <strong>${escapeHtml(p.username)}</strong>${p.full_name ? ` · ${escapeHtml(p.full_name)}` : ""}${p.class_name ? ` · Lớp <strong>${escapeHtml(p.class_name)}</strong>` : ""} · MK: <code>${escapeHtml(p.password)}</code></div>`
+              )
+              .join("")}
+            ${parsed.length > shown.length ? `<div style="color:var(--text-muted);margin-top:2px;">... và ${parsed.length - shown.length} học sinh khác</div>` : ""}
+          `;
+        };
+        manualTa.addEventListener("input", updateManualPreview);
+      }
+
+      container.querySelector("#btn-clear-import-res")?.addEventListener("click", () => {
+        studentExcelResult = null;
+        render();
+      });
+
       container.querySelector("#staff-add-student-form")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
-        const rawText = String(fd.get("usernames") || "");
-        const pwd = String(fd.get("password") || "123456@");
-        const lines = rawText
-          .split(/[\r\n,;]+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        if (!lines.length) {
-          showToast("Vui lòng nhập ít nhất 1 tên đăng nhập viết liền không dấu.", "error");
+        const rawText = String(fd.get("students_text") || "");
+        const parsedStudents = parseManualStudentLines(rawText);
+        if (!parsedStudents.length) {
+          showToast("Vui lòng nhập ít nhất 1 học sinh theo dạng: SBD, Họ và Tên.", "error");
           return;
         }
         try {
           const res = await api.staffAddStudents({
-            students: lines.map((u) => ({ username: u, password: pwd })),
+            students: parsedStudents,
           });
+          studentExcelResult = res;
           showToast(res.message || "Đã tạo tài khoản học sinh!", "success");
           e.target.reset();
           await loadOverview(true);
