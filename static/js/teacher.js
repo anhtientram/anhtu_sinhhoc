@@ -78,6 +78,7 @@ function parseManualStudentLines(rawText = "") {
     if (!username) continue;
     const fullName = String(parts[1] || "").trim();
     const explicitPwd = String(parts[2] || "").trim();
+    const schoolName = String(parts[3] || "").trim();
     const password = explicitPwd || (fullName ? generateStudentPasswordFromName(fullName) : "123456@");
     const sbdInfo = parseSbdClassInfo(username);
     out.push({
@@ -85,6 +86,7 @@ function parseManualStudentLines(rawText = "") {
       full_name: fullName,
       password,
       class_name: sbdInfo ? sbdInfo.className : "",
+      school_name: schoolName,
     });
   }
   return out;
@@ -222,6 +224,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   let classFilter = "";
   let searchFilter = "";
   let memberClassFilter = "";
+  let memberSchoolFilter = "";
   let memberSearchFilter = "";
   let memberRoleFilter = "";
   let reportTopicFilter = "";
@@ -229,6 +232,9 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   let reportIncompleteOnly = false;
   let reportStudentFilter = "";
   let reportModal = null; // null | { kind: 'student'|'attempt', loading, error, data, tab, prevStudentId }
+  let studentExcelPreview = null; // { filename, base64, has_school_column, summary, schools_detected, items, can_confirm_conflicts }
+  let studentExcelConfirmConflicts = new Set();
+  let studentExcelFilter = "all";
   let studentExcelResult = null;
   let studentExcelLoading = false;
 
@@ -2567,8 +2573,25 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       }
       return true;
     });
+    const schoolCountsMap = new Map();
+    let missingSchoolCount = 0;
+    students.forEach((s) => {
+      const sch = String(s.school_name || "").trim();
+      if (sch) {
+        schoolCountsMap.set(sch, (schoolCountsMap.get(sch) || 0) + 1);
+      } else {
+        missingSchoolCount += 1;
+      }
+    });
+    const schoolStats = Array.from(schoolCountsMap.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "vi"));
+
     const filteredStudents = students.filter((s) => {
       if (memberClassFilter && s.class_name !== memberClassFilter) return false;
+      const sch = String(s.school_name || "").trim();
+      if (memberSchoolFilter === "__empty__" && sch) return false;
+      if (memberSchoolFilter && memberSchoolFilter !== "__empty__" && sch !== memberSchoolFilter) return false;
       if (
         mq &&
         !`${s.full_name} ${s.username} ${s.class_name || ""} ${s.school_name || ""}`
@@ -2846,23 +2869,180 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
               </div>
             </form>
 
-            <!-- Nhập từ file Excel -->
+            <!-- Nhập từ file Excel (4 cột có Trường + hỗ trợ mẫu 3 cột cũ + Xem trước đối chiếu an toàn) -->
             <div style="padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--surface-tint);">
-              <div style="font-weight:700;font-size:0.9rem;margin-bottom:8px;">Cách 2. Nhập hàng loạt từ File Excel (.xlsx / .csv)</div>
+              <div style="font-weight:700;font-size:0.9rem;margin-bottom:8px;">Cách 2. Nhập / Cập nhật Trường từ File Excel (.xlsx / .csv)</div>
               <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 10px;line-height:1.5;">
-                File mẫu gồm 3 cột: <code>SBD</code> (ID đăng nhập), <code>Họ và Tên</code> và <code>Mật khẩu mặc định</code> (có thể <strong>để trống</strong> để hệ thống tự sinh <code>&lt;chữ cái đầu họ tên&gt;@123</code>). Khi học sinh đăng nhập lần đầu, hệ thống tự động tạo lớp theo SBD (<code>120101</code> → <code>12A01</code>).
+                File mẫu mới gồm <strong>4 cột</strong>: <code>SBD</code>, <code>Họ và Tên</code>, <code>Mật khẩu mặc định</code> (để trống để tự sinh) và <code>Trường</code> (hỗ trợ cả file 3 cột cũ).
+                Tài khoản đã tồn tại theo <strong>SBD</strong> sẽ <strong>bảo toàn 100% mật khẩu, lớp, tiến độ &amp; điểm số</strong>, chỉ bổ sung thông tin Trường sau khi xem trước và xác nhận.
               </p>
               <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
                 <a class="btn btn-secondary btn-sm" href="${api.studentImportTemplateUrl()}" target="_blank" id="btn-dl-student-template">
-                  📥 Tải file Excel mẫu (.xlsx)
+                  📥 Tải file Excel mẫu 4 cột (.xlsx)
                 </a>
                 <label class="btn btn-primary btn-sm" style="cursor:pointer;">
-                  ${studentExcelLoading ? "Đang nhập Excel..." : "📤 Tải lên file Excel (.xlsx/.csv)"}
+                  ${studentExcelLoading ? "Đang phân tích Excel..." : "📤 Chọn file Excel để xem trước (.xlsx/.csv)"}
                   <input type="file" id="student-excel-input" accept=".xlsx,.csv" style="display:none;" ${studentExcelLoading ? "disabled" : ""} />
                 </label>
               </div>
             </div>
           </div>
+
+          ${studentExcelPreview
+        ? (() => {
+          const pv = studentExcelPreview;
+          const sm = pv.summary || {};
+          const pvItems = (pv.items || []).filter((it) => studentExcelFilter === "all" || it.status === studentExcelFilter);
+          const statusMeta = {
+            new: { cls: "is-teal", lbl: "Tài khoản mới" },
+            update_school: { cls: "is-blue", lbl: "Cần bổ sung Trường" },
+            matched: { cls: "is-slate", lbl: "Trùng khớp / Giữ nguyên" },
+            conflict_school: { cls: "is-amber", lbl: "Khác Trường — Cần xác nhận" },
+            invalid: { cls: "is-red", lbl: "Không hợp lệ" },
+          };
+          const conflictItems = (pv.items || []).filter((it) => it.status === "conflict_school");
+          const canApplyUpdate = (sm.update_school_count || 0) > 0 || studentExcelConfirmConflicts.size > 0;
+          const canApplyCreate = (sm.new_count || 0) > 0;
+          return `
+                <div style="margin-top:16px;padding:14px 16px;border-radius:12px;background:#ffffff;border:1.5px solid var(--primary-border);">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                    <div>
+                      <strong style="font-size:0.94rem;color:#0f4c46;">📋 Xem trước &amp; Đối chiếu file: ${escapeHtml(pv.filename)}</strong>
+                      <div style="font-size:0.79rem;color:var(--text-muted);margin-top:2px;">
+                        Định dạng: <strong>${pv.has_school_column ? "4 cột (có cột Trường)" : "3 cột cũ (không ghi đè Trường hiện có)"}</strong>
+                        ${(pv.schools_detected || []).length ? ` · Trường phát hiện: <strong>${escapeHtml(pv.schools_detected.join(", "))}</strong>` : ""}
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-cancel-excel-preview">✕ Huỷ xem trước</button>
+                  </div>
+
+                  <!-- Bảng thống kê 6 chỉ số trước khi xác nhận -->
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-bottom:12px;">
+                    <div style="padding:8px 10px;border-radius:8px;background:#f8fafc;border:1px solid var(--border);text-align:center;">
+                      <div style="font-size:0.72rem;color:var(--text-muted);">Tổng số dòng</div>
+                      <strong style="font-size:1.05rem;">${sm.total_rows || 0}</strong>
+                    </div>
+                    <div style="padding:8px 10px;border-radius:8px;background:#f0fdfa;border:1px solid #99f6e4;text-align:center;">
+                      <div style="font-size:0.72rem;color:#0f766e;">Tài khoản mới</div>
+                      <strong style="font-size:1.05rem;color:#0f766e;">${sm.new_count || 0}</strong>
+                    </div>
+                    <div style="padding:8px 10px;border-radius:8px;background:#f8fafc;border:1px solid var(--border);text-align:center;">
+                      <div style="font-size:0.72rem;color:var(--text-muted);">Đã tồn tại</div>
+                      <strong style="font-size:1.05rem;">${sm.existing_count || 0}</strong>
+                    </div>
+                    <div style="padding:8px 10px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;text-align:center;">
+                      <div style="font-size:0.72rem;color:#1d4ed8;">Cần bổ sung Trường</div>
+                      <strong style="font-size:1.05rem;color:#1d4ed8;">${sm.update_school_count || 0}</strong>
+                    </div>
+                    <div style="padding:8px 10px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;text-align:center;">
+                      <div style="font-size:0.72rem;color:#15803d;">Trường trùng khớp</div>
+                      <strong style="font-size:1.05rem;color:#15803d;">${sm.matched_count || 0}</strong>
+                    </div>
+                    <div style="padding:8px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;text-align:center;">
+                      <div style="font-size:0.72rem;color:#b45309;">Khác Trường / Cần kiểm tra</div>
+                      <strong style="font-size:1.05rem;color:#b45309;">${(sm.conflict_school_count || 0) + (sm.invalid_count || 0) + (sm.warning_empty_school_count || 0)}</strong>
+                    </div>
+                  </div>
+
+                  <!-- Bộ lọc xem trước & chọn xác nhận xung đột -->
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-sm ${studentExcelFilter === "all" ? "btn-primary" : "btn-secondary"}" data-pv-filter="all">Tất cả (${sm.total_rows || 0})</button>
+                      <button type="button" class="btn btn-sm ${studentExcelFilter === "new" ? "btn-primary" : "btn-secondary"}" data-pv-filter="new">Mới (${sm.new_count || 0})</button>
+                      <button type="button" class="btn btn-sm ${studentExcelFilter === "update_school" ? "btn-primary" : "btn-secondary"}" data-pv-filter="update_school">Bổ sung Trường (${sm.update_school_count || 0})</button>
+                      <button type="button" class="btn btn-sm ${studentExcelFilter === "matched" ? "btn-primary" : "btn-secondary"}" data-pv-filter="matched">Trùng khớp (${sm.matched_count || 0})</button>
+                      ${(sm.conflict_school_count || 0) > 0 ? `<button type="button" class="btn btn-sm ${studentExcelFilter === "conflict_school" ? "btn-primary" : "btn-secondary"}" data-pv-filter="conflict_school">Khác Trường (${sm.conflict_school_count})</button>` : ""}
+                      ${(sm.invalid_count || 0) > 0 ? `<button type="button" class="btn btn-sm ${studentExcelFilter === "invalid" ? "btn-primary" : "btn-secondary"}" data-pv-filter="invalid">Lỗi (${sm.invalid_count})</button>` : ""}
+                    </div>
+                    ${conflictItems.length && pv.can_confirm_conflicts
+              ? `<label style="display:inline-flex;align-items:center;gap:6px;font-size:0.8rem;font-weight:700;color:#b45309;cursor:pointer;">
+                           <input type="checkbox" id="chk-confirm-all-conflicts" ${studentExcelConfirmConflicts.size === conflictItems.length ? "checked" : ""} />
+                           Xác nhận đổi Trường cho cả ${conflictItems.length} HS khác Trường
+                         </label>`
+              : ""
+            }
+                  </div>
+
+                  <div class="rt-table-wrap" style="max-height:300px;overflow-y:auto;margin-bottom:12px;">
+                    <table class="rt-table">
+                      <thead>
+                        <tr>
+                          <th>SBD</th>
+                          <th>Họ và Tên</th>
+                          <th>Mật khẩu mặc định</th>
+                          <th>Trường</th>
+                          <th>Trạng thái trên hệ thống</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${pvItems.slice(0, 250).map((it) => {
+              const meta = statusMeta[it.status] || statusMeta.invalid;
+              const isConf = it.status === "conflict_school";
+              const isChecked = studentExcelConfirmConflicts.has(String(it.username).toLowerCase());
+              return `
+                            <tr style="${isConf ? "background:#fffbeb;" : it.status === "invalid" ? "background:#fef2f2;" : ""}">
+                              <td class="rt-nowrap"><strong>${escapeHtml(it.username)}</strong>${it.class_name ? `<div class="rt-sub">${escapeHtml(it.class_name)}</div>` : ""}</td>
+                              <td>${escapeHtml(it.full_name)}</td>
+                              <td class="rt-nowrap"><code>${escapeHtml(it.password)}</code></td>
+                              <td>
+                                ${isConf
+                  ? `<div><span style="text-decoration:line-through;color:var(--text-muted);">${escapeHtml(it.current_school)}</span> → <strong style="color:#b45309;">${escapeHtml(it.excel_school)}</strong></div>`
+                  : it.school_name
+                  ? `<strong>${escapeHtml(it.school_name)}</strong>`
+                  : `<span style="color:var(--text-muted);">— (để trống)</span>`
+                }
+                                ${it.warning ? `<div style="font-size:0.74rem;color:#b45309;">⚠️ ${escapeHtml(it.warning)}</div>` : ""}
+                              </td>
+                              <td>
+                                <span class="rt-num-badge ${meta.cls}">${escapeHtml(it.status_label || meta.lbl)}</span>
+                                ${isConf && pv.can_confirm_conflicts
+                  ? `<label style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:0.75rem;color:#92400e;cursor:pointer;">
+                                       <input type="checkbox" data-confirm-conflict="${escapeHtml(it.username)}" ${isChecked ? "checked" : ""} />
+                                       Xác nhận đổi sang trường mới
+                                     </label>`
+                  : `<div class="rt-sub">${escapeHtml(it.note || "")}</div>`
+                }
+                              </td>
+                            </tr>
+                          `;
+            }).join("")}
+                        ${pvItems.length > 250 ? `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);font-size:0.8rem;">Đang hiển thị 250/${pvItems.length} dòng đầu tiên (khi xác nhận sẽ xử lý đầy đủ toàn bộ ${pvItems.length} dòng).</td></tr>` : ""}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:flex-end;">
+                    ${canApplyUpdate && !canApplyCreate
+              ? `<button type="button" class="btn btn-primary" id="btn-apply-update-school" ${studentExcelLoading ? "disabled" : ""}>
+                           ✓ CẬP NHẬT THÔNG TIN TRƯỜNG (${(sm.update_school_count || 0) + studentExcelConfirmConflicts.size} HS)
+                         </button>`
+              : ""
+            }
+                    ${canApplyUpdate && canApplyCreate
+              ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-apply-update-school" ${studentExcelLoading ? "disabled" : ""}>
+                           Chỉ cập nhật Trường (${(sm.update_school_count || 0) + studentExcelConfirmConflicts.size} HS cũ)
+                         </button>
+                         <button type="button" class="btn btn-primary" id="btn-apply-full-import" ${studentExcelLoading ? "disabled" : ""}>
+                           ✓ CẬP NHẬT THÔNG TIN TRƯỜNG &amp; TẠO ${sm.new_count} HS MỚI
+                         </button>`
+              : ""
+            }
+                    ${!canApplyUpdate && canApplyCreate
+              ? `<button type="button" class="btn btn-primary" id="btn-apply-full-import" ${studentExcelLoading ? "disabled" : ""}>
+                           ✓ XÁC NHẬN TẠO ${sm.new_count} TÀI KHOẢN HỌC SINH
+                         </button>`
+              : ""
+            }
+                    ${!canApplyUpdate && !canApplyCreate
+              ? `<span class="pill pill-green">✓ Toàn bộ dữ liệu đã khớp sẵn trên hệ thống (không cần thay đổi).</span>`
+              : ""
+            }
+                  </div>
+                </div>
+              `;
+        })()
+        : ""
+      }
 
           ${studentExcelResult
         ? `
@@ -2876,7 +3056,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                       <div class="rt-table-wrap" style="max-height:220px;overflow-y:auto;margin-top:8px;">
                         <table class="rt-table">
                           <thead>
-                            <tr><th>ID (SBD)</th><th>Họ và Tên</th><th>Lớp tự động</th><th>Mật khẩu mặc định</th></tr>
+                            <tr><th>ID (SBD)</th><th>Họ và Tên</th><th>Lớp tự động</th><th>Trường</th><th>Mật khẩu mặc định</th></tr>
                           </thead>
                           <tbody>
                             ${studentExcelResult.created_students
@@ -2886,6 +3066,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                   <td><strong>${escapeHtml(cs.username)}</strong></td>
                                   <td>${escapeHtml(cs.full_name)}</td>
                                   <td>${cs.class_name ? `<span class="rt-num-badge is-teal">${escapeHtml(cs.class_name)}</span>` : "—"}</td>
+                                  <td>${escapeHtml(cs.school_name || "—")}</td>
                                   <td><code>${escapeHtml(cs.password)}</code></td>
                                 </tr>
                               `
@@ -2897,8 +3078,20 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                     `
           : ""
         }
-                ${(studentExcelResult.skipped || []).length
-          ? `<div style="color:var(--amber);margin-top:6px;">Đã tồn tại (bỏ qua): ${escapeHtml(studentExcelResult.skipped.join(", "))}</div>`
+                ${(studentExcelResult.updated_schools || []).length
+          ? `<div style="color:#1d4ed8;margin-top:6px;">✓ Đã bổ sung Trường cho <strong>${studentExcelResult.updated_schools.length}</strong> học sinh đã tồn tại (giữ nguyên 100% mật khẩu, lớp &amp; tiến độ học tập).</div>`
+          : ""
+        }
+                ${(studentExcelResult.overwritten_conflicts || []).length
+          ? `<div style="color:#0f766e;margin-top:4px;">✓ Đã cập nhật đổi Trường cho <strong>${studentExcelResult.overwritten_conflicts.length}</strong> học sinh theo xác nhận của Quản trị viên.</div>`
+          : ""
+        }
+                ${(studentExcelResult.skipped_conflicts || []).length
+          ? `<div style="color:var(--amber);margin-top:4px;">⚠️ Giữ nguyên Trường cũ của ${studentExcelResult.skipped_conflicts.length} học sinh do chưa xác nhận ghi đè.</div>`
+          : ""
+        }
+                ${(studentExcelResult.warnings || []).length
+          ? `<div style="color:var(--amber);margin-top:4px;">⚠️ Cảnh báo: ${escapeHtml(studentExcelResult.warnings.slice(0, 5).join(" | "))}</div>`
           : ""
         }
                 ${(studentExcelResult.errors || []).length
@@ -2911,29 +3104,48 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       }
         </div>
 
-        <!-- DANH SÁCH HỌC SINH & SỐ LẦN TRUY CẬP -->
+        <!-- DANH SÁCH HỌC SINH, THỐNG KÊ & LỌC THEO TRƯỜNG -->
         <div class="card">
           <div class="rt-card-head">
             <div>
               <h3 class="card-title" style="margin:0 0 2px;">Danh sách Học sinh (${filteredStudents.length}${filteredStudents.length !== students.length ? ` / ${students.length}` : ""})</h3>
               <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
-                Nhấn tên học sinh để xem báo cáo học tập hoặc bấm <strong>⋯</strong> ở cuối dòng để thao tác.
+                Lọc theo Trường, Lớp hoặc tìm kiếm theo tên/SBD/Trường; bấm <strong>Xuất Excel</strong> để tải danh sách đúng theo bộ lọc.
               </p>
             </div>
-            <div class="rt-toolbar">
+            <div class="rt-toolbar" style="flex-wrap:wrap;">
+              <select id="members-school-filter" class="form-control form-control-sm" style="width:auto;max-width:240px;">
+                <option value="">Tất cả Trường (${schoolStats.length})</option>
+                ${schoolStats.map((sc) => `<option value="${escapeHtml(sc.name)}" ${memberSchoolFilter === sc.name ? "selected" : ""}>${escapeHtml(sc.name)} (${sc.count})</option>`).join("")}
+                ${missingSchoolCount > 0 ? `<option value="__empty__" ${memberSchoolFilter === "__empty__" ? "selected" : ""}>Chưa cập nhật Trường (${missingSchoolCount})</option>` : ""}
+              </select>
               <select id="members-class-filter" class="form-control form-control-sm" style="width:auto;">
                 <option value="">Tất cả lớp</option>
                 ${memberClasses.map((c) => `<option value="${escapeHtml(c)}" ${memberClassFilter === c ? "selected" : ""}>Lớp ${escapeHtml(c)}</option>`).join("")}
               </select>
-              <input id="members-search" class="form-control form-control-sm" style="width:190px;" placeholder="Tìm tên, @username..." value="${escapeHtml(memberSearchFilter)}" />
+              <input id="members-search" class="form-control form-control-sm" style="width:190px;" placeholder="Tìm tên, SBD, Trường..." value="${escapeHtml(memberSearchFilter)}" />
+              <a class="btn btn-secondary btn-sm" href="${api.exportStudentsUrl(memberSchoolFilter, memberClassFilter)}" target="_blank">
+                📥 Xuất Excel
+              </a>
             </div>
           </div>
+
+          ${schoolStats.length || missingSchoolCount
+        ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
+                 <button type="button" class="pill ${memberSchoolFilter === "" ? "pill-primary" : "pill-muted"}" data-pick-school-pill="" style="cursor:pointer;">Tất cả (${students.length})</button>
+                 ${schoolStats.map((sc) => `<button type="button" class="pill ${memberSchoolFilter === sc.name ? "pill-primary" : "pill-muted"}" data-pick-school-pill="${escapeHtml(sc.name)}" style="cursor:pointer;">🏫 ${escapeHtml(sc.name)}: <strong>${sc.count}</strong></button>`).join("")}
+                 ${missingSchoolCount > 0 ? `<button type="button" class="pill ${memberSchoolFilter === "__empty__" ? "pill-amber" : "pill-muted"}" data-pick-school-pill="__empty__" style="cursor:pointer;">Chưa có Trường: <strong>${missingSchoolCount}</strong></button>` : ""}
+               </div>`
+        : ""
+      }
+
           <div class="rt-table-wrap">
             <table class="rt-table">
               <thead>
                 <tr>
                   <th>Học sinh</th>
-                  <th>Lớp / Trường</th>
+                  <th>Lớp</th>
+                  <th>Trường</th>
                   <th>SĐT</th>
                   <th>Truy cập</th>
                   <th>Học tập</th>
@@ -2958,11 +3170,9 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                 </div>
                               </div>
                             </td>
+                            <td class="rt-nowrap"><span class="rt-num-badge is-teal">${escapeHtml(s.class_name || "—")}</span></td>
                             <td>
-                              <div class="rt-stack">
-                                <span class="rt-primary">${s.class_name ? `Lớp ${escapeHtml(s.class_name)}` : "Chưa nhập lớp"}</span>
-                                <span class="rt-sub" title="${escapeHtml(s.school_name || "Chưa cập nhật")}">${escapeHtml(s.school_name || "—")}</span>
-                              </div>
+                              <span class="rt-truncate" style="max-width:220px;font-weight:500;" title="${escapeHtml(s.school_name || "Chưa cập nhật Trường")}">${escapeHtml(s.school_name || "—")}</span>
                             </td>
                             <td class="rt-nowrap">${escapeHtml(s.phone || "—")}</td>
                             <td class="rt-nowrap" title="${escapeHtml(lastLoginFull)}">
@@ -2978,7 +3188,9 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                               </div>
                             </td>
                             <td class="rt-nowrap">
-                              ${s.must_change_password
+                              ${s.is_locked
+                ? `<span class="rt-num-badge is-red">🔒 Đã khóa</span>`
+                : s.must_change_password
                 ? `<span class="rt-status is-pending"><span class="rt-status-dot"></span>Chờ đổi MK</span>`
                 : s.is_online
                   ? `<span class="rt-status is-online"><span class="rt-status-dot"></span>Đang học</span>`
@@ -2992,7 +3204,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                         `;
           })
           .join("")
-        : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:22px;">${students.length ? "Không có học sinh phù hợp bộ lọc." : "Chưa có tài khoản Học sinh nào. Hãy thêm bằng thủ công hoặc file Excel ở trên."}</td></tr>`
+        : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:22px;">${students.length ? "Không có học sinh phù hợp bộ lọc." : "Chưa có tài khoản Học sinh nào. Hãy thêm bằng thủ công hoặc file Excel ở trên."}</td></tr>`
       }
               </tbody>
             </table>
@@ -3332,6 +3544,18 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         }
       });
 
+      container.querySelector("#members-school-filter")?.addEventListener("change", (e) => {
+        memberSchoolFilter = e.target.value;
+        render();
+      });
+
+      container.querySelectorAll("[data-pick-school-pill]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          memberSchoolFilter = btn.dataset.pickSchoolPill || "";
+          render();
+        });
+      });
+
       container.querySelector("#members-class-filter")?.addEventListener("change", (e) => {
         memberClassFilter = e.target.value;
         render();
@@ -3467,18 +3691,87 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         }
       });
 
+      const executeExcelCommit = async (updateOnly = false) => {
+        if (!studentExcelPreview) return;
+        studentExcelLoading = true;
+        render();
+        try {
+          const res = await api.staffImportStudentsExcel(
+            studentExcelPreview.filename,
+            studentExcelPreview.base64,
+            {
+              update_only: updateOnly,
+              confirm_overwrite_usernames: Array.from(studentExcelConfirmConflicts),
+            }
+          );
+          studentExcelResult = res;
+          studentExcelPreview = null;
+          studentExcelConfirmConflicts = new Set();
+          studentExcelFilter = "all";
+          showToast(res.message || "Đã xử lý dữ liệu học sinh từ Excel!", "success");
+          await loadOverview(true);
+        } catch (err) {
+          showToast(err.message, "error");
+        } finally {
+          studentExcelLoading = false;
+          render();
+        }
+      };
+
+      container.querySelector("#btn-cancel-excel-preview")?.addEventListener("click", () => {
+        studentExcelPreview = null;
+        studentExcelConfirmConflicts = new Set();
+        studentExcelFilter = "all";
+        render();
+      });
+
+      container.querySelectorAll("[data-pv-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          studentExcelFilter = btn.dataset.pvFilter || "all";
+          render();
+        });
+      });
+
+      container.querySelector("#chk-confirm-all-conflicts")?.addEventListener("change", (e) => {
+        const checked = Boolean(e.target.checked);
+        studentExcelConfirmConflicts = new Set();
+        if (checked && studentExcelPreview?.items) {
+          studentExcelPreview.items
+            .filter((it) => it.status === "conflict_school")
+            .forEach((it) => studentExcelConfirmConflicts.add(String(it.username).toLowerCase()));
+        }
+        render();
+      });
+
+      container.querySelectorAll("[data-confirm-conflict]").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const uname = String(chk.dataset.confirmConflict || "").toLowerCase();
+          if (e.target.checked) studentExcelConfirmConflicts.add(uname);
+          else studentExcelConfirmConflicts.delete(uname);
+          render();
+        });
+      });
+
+      container.querySelector("#btn-apply-update-school")?.addEventListener("click", () => executeExcelCommit(true));
+      container.querySelector("#btn-apply-full-import")?.addEventListener("click", () => executeExcelCommit(false));
+
       container.querySelector("#student-excel-input")?.addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
         studentExcelLoading = true;
         studentExcelResult = null;
+        studentExcelPreview = null;
+        studentExcelConfirmConflicts = new Set();
+        studentExcelFilter = "all";
         render();
         try {
           const b64 = await fileToBase64(file);
-          const res = await api.staffImportStudentsExcel(file.name, b64);
-          studentExcelResult = res;
-          showToast(res.message || "Đã nhập danh sách học sinh từ Excel!", "success");
-          await loadOverview(true);
+          const pv = await api.staffPreviewStudentsExcel(file.name, b64);
+          studentExcelPreview = { ...pv, base64: b64 };
+          showToast(
+            `Đã đối chiếu ${pv.summary?.total_rows || 0} dòng từ '${file.name}'. Vui lòng kiểm tra bảng xem trước và xác nhận!`,
+            "info"
+          );
         } catch (err) {
           showToast(err.message, "error");
         } finally {

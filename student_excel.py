@@ -134,25 +134,26 @@ def _build_sheet_xml(rows: List[List[str]], widths: List[int] = None) -> str:
 
 
 def build_student_import_template_xlsx() -> bytes:
-    """Tạo file Excel mẫu (.xlsx) nhập danh sách học sinh theo chuẩn SBD - Họ và Tên - Mật khẩu tự động."""
+    """Tạo file Excel mẫu (.xlsx) 4 cột nhập danh sách học sinh chuẩn: SBD - Họ và Tên - Mật khẩu mặc định - Trường."""
     sheet1_rows = [
-        ["SBD", "Họ và Tên", "Mật khẩu mặc định"],
-        ["120101", "Nguyễn Hoàng Khánh An", "nhka@123"],
-        ["120102", "Trần Hải An", "tha@123"],
-        ["120103", "Mai Văn Anh", "mva@123"],
+        ["SBD", "Họ và Tên", "Mật khẩu mặc định", "Trường"],
+        ["120101", "Nguyễn Văn An", "", "Trung tâm GDNN-GDTX Quận 12"],
+        ["120102", "Trần Thị Bình", "", "Trung tâm GDNN-GDTX Trung Mỹ Tây"],
+        ["120103", "Lê Hoàng Nam", "", "Trung tâm GDNN-GDTX Quận 12"],
     ]
     sheet2_rows = [
-        ["Hướng dẫn nhập danh sách học sinh"],
-        ["1. Cột A (SBD): nhập Số báo danh làm ID đăng nhập gồm 6 chữ số (VD: 120101 = Khối 12, Lớp 01, STT 01 -> tự động tạo lớp 12A01)."],
-        ["2. Cột B (Họ và Tên): nhập đầy đủ Họ và Tên học sinh (VD: Nguyễn Hoàng Khánh An)."],
-        ["3. Cột C (Mật khẩu mặc định): có thể để trống — hệ thống tự động tạo từ các chữ cái đầu của Họ và Tên (viết thường không dấu) + @123 (VD: Nguyễn Hoàng Khánh An -> nhka@123)."],
-        ["4. Xoá 3 dòng ví dụ mẫu trước khi nhập danh sách học sinh thực tế."],
-        ["5. Khi học sinh đăng nhập lần đầu và đổi mật khẩu, hệ thống tự động điền sẵn Họ tên và tự động tạo Lớp theo SBD (VD: 120101 -> 12A01)."],
+        ["Hướng dẫn nhập danh sách học sinh (Mẫu 4 cột — hỗ trợ bổ sung Trường cho tài khoản cũ)"],
+        ["1. Cột A (SBD): nhập Số báo danh làm ID đăng nhập duy nhất gồm 6 chữ số (VD: 120101 = Khối 12, Lớp 01, STT 01 -> tự động tạo lớp 12A01)."],
+        ["2. Cột B (Họ và Tên): nhập đầy đủ Họ và Tên học sinh (VD: Nguyễn Văn An)."],
+        ["3. Cột C (Mật khẩu mặc định): để trống để hệ thống tự động tạo từ các chữ cái đầu của Họ và Tên (viết thường không dấu) + @123 (VD: Nguyễn Văn An -> nva@123)."],
+        ["4. Cột D (Trường): nhập tên trường/trung tâm học sinh đang theo học (VD: TT. GDNN-GDTX Trung Mỹ Tây). Cho phép nhập nhiều trường khác nhau trong cùng một file Excel."],
+        ["5. Quy tắc bảo toàn tài khoản đã tồn tại: Nếu SBD đã có trên hệ thống, hệ thống KHÔNG tạo trùng, KHÔNG đổi mật khẩu, KHÔNG xóa tiến độ/điểm số mà chỉ bổ sung thông tin Trường (nếu Trường khác dữ liệu cũ sẽ yêu cầu Quản trị viên xác nhận)."],
+        ["6. Xoá 3 dòng ví dụ mẫu trước khi nhập danh sách học sinh thực tế."],
     ]
 
     sheets = [
-        ("Danh sach hoc sinh", sheet1_rows, [18, 34, 24]),
-        ("Huong dan", sheet2_rows, [108]),
+        ("Danh sach hoc sinh", sheet1_rows, [16, 32, 22, 38]),
+        ("Huong dan", sheet2_rows, [118]),
     ]
 
     content_types = [
@@ -308,15 +309,14 @@ def _norm_header(cell: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
-def _detect_columns(raw_rows: List[List[str]]) -> Tuple[int, Optional[int], Optional[int], int]:
+def _detect_columns(raw_rows: List[List[str]]) -> Tuple[int, Optional[int], Optional[int], Optional[int], int]:
     """
-    Tự động nhận diện vị trí các cột: (id_col, name_col, pwd_col, start_row_idx).
-    Hỗ trợ linh hoạt:
-      - Mẫu mới chuẩn: SBD | Họ và Tên | Mật khẩu mặc định
-      - File thầy gửi: STT | Họ và Tên | Mat khau mac dinh (cột A là SBD 120101...)
-      - File 4 cột:    STT | SBD | Họ và Tên | Mật khẩu
-      - File 2 cột:    SBD | Họ và Tên  (tự sinh mật khẩu)
-      - File cũ 2 cột: Ten dang nhap | Mat khau mac dinh
+    Tự động nhận diện vị trí các cột: (id_col, name_col, pwd_col, school_col, start_row_idx).
+    Tương thích hoàn toàn cả file mới (4 cột có Trường) và file cũ (3 cột / 2 cột):
+      - Mẫu mới 4 cột: SBD | Họ và Tên | Mật khẩu mặc định | Trường
+      - Mẫu cũ 3 cột:  SBD | Họ và Tên | Mật khẩu mặc định
+      - File 5 cột:    STT | SBD | Họ và Tên | Mật khẩu | Trường
+      - File 2 cột:    SBD | Họ và Tên
     """
     first_row = raw_rows[0]
     norm0 = [_norm_header(c) for c in first_row]
@@ -324,6 +324,7 @@ def _detect_columns(raw_rows: List[List[str]]) -> Tuple[int, Optional[int], Opti
     id_col = None
     name_col = None
     pwd_col = None
+    school_col = None
     stt_col = None
     has_header = False
 
@@ -346,40 +347,45 @@ def _detect_columns(raw_rows: List[List[str]]) -> Tuple[int, Optional[int], Opti
             if pwd_col is None:
                 pwd_col = idx
             has_header = True
+        elif h in ("truong", "ten truong", "truong thpt", "truong hoc", "don vi", "co so", "school", "school name") or any(
+            k in h for k in ("truong", "school", "don vi")
+        ):
+            if school_col is None:
+                school_col = idx
+            has_header = True
         elif h in ("stt", "tt", "so thu tu"):
             if stt_col is None:
                 stt_col = idx
             has_header = True
 
     if has_header:
-        # Trường hợp file mẫu có tiêu đề: STT | Họ và Tên | Mật khẩu mặc định (cột A chính là SBD 120101...)
         if id_col is None:
             if stt_col is not None and name_col is not None:
                 id_col = stt_col
             elif stt_col is not None and len(first_row) >= 2:
-                # Kiểm tra dòng dữ liệu đầu tiên: nếu cột STT chứa SBD >= 3 ký tự (vd 120101) thì chính nó là SBD
                 sample_val = normalize_sbd_cell(raw_rows[1][stt_col]) if len(raw_rows) > 1 and len(raw_rows[1]) > stt_col else ""
                 id_col = stt_col if len(sample_val) >= 3 else (stt_col + 1)
             else:
                 id_col = 0
         if name_col is None and pwd_col is None and len(first_row) >= 2:
             pwd_col = 1 if id_col == 0 else (id_col + 1)
-        return id_col, name_col, pwd_col, 1
+        return id_col, name_col, pwd_col, school_col, 1
 
-    # Không có dòng tiêu đề: suy luận theo dòng dữ liệu đầu tiên
-    if len(first_row) >= 3:
-        return 0, 1, 2, 0
+    # Không có dòng tiêu đề: suy luận theo số cột của dòng đầu tiên
+    if len(first_row) >= 4:
+        return 0, 1, 2, 3, 0
+    if len(first_row) == 3:
+        return 0, 1, 2, None, 0
     if len(first_row) == 2:
         c1 = first_row[1].strip()
-        # Nếu cột B có dấu cách (Họ và Tên) và không có '@' thì là (SBD, Họ và Tên)
         if " " in c1 and "@" not in c1:
-            return 0, 1, None, 0
-        return 0, None, 1, 0
-    return 0, None, None, 0
+            return 0, 1, None, None, 0
+        return 0, None, 1, None, 0
+    return 0, None, None, None, 0
 
 
 def parse_students_from_file(file_bytes: bytes, filename: str) -> List[Dict]:
-    """Đọc danh sách học sinh từ file Excel .xlsx hoặc .csv và tự động sinh mật khẩu + lớp theo SBD."""
+    """Đọc danh sách học sinh từ file Excel .xlsx hoặc .csv (hỗ trợ cả mẫu 3 cột cũ & mẫu 4 cột có Trường)."""
     lower = (filename or "").lower()
     if lower.endswith(".xlsx"):
         raw_rows = _read_xlsx_rows(file_bytes)
@@ -391,7 +397,7 @@ def parse_students_from_file(file_bytes: bytes, filename: str) -> List[Dict]:
     if not raw_rows:
         raise ValueError("File không có dữ liệu.")
 
-    id_col, name_col, pwd_col, start_idx = _detect_columns(raw_rows)
+    id_col, name_col, pwd_col, school_col, start_idx = _detect_columns(raw_rows)
     results = []
 
     for r_idx in range(start_idx, len(raw_rows)):
@@ -402,11 +408,14 @@ def parse_students_from_file(file_bytes: bytes, filename: str) -> List[Dict]:
             continue
         # Bỏ qua các dòng hướng dẫn nếu người dùng vô tình ghép chung sheet
         low_id = _norm_header(raw_id)
-        if low_id.startswith("huong dan") or re.match(r"^\d+\.\s*(cot|xoa|sau khi|khi hoc sinh)", strip_vietnamese_accents(raw_id).lower()):
+        if low_id.startswith("huong dan") or re.match(r"^\d+\.\s*(cot|xoa|sau khi|khi hoc sinh|quy tac)", strip_vietnamese_accents(raw_id).lower()):
             continue
 
         full_name = row[name_col].strip() if (name_col is not None and len(row) > name_col) else ""
         raw_pwd = row[pwd_col].strip() if (pwd_col is not None and len(row) > pwd_col) else ""
+        if _norm_header(raw_pwd) in ("de trong", "trong", "empty", "auto", "tu dong"):
+            raw_pwd = ""
+        school_name = row[school_col].strip() if (school_col is not None and len(row) > school_col) else ""
 
         # Tự động hoá mật khẩu từ các chữ cái đầu của Họ và Tên + @123 (nếu cột mật khẩu trống)
         if raw_pwd:
@@ -424,6 +433,285 @@ def parse_students_from_file(file_bytes: bytes, filename: str) -> List[Dict]:
                 "full_name": full_name,
                 "password": password,
                 "class_name": class_name,
+                "school_name": school_name,
+                "has_school_col": school_col is not None,
             }
         )
     return results
+
+
+def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
+    """
+    Đối chiếu danh sách học sinh từ Excel với CSDL hiện có dựa trên khóa duy nhất SBD (`username`).
+    Phân loại chuẩn 5 trạng thái:
+      - 'new'            : SBD chưa tồn tại -> sẽ tạo tài khoản mới (kèm Trường nếu có)
+      - 'update_school'  : SBD đã tồn tại & chưa có Trường -> chỉ bổ sung Trường, bảo toàn 100% dữ liệu cũ
+      - 'matched'        : SBD đã tồn tại & Trường trùng khớp (hoặc file không có/để trống Trường) -> giữ nguyên
+      - 'conflict_school': SBD đã tồn tại & Trường trong Excel KHÁC Trường đang lưu -> cần Quản trị viên xác nhận
+      - 'invalid'        : SBD không hợp lệ, trùng dòng trong file, hoặc trùng tài khoản GV/QTV
+    """
+    existing_rows = conn.execute(
+        "SELECT id, username, full_name, role, class_name, school_name FROM users"
+    ).fetchall()
+    existing_map = {str(r["username"]).lower(): dict(r) for r in existing_rows}
+
+    seen_in_file = set()
+    items = []
+    schools_set = set()
+    has_school_col = any(bool(r.get("has_school_col")) or bool(str(r.get("school_name") or "").strip()) for r in rows)
+
+    counts = {
+        "total_rows": len(rows),
+        "new_count": 0,
+        "existing_count": 0,
+        "update_school_count": 0,
+        "matched_count": 0,
+        "conflict_school_count": 0,
+        "warning_empty_school_count": 0,
+        "invalid_count": 0,
+    }
+
+    for r in rows:
+        raw_u = r.get("username") or ""
+        uname, err = validate_username(raw_u)
+        excel_name = str(r.get("full_name") or "").strip()
+        excel_pwd = str(r.get("password") or "").strip()
+        excel_cls = str(r.get("class_name") or "").strip() or (derive_class_from_sbd(uname) if uname else "")
+        excel_school = str(r.get("school_name") or "").strip()
+        if excel_school:
+            schools_set.add(excel_school)
+
+        if err:
+            counts["invalid_count"] += 1
+            items.append({
+                "row_num": r.get("row_num"),
+                "username": raw_u,
+                "full_name": excel_name,
+                "password": excel_pwd,
+                "class_name": excel_cls,
+                "school_name": excel_school,
+                "current_school": "",
+                "status": "invalid",
+                "status_label": "Dữ liệu không hợp lệ",
+                "note": err,
+                "warning": "",
+            })
+            continue
+
+        if uname in seen_in_file:
+            counts["invalid_count"] += 1
+            items.append({
+                "row_num": r.get("row_num"),
+                "username": uname,
+                "full_name": excel_name,
+                "password": excel_pwd,
+                "class_name": excel_cls,
+                "school_name": excel_school,
+                "current_school": "",
+                "status": "invalid",
+                "status_label": "Trùng SBD trong file",
+                "note": f"SBD '{uname}' xuất hiện lặp lại trong cùng file Excel (bỏ qua dòng trùng).",
+                "warning": "",
+            })
+            continue
+        seen_in_file.add(uname)
+
+        ex = existing_map.get(uname)
+        if not ex:
+            counts["new_count"] += 1
+            warn = ""
+            if has_school_col and not excel_school:
+                counts["warning_empty_school_count"] += 1
+                warn = "Cột Trường đang để trống (sẽ tạo tài khoản với Trường trống, không tự suy đoán)."
+            items.append({
+                "row_num": r.get("row_num"),
+                "username": uname,
+                "full_name": excel_name or f"HS ({uname})",
+                "password": excel_pwd or (generate_student_password_from_name(excel_name) if excel_name else DEFAULT_USER_PASSWORD),
+                "class_name": excel_cls,
+                "school_name": excel_school,
+                "current_school": "",
+                "status": "new",
+                "status_label": "Tài khoản mới",
+                "note": "Sẽ tạo tài khoản mới (giữ quy tắc tự động mật khẩu & lớp theo SBD).",
+                "warning": warn,
+            })
+            continue
+
+        if ex["role"] != "student":
+            counts["invalid_count"] += 1
+            items.append({
+                "row_num": r.get("row_num"),
+                "username": uname,
+                "full_name": ex["full_name"],
+                "password": "— (giữ nguyên)",
+                "class_name": ex["class_name"] or "",
+                "school_name": excel_school,
+                "current_school": ex["school_name"] or "",
+                "status": "invalid",
+                "status_label": f"Trùng tài khoản {ex['role'].upper()}",
+                "note": "ID này thuộc tài khoản Quản trị/Giáo viên, không được ghi đè.",
+                "warning": "",
+            })
+            continue
+
+        counts["existing_count"] += 1
+        cur_school = str(ex.get("school_name") or "").strip()
+
+        if not excel_school:
+            # Trường hợp 4: Cột Trường trống hoặc file cũ 3 cột -> giữ nguyên Trường đang có
+            counts["matched_count"] += 1
+            items.append({
+                "row_num": r.get("row_num"),
+                "user_id": ex["id"],
+                "username": uname,
+                "full_name": ex["full_name"],
+                "password": "— (bảo toàn MK hiện tại)",
+                "class_name": ex["class_name"] or excel_cls,
+                "school_name": cur_school,
+                "excel_school": "",
+                "current_school": cur_school,
+                "status": "matched",
+                "status_label": "Đã tồn tại – giữ nguyên",
+                "note": "Cột Trường để trống (hoặc file 3 cột) → giữ nguyên hoàn toàn dữ liệu hiện có.",
+                "warning": "",
+            })
+        elif not cur_school:
+            # Trường hợp 1: SBD đã tồn tại & chưa có Trường -> bổ sung Trường, bảo toàn 100% dữ liệu còn lại
+            counts["update_school_count"] += 1
+            items.append({
+                "row_num": r.get("row_num"),
+                "user_id": ex["id"],
+                "username": uname,
+                "full_name": ex["full_name"],
+                "password": "— (bảo toàn MK hiện tại)",
+                "class_name": ex["class_name"] or excel_cls,
+                "school_name": excel_school,
+                "excel_school": excel_school,
+                "current_school": "",
+                "status": "update_school",
+                "status_label": "Đã tồn tại – cần bổ sung Trường",
+                "note": f"Chỉ bổ sung Trường '{excel_school}', không thay đổi mật khẩu/họ tên/lớp/tiến độ.",
+                "warning": "",
+            })
+        elif cur_school.lower() == excel_school.lower():
+            # Trường hợp 2a: Trùng khớp -> bỏ qua
+            counts["matched_count"] += 1
+            items.append({
+                "row_num": r.get("row_num"),
+                "user_id": ex["id"],
+                "username": uname,
+                "full_name": ex["full_name"],
+                "password": "— (bảo toàn MK hiện tại)",
+                "class_name": ex["class_name"] or excel_cls,
+                "school_name": cur_school,
+                "excel_school": excel_school,
+                "current_school": cur_school,
+                "status": "matched",
+                "status_label": "Đã tồn tại – Trường trùng khớp",
+                "note": "Thông tin Trường đã trùng khớp, bỏ qua không thay đổi.",
+                "warning": "",
+            })
+        else:
+            # Trường hợp 2b: Khác Trường đang lưu -> đưa vào danh sách đối chiếu chờ Admin xác nhận!
+            counts["conflict_school_count"] += 1
+            items.append({
+                "row_num": r.get("row_num"),
+                "user_id": ex["id"],
+                "username": uname,
+                "full_name": ex["full_name"],
+                "password": "— (bảo toàn MK hiện tại)",
+                "class_name": ex["class_name"] or excel_cls,
+                "school_name": excel_school,
+                "excel_school": excel_school,
+                "current_school": cur_school,
+                "status": "conflict_school",
+                "status_label": "Đã tồn tại – Trường khác, cần xác nhận",
+                "note": f"Đang lưu: '{cur_school}' ≠ Excel: '{excel_school}'. Chỉ thay đổi khi Quản trị viên xác nhận.",
+                "warning": "Khác thông tin Trường đang lưu",
+            })
+
+    return {
+        "has_school_column": has_school_col,
+        "summary": counts,
+        "schools_detected": sorted(schools_set),
+        "items": items,
+    }
+
+
+def build_students_export_xlsx(students: List[Dict], title_note: str = "") -> bytes:
+    """Xuất danh sách học sinh (có lọc theo Trường / Lớp) ra file Excel .xlsx chuẩn."""
+    rows = [
+        ["STT", "SBD (ID đăng nhập)", "Họ và Tên", "Lớp", "Trường", "Số điện thoại", "Trạng thái"],
+    ]
+    for idx, s in enumerate(students, 1):
+        status_lbl = (
+            "Đang bị khóa"
+            if s.get("is_locked")
+            else ("Chờ đổi MK" if s.get("must_change_password") else "Đã kích hoạt")
+        )
+        rows.append([
+            str(idx),
+            str(s.get("username") or ""),
+            str(s.get("full_name") or ""),
+            str(s.get("class_name") or ""),
+            str(s.get("school_name") or ""),
+            str(s.get("phone") or ""),
+            status_lbl,
+        ])
+
+    sheets = [
+        ("Danh sach hoc sinh", rows, [8, 20, 32, 12, 38, 16, 16]),
+    ]
+    content_types = [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+        '<Default Extension="xml" ContentType="application/xml"/>',
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>',
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>',
+        "</Types>",
+    ]
+    rels_root = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Danh sach hoc sinh" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    wb_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        "</Relationships>"
+    )
+    styles_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>'
+        '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>'
+        '<fills count="3"><fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/></patternFill></fill></fills>'
+        '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>'
+        "</styleSheet>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", "".join(content_types))
+        zf.writestr("_rels/.rels", rels_root)
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+        zf.writestr("xl/styles.xml", styles_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", _build_sheet_xml(rows, sheets[0][2]))
+    return buf.getvalue()

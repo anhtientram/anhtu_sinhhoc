@@ -70,7 +70,9 @@ from mock_exam_parser import (
     parse_mock_exam_document,
 )
 from student_excel import (
+    analyze_student_import_rows,
     build_student_import_template_xlsx,
+    build_students_export_xlsx,
     derive_class_from_sbd,
     generate_student_password_from_name,
     parse_students_from_file,
@@ -1144,6 +1146,45 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     return self.send_json(500, {"error": f"Không thể tạo file Excel mẫu: {e}"})
 
+            # Admin & Teacher: Xuất danh sách Học sinh ra Excel (.xlsx) theo Trường / Lớp
+            if path == "/api/staff/students/export":
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                school_filter = (qs.get("school_name", [""])[0] or "").strip()
+                class_filter = (qs.get("class_name", [""])[0] or "").strip()
+                sql_st = "SELECT * FROM users WHERE role = 'student'"
+                params_st = []
+                if school_filter == "__empty__":
+                    sql_st += " AND (school_name IS NULL OR trim(school_name) = '')"
+                elif school_filter:
+                    sql_st += " AND school_name = ?"
+                    params_st.append(school_filter)
+                if class_filter:
+                    sql_st += " AND class_name = ?"
+                    params_st.append(class_filter)
+                sql_st += " ORDER BY school_name ASC, class_name ASC, username ASC"
+                st_rows = [sanitize_user(r) for r in conn.execute(sql_st, params_st).fetchall()]
+                try:
+                    xlsx_bytes = build_students_export_xlsx(st_rows)
+                    self.send_response(200)
+                    self.send_header(
+                        "Content-Type",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    )
+                    self.send_header("Content-Length", str(len(xlsx_bytes)))
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header(
+                        "Content-Disposition",
+                        'attachment; filename="danh-sach-hoc-sinh-sinhhoc12.xlsx"',
+                    )
+                    self.end_headers()
+                    self._safe_write(xlsx_bytes)
+                    return
+                except Exception as e:
+                    return self.send_json(500, {"error": f"Không thể xuất file Excel học sinh: {e}"})
+
             if path == "/api/admin/exam-pool":
                 teacher = self.require_teacher(conn, qs)
                 if not teacher:
@@ -2036,9 +2077,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     if not class_name:
                         class_name = "Tổ Sinh học"
                 elif user["role"] == "student":
-                    auto_class = derive_class_from_sbd(user["username"])
-                    if auto_class and not class_name:
-                        class_name = auto_class
+                    # Khóa SBD -> Lớp và Trường đã được Quản trị viên / Excel thiết lập (học sinh không được tự sửa!)
+                    locked_class = derive_class_from_sbd(user["username"]) or (user["class_name"] or "").strip()
+                    if locked_class:
+                        class_name = locked_class
+                    locked_school = (user["school_name"] or "").strip()
+                    if locked_school:
+                        school_name = locked_school
                     if not full_name or not class_name or not school_name or not phone or not new_password:
                         return self.send_json(
                             400,
@@ -3159,11 +3204,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         raw_name = str(it.get("full_name") or "").strip()
                         raw_p = str(it.get("password") or "").strip()
                         raw_cls = str(it.get("class_name") or "").strip()
+                        raw_school = str(it.get("school_name") or "").strip()
                     else:
                         raw_u = str(it or "")
                         raw_name = ""
                         raw_p = ""
                         raw_cls = ""
+                        raw_school = ""
 
                     uname, err = validate_username(raw_u)
                     if err:
@@ -3186,7 +3233,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         """
                         INSERT INTO users
                         (username, email, password_hash, full_name, role, class_name, school_name, phone, bio, avatar_color, must_change_password, created_by, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, 'student', ?, '', '', '', ?, 1, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, 'student', ?, ?, '', '', ?, 1, ?, ?, ?)
                         """,
                         (
                             uname,
@@ -3194,6 +3241,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                             hash_password(pwd),
                             display_name,
                             class_name,
+                            raw_school,
                             avatar_color,
                             staff["id"],
                             ts,
@@ -3206,6 +3254,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                             "username": uname,
                             "full_name": display_name,
                             "class_name": class_name,
+                            "school_name": raw_school,
                             "password": pwd,
                         }
                     )
@@ -3228,7 +3277,40 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     },
                 )
 
+            # Admin & Teacher: Xem trước & Đối chiếu file Excel (.xlsx/.csv) 3 cột hoặc 4 cột (có Trường) — KHÔNG sửa CSDL
+            if path == "/api/staff/students/preview-excel":
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                filename = (body.get("filename") or "").strip()
+                content_b64 = body.get("content_base64") or ""
+                if not filename or not content_b64:
+                    return self.send_json(400, {"error": "Vui lòng chọn file Excel (.xlsx) hoặc CSV."})
+                try:
+                    raw_bytes = base64.b64decode(content_b64)
+                    rows = parse_students_from_file(raw_bytes, filename)
+                except Exception as e:
+                    return self.send_json(400, {"error": f"Không thể đọc file Excel: {e}"})
+                if not rows:
+                    return self.send_json(400, {"error": "Không tìm thấy dòng học sinh nào trong file."})
+
+                analysis = analyze_student_import_rows(conn, rows)
+                return self.send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "filename": filename,
+                        "can_confirm_conflicts": staff["role"] == "admin",
+                        **analysis,
+                    },
+                )
+
             # Admin & Teacher: Nhập danh sách Học sinh từ file Excel (.xlsx) hoặc CSV (.csv)
+            # Quy tắc bảo toàn tuyệt đối tài khoản cũ theo SBD:
+            # - SBD mới -> tạo tài khoản mới (kèm Trường nếu có, để trống nếu cột Trường trống)
+            # - SBD đã có & chưa có Trường -> CHỈ bổ sung school_name, KHÔNG đổi mật khẩu/họ tên/lớp/tiến độ/điểm số
+            # - SBD đã có & Trường trùng khớp (hoặc cột Trường trống / file cũ 3 cột) -> giữ nguyên
+            # - SBD đã có & Trường khác dữ liệu đang lưu -> CHỈ ghi đè nếu Admin xác nhận rõ trong confirm_overwrite_usernames
             if path == "/api/staff/students/import-excel":
                 staff = self.require_teacher(conn, qs, body)
                 if not staff:
@@ -3246,72 +3328,158 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 if not rows:
                     return self.send_json(400, {"error": "Không tìm thấy dòng học sinh nào trong file."})
 
+                update_only = bool(body.get("update_only"))
+                raw_confirm = body.get("confirm_overwrite_usernames") or []
+                confirmed_overwrites = (
+                    {str(u).strip().lower() for u in raw_confirm if str(u).strip()}
+                    if (isinstance(raw_confirm, list) and staff["role"] == "admin")
+                    else set()
+                )
+
+                analysis = analyze_student_import_rows(conn, rows)
                 created = []
                 created_students = []
-                skipped = []
+                updated_schools = []
+                overwritten_conflicts = []
+                skipped_matched = []
+                skipped_conflicts = []
+                warnings = []
                 errors = []
                 ts = now_iso()
                 colors = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"]
 
-                for item in rows:
-                    uname, err = validate_username(item["username"])
-                    if err:
-                        errors.append(f"Dòng {item['row_num']}: {err}")
+                for it in analysis["items"]:
+                    st_type = it["status"]
+                    uname = str(it["username"] or "").strip().lower()
+
+                    if st_type == "invalid":
+                        errors.append(f"Dòng {it.get('row_num')}: {it.get('note') or it.get('status_label')}")
                         continue
-                    exists = conn.execute("SELECT id FROM users WHERE lower(username) = ?", (uname,)).fetchone()
-                    if exists:
-                        skipped.append(uname)
+
+                    if st_type == "new":
+                        if update_only:
+                            continue
+                        pwd = it["password"]
+                        class_name = it["class_name"]
+                        display_name = it["full_name"]
+                        school_name = it["school_name"]
+                        avatar_color = colors[sum(ord(c) for c in uname) % len(colors)]
+                        conn.execute(
+                            """
+                            INSERT INTO users
+                            (username, email, password_hash, full_name, role, class_name, school_name, phone, bio, avatar_color, must_change_password, created_by, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, 'student', ?, ?, '', '', ?, 1, ?, ?, ?)
+                            """,
+                            (
+                                uname,
+                                f"{uname}@hocsinh.sinhhoc12.local",
+                                hash_password(pwd),
+                                display_name,
+                                class_name,
+                                school_name,
+                                avatar_color,
+                                staff["id"],
+                                ts,
+                                ts,
+                            ),
+                        )
+                        created.append(uname)
+                        created_students.append(
+                            {
+                                "username": uname,
+                                "full_name": display_name,
+                                "class_name": class_name,
+                                "school_name": school_name,
+                                "password": pwd,
+                            }
+                        )
+                        if it.get("warning"):
+                            warnings.append(f"{uname}: {it['warning']}")
                         continue
-                    raw_name = str(item.get("full_name") or "").strip()
-                    raw_pwd = str(item.get("password") or "").strip()
-                    if raw_pwd:
-                        pwd = raw_pwd
-                    elif raw_name:
-                        pwd = generate_student_password_from_name(raw_name)
-                    else:
-                        pwd = DEFAULT_USER_PASSWORD
-                    class_name = str(item.get("class_name") or "").strip() or derive_class_from_sbd(uname)
-                    display_name = raw_name or f"HS ({uname})"
-                    avatar_color = colors[sum(ord(c) for c in uname) % len(colors)]
-                    conn.execute(
-                        """
-                        INSERT INTO users
-                        (username, email, password_hash, full_name, role, class_name, school_name, phone, bio, avatar_color, must_change_password, created_by, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, 'student', ?, '', '', '', ?, 1, ?, ?, ?)
-                        """,
-                        (
-                            uname,
-                            f"{uname}@hocsinh.sinhhoc12.local",
-                            hash_password(pwd),
-                            display_name,
-                            class_name,
-                            avatar_color,
-                            staff["id"],
-                            ts,
-                            ts,
-                        ),
-                    )
-                    created.append(uname)
-                    created_students.append(
-                        {
-                            "username": uname,
-                            "full_name": display_name,
-                            "class_name": class_name,
-                            "password": pwd,
-                        }
-                    )
+
+                    if st_type == "update_school":
+                        uid_target = int(it["user_id"])
+                        new_school = it["excel_school"]
+                        conn.execute(
+                            "UPDATE users SET school_name = ?, updated_at = ? WHERE id = ? AND role = 'student'",
+                            (new_school, ts, uid_target),
+                        )
+                        invalidate_token_cache(user_id=uid_target)
+                        updated_schools.append(
+                            {
+                                "username": uname,
+                                "full_name": it["full_name"],
+                                "class_name": it["class_name"],
+                                "school_name": new_school,
+                                "previous_school": "",
+                            }
+                        )
+                        continue
+
+                    if st_type == "conflict_school":
+                        if uname in confirmed_overwrites:
+                            uid_target = int(it["user_id"])
+                            new_school = it["excel_school"]
+                            conn.execute(
+                                "UPDATE users SET school_name = ?, updated_at = ? WHERE id = ? AND role = 'student'",
+                                (new_school, ts, uid_target),
+                            )
+                            invalidate_token_cache(user_id=uid_target)
+                            overwritten_conflicts.append(
+                                {
+                                    "username": uname,
+                                    "full_name": it["full_name"],
+                                    "class_name": it["class_name"],
+                                    "previous_school": it["current_school"],
+                                    "school_name": new_school,
+                                }
+                            )
+                        else:
+                            skipped_conflicts.append(
+                                {
+                                    "username": uname,
+                                    "full_name": it["full_name"],
+                                    "current_school": it["current_school"],
+                                    "excel_school": it["excel_school"],
+                                }
+                            )
+                        continue
+
+                    # status == 'matched'
+                    skipped_matched.append(uname)
 
                 conn.commit()
+                parts_msg = []
+                if created:
+                    parts_msg.append(f"tạo mới {len(created)} HS")
+                if updated_schools:
+                    parts_msg.append(f"bổ sung Trường cho {len(updated_schools)} HS đã tồn tại")
+                if overwritten_conflicts:
+                    parts_msg.append(f"cập nhật đổi Trường cho {len(overwritten_conflicts)} HS đã xác nhận")
+                if skipped_matched:
+                    parts_msg.append(f"giữ nguyên {len(skipped_matched)} HS trùng khớp")
+                if skipped_conflicts:
+                    parts_msg.append(f"chờ xác nhận {len(skipped_conflicts)} HS khác Trường")
+                summary_msg = f"Xử lý xong '{filename}': " + (", ".join(parts_msg) if parts_msg else "không có thay đổi nào.")
+
                 return self.send_json(
                     200,
                     {
                         "ok": True,
                         "created_count": len(created),
+                        "updated_school_count": len(updated_schools),
+                        "overwritten_conflict_count": len(overwritten_conflicts),
+                        "matched_count": len(skipped_matched),
+                        "pending_conflict_count": len(skipped_conflicts),
                         "created_usernames": created,
                         "created_students": created_students,
-                        "skipped": skipped,
+                        "updated_schools": updated_schools,
+                        "overwritten_conflicts": overwritten_conflicts,
+                        "skipped": skipped_matched,
+                        "skipped_conflicts": skipped_conflicts,
+                        "warnings": warnings,
                         "errors": errors,
-                        "message": f"Đã nhập thành công {len(created)} học sinh từ '{filename}' (bỏ qua {len(skipped)} trùng, {len(errors)} lỗi).",
+                        "message": summary_msg,
                     },
                 )
 
@@ -3632,6 +3800,14 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 email = (body.get("email") or user["email"]).strip().lower()
                 class_name = (body.get("class_name") if "class_name" in body else user["class_name"]).strip()
                 school_name = (body.get("school_name") if "school_name" in body else user["school_name"]).strip()
+                # Bảo vệ quy tắc Mục V: Học sinh không được tự thay đổi Lớp (từ SBD) & Trường đã được Quản trị viên thiết lập
+                if user["role"] == "student":
+                    locked_cls = derive_class_from_sbd(user["username"]) or (user["class_name"] or "").strip()
+                    if locked_cls:
+                        class_name = locked_cls
+                    locked_sch = (user["school_name"] or "").strip()
+                    if locked_sch:
+                        school_name = locked_sch
                 phone = (body.get("phone") if "phone" in body else user["phone"]).strip()
                 bio = (body.get("bio") if "bio" in body else user["bio"]).strip()
                 avatar_color = (body.get("avatar_color") or user["avatar_color"]).strip()

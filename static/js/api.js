@@ -532,15 +532,36 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  staffImportStudentsExcel: (filename, content_base64) =>
-    apiRequest("/api/staff/students/import-excel", {
+  staffPreviewStudentsExcel: (filename, content_base64) =>
+    apiRequest("/api/staff/students/preview-excel", {
       method: "POST",
       body: JSON.stringify({ filename, content_base64 }),
+    }),
+
+  staffImportStudentsExcel: (filename, content_base64, opts = {}) =>
+    apiRequest("/api/staff/students/import-excel", {
+      method: "POST",
+      body: JSON.stringify({
+        filename,
+        content_base64,
+        update_only: Boolean(opts.update_only),
+        confirm_overwrite_usernames: Array.isArray(opts.confirm_overwrite_usernames)
+          ? opts.confirm_overwrite_usernames
+          : [],
+      }),
     }),
 
   studentImportTemplateUrl: () => {
     const token = encodeURIComponent(getToken());
     return withBase(`/api/staff/student-import-template?token=${token}`);
+  },
+
+  exportStudentsUrl: (schoolName = "", className = "") => {
+    const token = encodeURIComponent(getToken());
+    const q = new URLSearchParams({ token });
+    if (schoolName) q.set("school_name", schoolName);
+    if (className) q.set("class_name", className);
+    return withBase(`/api/staff/students/export?${q.toString()}`);
   },
 
   exportSessionsUrl: (className = "") => {

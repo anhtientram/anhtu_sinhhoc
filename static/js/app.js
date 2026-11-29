@@ -23,14 +23,14 @@ import {
   hydrateExerciseState,
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
-} from "./interactive_blocks.js?v=20261129-v19";
-import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v19";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v19";
-import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v19";
-import { mountQuizSection } from "./quiz.js?v=20261129-v19";
-import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261129-v19";
-import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v19";
-import { mountTeacherDashboard } from "./teacher.js?v=20261129-v19";
+} from "./interactive_blocks.js?v=20261129-v20";
+import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v20";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v20";
+import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v20";
+import { mountQuizSection } from "./quiz.js?v=20261129-v20";
+import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261129-v20";
+import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v20";
+import { mountTeacherDashboard } from "./teacher.js?v=20261129-v20";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");
@@ -633,8 +633,12 @@ function renderFirstLoginSetupView() {
       : `
                 <div class="form-row-2">
                   <div class="form-group">
-                    <label>Lớp * ${sbdInfo ? `<span style="color:var(--primary);font-weight:700;">(Tự động từ SBD)</span>` : ""}</label>
-                    <input class="form-control" name="class_name" required value="${escapeHtml(autoClassName)}" placeholder="VD: 12A01" style="${sbdInfo ? "font-weight:700;background:#f0fdfa;border-color:var(--primary-border);" : ""}" />
+                    <label>SBD (ID đăng nhập)</label>
+                    <input class="form-control" value="${escapeHtml(user.username || "")}" readonly style="font-weight:700;background:#f8fafc;color:var(--text-secondary);" />
+                  </div>
+                  <div class="form-group">
+                    <label>Lớp * ${sbdInfo ? `<span style="color:var(--primary);font-weight:700;">🔒 Tự động từ SBD</span>` : ""}</label>
+                    <input class="form-control" name="class_name" required value="${escapeHtml(autoClassName)}" ${autoClassName ? "readonly" : ""} placeholder="VD: 12A01" style="${autoClassName ? "font-weight:700;background:#f0fdfa;border-color:var(--primary-border);" : ""}" />
                     ${sbdInfo
           ? `<small style="display:block;margin-top:4px;font-size:0.75rem;color:var(--primary);">
                            SBD <strong>${escapeHtml(sbdInfo.sbd)}</strong> → Khối ${escapeHtml(sbdInfo.grade)}, Lớp ${escapeHtml(sbdInfo.classOrder)}, STT ${escapeHtml(sbdInfo.studentOrder)} ⇒ <strong>${escapeHtml(sbdInfo.className)}</strong>
@@ -642,14 +646,16 @@ function renderFirstLoginSetupView() {
           : ""
         }
                   </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label>Trường * ${user.school_name ? `<span style="color:var(--primary);font-weight:700;">🔒 Theo hồ sơ quản trị</span>` : ""}</label>
+                    <input class="form-control" name="school_name" required value="${escapeHtml(user.school_name || "")}" ${user.school_name ? "readonly" : ""} placeholder="VD: TT. GDNN-GDTX Trung Mỹ Tây" style="${user.school_name ? "font-weight:600;background:#f0fdfa;border-color:var(--primary-border);" : ""}" />
+                  </div>
                   <div class="form-group">
                     <label>Số điện thoại *</label>
                     <input type="tel" class="form-control" name="phone" required value="${escapeHtml(user.phone || "")}" placeholder="09xx xxx xxx" />
                   </div>
-                </div>
-                <div class="form-group">
-                  <label>Trường *</label>
-                  <input class="form-control" name="school_name" required value="${escapeHtml(user.school_name || "")}" placeholder="VD: Trường THPT Lê Hồng Phong" />
                 </div>
               `
     }
@@ -2354,8 +2360,8 @@ async function renderProfileTab(container) {
               <input class="form-control" name="full_name" required value="${escapeHtml(user.full_name || "")}" />
             </div>
             <div class="form-group">
-              <label>${user.role === "teacher" ? "Tổ chuyên môn" : "Lớp học"}</label>
-              <input class="form-control" name="class_name" value="${escapeHtml(user.class_name || "")}" />
+              <label>${user.role === "teacher" ? "Tổ chuyên môn" : "Lớp học"}${isStudent && (parseSbdClassInfo(user.username) || user.class_name) ? ` <span style="font-size:0.72rem;color:var(--primary);">🔒 Cố định theo SBD</span>` : ""}</label>
+              <input class="form-control" name="class_name" value="${escapeHtml((isStudent && parseSbdClassInfo(user.username)?.className) || user.class_name || "")}" ${isStudent && (parseSbdClassInfo(user.username) || user.class_name) ? 'readonly style="background:#f8fafc;font-weight:700;"' : ""} />
             </div>
           </div>
 
@@ -2371,8 +2377,8 @@ async function renderProfileTab(container) {
           </div>
 
           <div class="form-group">
-            <label>Trường THPT</label>
-            <input class="form-control" name="school_name" value="${escapeHtml(user.school_name || "")}" />
+            <label>Trường${isStudent && user.school_name ? ` <span style="font-size:0.72rem;color:var(--primary);">🔒 Thiết lập bởi Quản trị viên</span>` : ""}</label>
+            <input class="form-control" name="school_name" value="${escapeHtml(user.school_name || "")}" ${isStudent && user.school_name ? 'readonly style="background:#f8fafc;font-weight:600;"' : ""} />
           </div>
 
           <div class="form-group">
