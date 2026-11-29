@@ -21,10 +21,11 @@ import {
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
 } from "./interactive_blocks.js";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v16";
-import { mountQuizSection } from "./quiz.js?v=20261129-v16";
-import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js";
-import { mountTeacherDashboard } from "./teacher.js?v=20261129-v16";
+import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v17";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v17";
+import { mountQuizSection } from "./quiz.js?v=20261129-v17";
+import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v17";
+import { mountTeacherDashboard } from "./teacher.js?v=20261129-v17";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");
@@ -36,6 +37,7 @@ const ICONS = {
   layers: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
   checkSquare: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
   award: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>`,
+  trophy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>`,
   barChart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`,
   user: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
   menu: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
@@ -208,6 +210,14 @@ async function ensureStudentCheckedIn() {
   if (!state.user || state.user.role !== "student") return;
   if (state.activeSession && state.activeSession.status === "active") {
     startSessionTimers();
+    api
+      .honorCheckin()
+      .then((res) => {
+        if (res?.checkin?.is_new_day && res.checkin.message) {
+          showToast(`🔥 ${res.checkin.message}`, "success");
+        }
+      })
+      .catch(() => { });
     return;
   }
   try {
@@ -216,6 +226,9 @@ async function ensureStudentCheckedIn() {
     setStoredSessionId(res.session.id);
     startSessionTimers();
     showToast(`Đã ghi nhận vào lớp lúc ${formatTimeShort(res.session.enter_time)}`, "success");
+    if (res?.honor_checkin?.is_new_day && res.honor_checkin.message) {
+      setTimeout(() => showToast(`🔥 ${res.honor_checkin.message}`, "success"), 900);
+    }
   } catch (err) {
     console.error("Check-in error:", err);
   }
@@ -728,6 +741,7 @@ function renderQuickTabsMiniHtml(activeTab) {
       <button type="button" class="sticky-qtab ${activeTab === "knowledge" ? "active" : ""}" data-quick-tab="knowledge" title="2. Hệ thống kiến thức">KT</button>
       <button type="button" class="sticky-qtab ${activeTab === "review" ? "active" : ""}" data-quick-tab="review" title="3. Hệ thống ôn tập">Ôn tập</button>
       <button type="button" class="sticky-qtab ${activeTab === "mock_exam" ? "active" : ""}" data-quick-tab="mock_exam" title="Thi thử TN THPT">Thi thử</button>
+      <button type="button" class="sticky-qtab ${activeTab === "honor_board" ? "active" : ""}" data-quick-tab="honor_board" title="Bảng Vinh Danh Học Sinh">🏆 Vinh danh</button>
       <button type="button" class="sticky-qtab sticky-qtab-top" data-scroll-top title="Lên đầu trang">↑</button>
     </div>
   `;
@@ -852,6 +866,8 @@ function renderMainShell() {
       : "Quản lý lớp học"
     : state.activeTab === "mock_exam"
     ? "Thi thử Tốt nghiệp THPT"
+    : state.activeTab === "honor_board"
+    ? "🏆 Bảng Vinh Danh Học Sinh"
     : state.activeTab === "profile"
     ? "Hồ sơ cá nhân"
     : topic?.title || "";
@@ -953,6 +969,7 @@ function renderMainShell() {
             <button class="drawer-item ${state.activeTab === "knowledge" ? "active" : ""}" data-drawer-tab="knowledge">${ICONS.layers}<span>2. Hệ thống kiến thức</span></button>
             <button class="drawer-item ${state.activeTab === "review" ? "active" : ""}" data-drawer-tab="review">${ICONS.checkSquare}<span>3. Hệ thống ôn tập (3 phần)</span></button>
             <button class="drawer-item ${state.activeTab === "mock_exam" ? "active" : ""}" data-drawer-tab="mock_exam">${ICONS.award}<span>Thi thử Tốt nghiệp THPT</span></button>
+            <button class="drawer-item ${state.activeTab === "honor_board" ? "active" : ""}" data-drawer-tab="honor_board">${ICONS.trophy}<span>🏆 Bảng Vinh Danh Học Sinh</span></button>
             ${!effectiveStudentView
       ? `<button class="drawer-item ${state.activeTab === "teacher" ? "active" : ""}" data-drawer-tab="teacher">${ICONS.barChart}<span>${isAdmin ? "Quản trị &amp; Quản lý lớp" : "Quản lý lớp học"}</span></button>`
       : ""
@@ -1069,6 +1086,12 @@ function renderMainShell() {
               <span class="topic-color-badge">PHÒNG LUYỆN TẬP · 45 PHÚT</span>
               <span class="topic-color-title">Thi thử Tốt nghiệp THPT</span>
             </button>
+
+            <div class="topics-rail-divider">Vinh danh &amp; Động lực</div>
+            <button class="topic-color-card topic-theme-honor ${state.activeTab === "honor_board" ? "active" : ""}" data-tab="honor_board">
+              <span class="topic-color-badge">🏆 XẾP HẠNG · HUY HIỆU</span>
+              <span class="topic-color-title">Bảng Vinh Danh Học Sinh</span>
+            </button>
           </div>
 
           <div class="topics-rail-footer">
@@ -1100,6 +1123,9 @@ function renderMainShell() {
                   </button>
                   <button class="center-tab-card ctab-mock ${state.activeTab === "mock_exam" ? "active" : ""}" data-tab="mock_exam">
                     ${ICONS.award}<span>Thi thử TN THPT</span>
+                  </button>
+                  <button class="center-tab-card ctab-honor ${state.activeTab === "honor_board" ? "active" : ""}" data-tab="honor_board">
+                    ${ICONS.trophy}<span>🏆 Bảng Vinh Danh</span>
                   </button>
                 </nav>
               `
@@ -1175,7 +1201,12 @@ function renderMainShell() {
   document.querySelectorAll("[data-select-topic]").forEach((btn) => {
     btn.addEventListener("click", () => {
       stopMockExamTimers();
-      if (state.activeTab === "mock_exam" || state.activeTab === "teacher" || state.activeTab === "profile") {
+      if (
+        state.activeTab === "mock_exam" ||
+        state.activeTab === "honor_board" ||
+        state.activeTab === "teacher" ||
+        state.activeTab === "profile"
+      ) {
         state.activeTab = "theory";
       }
       switchTopicSmoothly(btn.dataset.selectTopic);
@@ -1263,6 +1294,17 @@ function renderMainShell() {
       currentUser: state.user,
       effectiveStudentView,
       showToast,
+    });
+  } else if (state.activeTab === "honor_board") {
+    mountHonorBoardSection(tabView, {
+      currentUser: state.user,
+      showToast,
+      onNavigateTab: (nextTab) => {
+        state.activeTab = nextTab;
+        syncCurrentUrl(false);
+        render();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      },
     });
   } else if (state.activeTab === "teacher") {
     mountTeacherDashboard(
@@ -1745,6 +1787,12 @@ function renderReviewTab(container) {
   const canEditKeys = isStaffRole(state.user?.role) && !state.teacherPreviewAsStudent;
   mountQuizSection(container, topic, state.user, showToast, {
     canEditKeys,
+    onOpenHonorBoard: () => {
+      state.activeTab = "honor_board";
+      syncCurrentUrl(false);
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
     onTopicUpdated: (updated) => {
       if (!updated) return;
       state.activeTopic = updated;
@@ -1919,6 +1967,10 @@ async function renderProfileTab(container) {
         <h1>Hồ sơ cá nhân</h1>
         <p>Quản lý thông tin tài khoản, tiến độ học tập và nhật ký tham gia lớp học</p>
       </div>
+      ${user.role === "student"
+      ? `<button type="button" class="btn btn-primary btn-sm" id="btn-profile-open-honor">🏆 Xem thành tích &amp; huy hiệu</button>`
+      : ""
+    }
     </div>
 
     ${progressSummaryHtml}
@@ -2035,6 +2087,10 @@ async function renderProfileTab(container) {
       </div>
     </div>
   `;
+
+  container.querySelector("#btn-profile-open-honor")?.addEventListener("click", () => {
+    openStudentAchievementModal(user.id, { currentUser: user, showToast });
+  });
 
   container.querySelectorAll('input[name="avatar_color"]').forEach((radio) => {
     radio.addEventListener("change", () => {

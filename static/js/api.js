@@ -593,6 +593,26 @@ export const api = {
 
   getMockExamAttemptDetail: (attemptId) =>
     apiRequest(`/api/mock-exams/attempts/${encodeURIComponent(attemptId)}`),
+
+  // ------------------ BẢNG VINH DANH HỌC SINH ------------------
+  getHonorBoard: ({ sort = "points", class_name = "", period = "all" } = {}) => {
+    const q = new URLSearchParams();
+    if (sort) q.set("sort", sort);
+    if (class_name) q.set("class_name", class_name);
+    if (period) q.set("period", period);
+    return apiRequest(`/api/honor/board?${q.toString()}`);
+  },
+
+  getHonorMe: () => apiRequest("/api/honor/me"),
+
+  getHonorStudent: (userId) =>
+    apiRequest(`/api/honor/student/${encodeURIComponent(userId)}`),
+
+  honorCheckin: () =>
+    apiRequest("/api/honor/checkin", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
 };
 
 /**

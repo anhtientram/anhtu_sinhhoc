@@ -75,6 +75,13 @@ from student_excel import (
     parse_students_from_file,
     validate_username,
 )
+from honor_board import (
+    award_badge_for_quiz_attempt,
+    build_honor_board_payload,
+    build_student_honor_detail,
+    record_daily_learning_activity,
+    verify_and_grade_review_submission,
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -95,6 +102,10 @@ class _IncompleteUploadError(Exception):
 
 # Bộ nhớ tạm lưu các gói đề trộn (.docx + .xlsx) vừa tạo để tải xuống nhanh
 EXAM_EXPORTS = {}
+
+# Chống gửi trùng lượt nộp bài ôn tập khi bấm đúp / mạng chập chờn
+_QUIZ_SUBMISSION_UIDS = OrderedDict()
+_QUIZ_SUBMISSION_MAX = 2048
 
 _BANNER_PREFIX = "banner_"
 _MAX_BANNER_BYTES = 8 * 1024 * 1024
@@ -650,15 +661,62 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 topic_id = qs.get("topic_id", [""])[0]
                 if topic_id:
                     rows = conn.execute(
-                        "SELECT * FROM quiz_attempts WHERE user_id = ? AND topic_id = ? ORDER BY submitted_at DESC LIMIT 50",
+                        """
+                        SELECT a.*, b.badge_code, b.badge_name, b.score_scale10
+                        FROM quiz_attempts a
+                        LEFT JOIN student_quiz_badges b ON b.attempt_id = a.id
+                        WHERE a.user_id = ? AND a.topic_id = ?
+                        ORDER BY a.submitted_at DESC LIMIT 50
+                        """,
                         (user["id"], topic_id),
                     ).fetchall()
                 else:
                     rows = conn.execute(
-                        "SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY submitted_at DESC LIMIT 50",
+                        """
+                        SELECT a.*, b.badge_code, b.badge_name, b.score_scale10
+                        FROM quiz_attempts a
+                        LEFT JOIN student_quiz_badges b ON b.attempt_id = a.id
+                        WHERE a.user_id = ?
+                        ORDER BY a.submitted_at DESC LIMIT 50
+                        """,
                         (user["id"],),
                     ).fetchall()
                 return self.send_json(200, {"attempts": [dict(r) for r in rows]})
+
+            # ------------------ BẢNG VINH DANH HỌC SINH (GET) ------------------
+            if path == "/api/honor/board":
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                sort_by = (qs.get("sort", ["points"])[0] or "points").strip().lower()
+                class_filter = (qs.get("class_name", [""])[0] or "").strip()
+                period = (qs.get("period", ["all"])[0] or "all").strip().lower()
+                data = build_honor_board_payload(
+                    conn,
+                    user,
+                    sort_by=sort_by,
+                    class_filter=class_filter,
+                    period=period,
+                )
+                return self.send_json(200, data)
+
+            if path == "/api/honor/me":
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                detail = build_student_honor_detail(conn, int(user["id"]))
+                return self.send_json(200, detail or {})
+
+            m_honor_st = re.match(r"^/api/honor/student/(\d+)$", path)
+            if m_honor_st:
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                target_uid = int(m_honor_st.group(1))
+                detail = build_student_honor_detail(conn, target_uid)
+                if not detail:
+                    return self.send_json(404, {"error": "Không tìm thấy hồ sơ thành tích của học sinh này."})
+                return self.send_json(200, detail)
 
             if path == "/api/progress/my":
                 user = self.require_user(conn, qs)
@@ -1929,7 +1987,21 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 )
                 conn.commit()
                 sess = conn.execute("SELECT * FROM study_sessions WHERE id = ?", (cur.lastrowid,)).fetchone()
-                return self.send_json(201, {"session": dict(sess)})
+                honor_checkin = None
+                if user["role"] == "student":
+                    try:
+                        honor_checkin = record_daily_learning_activity(conn, int(user["id"]), source="session_checkin")
+                    except Exception:
+                        honor_checkin = None
+                return self.send_json(201, {"session": dict(sess), "honor_checkin": honor_checkin})
+
+            # Bảng Vinh danh: Ghi nhận hoạt động học tập trong ngày (chống gian lận: tối đa 1 lần/ngày theo GMT+7)
+            if path == "/api/honor/checkin":
+                user = self.require_user(conn, qs, body)
+                if not user:
+                    return
+                res_chk = record_daily_learning_activity(conn, int(user["id"]), source="workspace_checkin")
+                return self.send_json(200, {"ok": True, "checkin": res_chk})
 
             # Session Attendance: Heartbeat
             if path == "/api/sessions/heartbeat":
@@ -1999,19 +2071,50 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 updated = conn.execute("SELECT * FROM study_sessions WHERE id = ?", (sess["id"],)).fetchone()
                 return self.send_json(200, {"ok": True, "session": dict(updated)})
 
-            # Submit Quiz Attempt
+            # Submit Quiz Attempt (Xác thực điểm & Xét danh hiệu phía máy chủ, chống gian lận & chống nộp trùng)
             if path == "/api/quiz/submit":
                 user = self.require_user(conn, qs, body)
                 if not user:
                     return
-                topic_id = body.get("topic_id") or "chu-de-1"
-                quiz_type = body.get("quiz_type") or "mcq"
-                score = float(body.get("score") or 0)
-                max_score = float(body.get("max_score") or 10)
-                correct_count = int(body.get("correct_count") or 0)
-                total_questions = int(body.get("total_questions") or 0)
-                duration_seconds = int(body.get("duration_seconds") or 0)
-                answers_json = json.dumps(body.get("answers") or {}, ensure_ascii=False)
+                topic_id = str(body.get("topic_id") or "chu-de-1").strip()
+                quiz_type = str(body.get("quiz_type") or "mcq").strip()
+                submission_uid = str(body.get("submission_uid") or "").strip()
+
+                if submission_uid:
+                    dedup_key = f"{user['id']}:{submission_uid}"
+                    cached_att_id = _QUIZ_SUBMISSION_UIDS.get(dedup_key)
+                    if cached_att_id:
+                        existing_row = conn.execute("SELECT * FROM quiz_attempts WHERE id = ?", (cached_att_id,)).fetchone()
+                        if existing_row:
+                            return self.send_json(
+                                200,
+                                {
+                                    "attempt": dict(existing_row),
+                                    "awarded_badge": None,
+                                    "deduplicated": True,
+                                },
+                            )
+
+                answers_obj = body.get("answers") if isinstance(body.get("answers"), dict) else {}
+                topic_content = None
+                tp_row = conn.execute("SELECT content_json FROM topics WHERE id = ?", (topic_id,)).fetchone()
+                if tp_row:
+                    try:
+                        topic_content = json.loads(tp_row["content_json"])
+                    except Exception:
+                        topic_content = None
+
+                score, max_score, correct_count, total_questions = verify_and_grade_review_submission(
+                    topic_content=topic_content,
+                    quiz_type=quiz_type,
+                    answers_obj=answers_obj,
+                    client_score=float(body.get("score") or 0),
+                    client_max_score=float(body.get("max_score") or 0),
+                    client_correct=int(body.get("correct_count") or 0),
+                    client_total=int(body.get("total_questions") or 0),
+                )
+                duration_seconds = max(1, int(body.get("duration_seconds") or 1))
+                answers_json = json.dumps(answers_obj, ensure_ascii=False)
                 ts = now_iso()
 
                 cur = conn.execute(
@@ -2034,8 +2137,51 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     ),
                 )
                 conn.commit()
-                row = conn.execute("SELECT * FROM quiz_attempts WHERE id = ?", (cur.lastrowid,)).fetchone()
-                return self.send_json(201, {"attempt": dict(row)})
+                attempt_id = cur.lastrowid
+                if submission_uid:
+                    dedup_key = f"{user['id']}:{submission_uid}"
+                    _QUIZ_SUBMISSION_UIDS[dedup_key] = attempt_id
+                    while len(_QUIZ_SUBMISSION_UIDS) > _QUIZ_SUBMISSION_MAX:
+                        _QUIZ_SUBMISSION_UIDS.popitem(last=False)
+
+                row = conn.execute("SELECT * FROM quiz_attempts WHERE id = ?", (attempt_id,)).fetchone()
+                honor_checkin = None
+                awarded_badge = None
+                if user["role"] == "student":
+                    try:
+                        honor_checkin = record_daily_learning_activity(conn, int(user["id"]), source="quiz_submit")
+                    except Exception:
+                        honor_checkin = None
+                    try:
+                        awarded_badge = award_badge_for_quiz_attempt(
+                            conn,
+                            attempt_id=attempt_id,
+                            user_id=int(user["id"]),
+                            topic_id=topic_id,
+                            quiz_type=quiz_type,
+                            score=score,
+                            max_score=max_score,
+                            correct_count=correct_count,
+                            total_questions=total_questions,
+                            awarded_at=ts,
+                        )
+                    except Exception:
+                        awarded_badge = None
+
+                return self.send_json(
+                    201,
+                    {
+                        "attempt": dict(row),
+                        "awarded_badge": awarded_badge,
+                        "honor_checkin": honor_checkin,
+                        "verified_result": {
+                            "score": score,
+                            "max_score": max_score,
+                            "correct_count": correct_count,
+                            "total_questions": total_questions,
+                        },
+                    },
+                )
 
             # Save lesson progress / checkpoint
             if path == "/api/progress":

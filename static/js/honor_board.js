@@ -1,0 +1,872 @@
+// 🏆 BẢNG VINH DANH HỌC SINH — Sinh học 12 (Gamification)
+// 4 khu vực chính:
+// 1. Thành tích cá nhân (nhấn tên/avatar mở Trang thành tích cá nhân chi tiết)
+// 2. Chuỗi ngày học tập liên tục (múi giờ Việt Nam GMT+7, +0,1 điểm/ngày)
+// 3. Hệ thống 5 cấp bậc danh hiệu & Bộ sưu tập huy hiệu (Hệ thống ôn tập)
+// 4. Bảng xếp hạng học sinh (3 bảng: Tổng điểm / Chuỗi học tập / Thành tích + Top 3 Vàng-Bạc-Đồng + lọc Lớp & Thời gian)
+
+import { api, formatDateTimeVN, formatDuration } from "./api.js";
+import { escapeHtml } from "./format.js";
+
+export const BADGE_META_MAP = {
+  thach_dau: { code: "thach_dau", name: "Thách đấu", icon: "🏆", cls: "tier-thach-dau" },
+  cao_thu: { code: "cao_thu", name: "Cao thủ", icon: "🥇", cls: "tier-cao-thu" },
+  tinh_anh: { code: "tinh_anh", name: "Tinh anh", icon: "💎", cls: "tier-tinh-anh" },
+  kim_cuong: { code: "kim_cuong", name: "Kim cương", icon: "🔷", cls: "tier-kim-cuong" },
+  bach_kim: { code: "bach_kim", name: "Bạch kim", icon: "🛡️", cls: "tier-bach-kim" },
+};
+
+const QUIZ_TYPE_LABELS = {
+  mcq: "3.1 TN 4 đáp án",
+  true_false: "3.2 Đúng / Sai",
+  short_answer: "3.3 Trả lời ngắn",
+  combined: "Đề tổng hợp 3 phần",
+};
+
+function fmtVNNum(val, decimals = 1) {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n)) return "0";
+  return n.toFixed(decimals).replace(".", ",");
+}
+
+function fmtVNScore(val) {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n)) return "0";
+  const s = n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+  return s.replace(".", ",");
+}
+
+function initialsOf(name = "") {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "HS";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+export function renderBadgePillHtml(badgeCode, customText = "") {
+  const meta = BADGE_META_MAP[badgeCode];
+  if (!meta) return `<span class="hb-badge-pill tier-none">Chưa có danh hiệu</span>`;
+  return `
+    <span class="hb-badge-pill ${meta.cls}">
+      <span class="hb-badge-ic">${meta.icon}</span>
+      <span>${escapeHtml(customText || meta.name)}</span>
+    </span>
+  `;
+}
+
+// ================== POPUP CHÚC MỪNG KHI ĐẠT DANH HIỆU MỚI ==================
+export function showBadgeCelebrationPopup(badge, { onOpenHonorBoard } = {}) {
+  if (!badge || !badge.code) return;
+  const attKey = badge.attempt_id ? `sh12_celebrated_att_${badge.attempt_id}` : "";
+  if (attKey) {
+    try {
+      if (sessionStorage.getItem(attKey)) return;
+      sessionStorage.setItem(attKey, "1");
+    } catch { }
+  }
+
+  const modalRoot = document.getElementById("modal-root");
+  if (!modalRoot) return;
+  const meta = BADGE_META_MAP[badge.code] || {
+    code: badge.code,
+    name: badge.name || "Danh hiệu",
+    icon: badge.icon || "🏆",
+    cls: "tier-thach-dau",
+  };
+  const s10 = fmtVNNum(badge.score_scale10 ?? badge.score ?? 0, 1);
+  const acc = fmtVNScore(badge.accuracy_pct ?? badge.effective_pct ?? 0);
+  const msg =
+    badge.celebration_message ||
+    `Bạn đã đạt danh hiệu ${String(meta.name).toUpperCase()} với kết quả ${s10}/10 điểm. Hãy tiếp tục chinh phục những thử thách Sinh học tiếp theo!`;
+
+  const prevOverflow = document.body.style.overflow;
+  document.body.style.overflow = "hidden";
+  const close = () => {
+    document.removeEventListener("keydown", onEsc);
+    document.body.style.overflow = prevOverflow;
+    modalRoot.innerHTML = "";
+  };
+  const onEsc = (e) => {
+    if (e.key === "Escape") close();
+  };
+  document.addEventListener("keydown", onEsc);
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop open hb-celeb-backdrop" id="hb-celeb-backdrop" style="z-index:2300;">
+      <div class="modal-dialog hb-celeb-modal ${meta.cls}" role="dialog" aria-modal="true" aria-labelledby="hb-celeb-title">
+        <div class="hb-celeb-confetti" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div class="hb-celeb-body">
+          <div class="hb-celeb-kicker">✨ VINH DANH THÀNH TÍCH MỚI ✨</div>
+          <div class="hb-celeb-emblem ${meta.cls}">
+            <span class="hb-celeb-icon">${meta.icon}</span>
+          </div>
+          <h2 id="hb-celeb-title" class="hb-celeb-heading">CHÚC MỪNG BẠN!</h2>
+          <div class="hb-celeb-tier-tag ${meta.cls}">
+            DANH HIỆU ${escapeHtml(String(meta.name).toUpperCase())}
+          </div>
+          <div class="hb-celeb-metrics">
+            <div class="hb-celeb-metric">
+              <span>Điểm quy đổi</span>
+              <strong>${s10} / 10</strong>
+            </div>
+            <div class="hb-celeb-metric">
+              <span>Tỷ lệ chính xác</span>
+              <strong>${acc}%</strong>
+            </div>
+          </div>
+          <p class="hb-celeb-msg">${escapeHtml(msg)}</p>
+          <div class="hb-celeb-actions">
+            ${typeof onOpenHonorBoard === "function"
+      ? `<button type="button" class="btn btn-primary" id="hb-celeb-go-board">🏆 Xem Bảng Vinh Danh</button>`
+      : ""
+    }
+            <button type="button" class="btn btn-secondary" id="hb-celeb-close">Tiếp tục ôn tập</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  modalRoot.querySelector("#hb-celeb-close")?.addEventListener("click", close);
+  modalRoot.querySelector("#hb-celeb-backdrop")?.addEventListener("click", (e) => {
+    if (e.target.id === "hb-celeb-backdrop") close();
+  });
+  modalRoot.querySelector("#hb-celeb-go-board")?.addEventListener("click", () => {
+    close();
+    onOpenHonorBoard?.();
+  });
+}
+
+// ================== TRANG THÀNH TÍCH CÁ NHÂN (MODAL CHI TIẾT) ==================
+export async function openStudentAchievementModal(userId, { currentUser, showToast } = {}) {
+  const modalRoot = document.getElementById("modal-root");
+  if (!modalRoot) return;
+
+  const prevOverflow = document.body.style.overflow;
+  document.body.style.overflow = "hidden";
+  const close = () => {
+    document.removeEventListener("keydown", onEsc);
+    document.body.style.overflow = prevOverflow;
+    modalRoot.innerHTML = "";
+  };
+  const onEsc = (e) => {
+    if (e.key === "Escape") close();
+  };
+  document.addEventListener("keydown", onEsc);
+
+  const drawLoading = () => {
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop open" id="hb-profile-backdrop" style="z-index:2200;">
+        <div class="modal-dialog hb-profile-modal" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <div>
+              <h3 style="margin:0;font-size:1.08rem;">🏅 Thành tích cá nhân học sinh</h3>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="hb-prof-close">Đóng ✕</button>
+          </div>
+          <div class="modal-body" style="text-align:center;padding:42px 20px;">
+            <div class="spinner" style="margin:0 auto 12px;"></div>
+            <div style="color:var(--text-muted);font-size:0.88rem;">Đang tải hồ sơ thành tích...</div>
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector("#hb-prof-close")?.addEventListener("click", close);
+    modalRoot.querySelector("#hb-profile-backdrop")?.addEventListener("click", (e) => {
+      if (e.target.id === "hb-profile-backdrop") close();
+    });
+  };
+
+  drawLoading();
+
+  try {
+    const isSelf = currentUser && Number(currentUser.id) === Number(userId);
+    const data = isSelf ? await api.getHonorMe() : await api.getHonorStudent(userId);
+    const stu = data?.student;
+    const st = data?.stats;
+    if (!stu || !st) throw new Error("Không tìm thấy dữ liệu thành tích.");
+
+    const highest = st.highest_badge;
+    const highestMeta = highest ? BADGE_META_MAP[highest.code] : null;
+    const cal = data.recent_calendar || [];
+    const collection = data.badge_collection || [];
+    const history = data.attempt_history || [];
+
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop open" id="hb-profile-backdrop" style="z-index:2200;">
+        <div class="modal-dialog hb-profile-modal" role="dialog" aria-modal="true" aria-labelledby="hb-prof-title">
+          <div class="modal-header hb-prof-header">
+            <div style="display:flex;align-items:center;gap:14px;min-width:0;">
+              <span class="hb-avatar-lg" style="background:${escapeHtml(stu.avatar_color || "#0f766e")};">
+                ${escapeHtml(initialsOf(stu.full_name || stu.username))}
+              </span>
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <h3 id="hb-prof-title" style="margin:0;font-size:1.15rem;">${escapeHtml(stu.full_name)}</h3>
+                  ${highestMeta ? renderBadgePillHtml(highestMeta.code) : `<span class="hb-badge-pill tier-none">Chưa có danh hiệu</span>`}
+                </div>
+                <div style="font-size:0.82rem;color:var(--text-muted);margin-top:3px;">
+                  @${escapeHtml(stu.username)}${stu.class_name ? ` · Lớp <strong>${escapeHtml(stu.class_name)}</strong>` : ""}${stu.school_name ? ` · ${escapeHtml(stu.school_name)}` : ""}
+                </div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="hb-prof-close">Đóng ✕</button>
+          </div>
+
+          <div class="modal-body" style="display:flex;flex-direction:column;gap:18px;">
+            <!-- 5 chỉ số thành tích cá nhân -->
+            <div class="hb-prof-kpis">
+              <div class="hb-kpi-tile is-gold">
+                <span class="hb-kpi-ic">⭐</span>
+                <div class="hb-kpi-val">${fmtVNNum(st.total_reward_points, 1)}</div>
+                <div class="hb-kpi-lbl">Tổng điểm thưởng</div>
+              </div>
+              <div class="hb-kpi-tile is-fire">
+                <span class="hb-kpi-ic">🔥</span>
+                <div class="hb-kpi-val">${st.current_streak} ngày</div>
+                <div class="hb-kpi-lbl">Chuỗi hiện tại</div>
+              </div>
+              <div class="hb-kpi-tile is-teal">
+                <span class="hb-kpi-ic">🏆</span>
+                <div class="hb-kpi-val">${st.longest_streak} ngày</div>
+                <div class="hb-kpi-lbl">Chuỗi dài nhất</div>
+              </div>
+              <div class="hb-kpi-tile is-blue">
+                <span class="hb-kpi-ic">📅</span>
+                <div class="hb-kpi-val">${st.total_study_days}</div>
+                <div class="hb-kpi-lbl">Số ngày đã học</div>
+              </div>
+              <div class="hb-kpi-tile is-violet">
+                <span class="hb-kpi-ic">📝</span>
+                <div class="hb-kpi-val">${st.total_attempts}</div>
+                <div class="hb-kpi-lbl">Bài ôn tập xong</div>
+              </div>
+            </div>
+
+            <!-- Khích lệ & Lịch 14 ngày gần nhất -->
+            <div class="hb-streak-banner">
+              <div style="font-size:0.86rem;font-weight:600;color:#0f4c46;">
+                🔥 ${escapeHtml(st.streak_message || "")}
+              </div>
+              <div class="hb-cal-strip">
+                ${cal
+        .map(
+          (d) => `
+                    <div class="hb-cal-day ${d.active ? "is-active" : ""} ${d.is_today ? "is-today" : ""}" title="${escapeHtml(d.date)}${d.active ? " — Đã học (+0,1đ)" : " — Chưa ghi nhận"}">
+                      <span class="hb-cal-wd">${escapeHtml(d.weekday)}</span>
+                      <span class="hb-cal-dot">${d.active ? "🔥" : d.day_num}</span>
+                    </div>
+                  `
+        )
+        .join("")}
+              </div>
+            </div>
+
+            <!-- Bộ sưu tập huy hiệu của tôi -->
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+                <h4 style="margin:0;font-size:0.96rem;">🏅 Bộ sưu tập huy hiệu của ${isSelf ? "tôi" : escapeHtml(stu.full_name)}</h4>
+                <span class="pill pill-primary">Đã đạt ${st.total_badges} huy hiệu</span>
+              </div>
+              <div class="hb-collection-grid">
+                ${collection
+        .map((b) => {
+          const meta = BADGE_META_MAP[b.code] || { cls: "tier-none" };
+          return `
+                      <div class="hb-badge-card ${meta.cls} ${b.unlocked ? "is-unlocked" : "is-locked"}">
+                        <div class="hb-badge-emblem">${b.icon}</div>
+                        <div class="hb-badge-name">${escapeHtml(b.name)}</div>
+                        <div class="hb-badge-crit">${escapeHtml(b.criteria)}</div>
+                        <div class="hb-badge-status">
+                          ${b.unlocked
+              ? `<span class="hb-unlock-pill">✓ Đã đạt ×${b.count} bài</span>`
+              : `<span class="hb-lock-pill">🔒 Chưa mở khóa</span>`
+            }
+                        </div>
+                      </div>
+                    `;
+        })
+        .join("")}
+              </div>
+            </div>
+
+            <!-- Lịch sử bài kiểm tra & huy hiệu tương ứng -->
+            <div>
+              <h4 style="margin:0 0 10px;font-size:0.96rem;">📋 Lịch sử bài ôn tập &amp; Huy hiệu từng bài (${history.length})</h4>
+              <div class="rt-table-wrap" style="max-height:290px;overflow-y:auto;">
+                <table class="rt-table">
+                  <thead>
+                    <tr>
+                      <th>Chủ đề / Phạm vi</th>
+                      <th>Phần ôn tập</th>
+                      <th>Điểm / Tỷ lệ</th>
+                      <th>Danh hiệu bài làm</th>
+                      <th>Thời gian</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${history.length
+        ? history
+          .map(
+            (h) => `
+                          <tr>
+                            <td>
+                              <div class="rt-stack">
+                                <span class="rt-primary" title="${escapeHtml(h.topic_title)}">${escapeHtml(h.topic_title)}</span>
+                                <span class="rt-sub">${escapeHtml(h.lesson_scope || "Toàn chủ đề")}</span>
+                              </div>
+                            </td>
+                            <td class="rt-nowrap"><span class="rt-num-badge is-slate">${escapeHtml(QUIZ_TYPE_LABELS[h.quiz_type] || h.quiz_type)}</span></td>
+                            <td class="rt-nowrap">
+                              <div class="rt-stack">
+                                <span class="rt-primary">${fmtVNScore(h.score)} / ${fmtVNScore(h.max_score)} đ (${fmtVNNum(h.score_scale10, 1)}/10)</span>
+                                <span class="rt-sub">Đúng ${h.correct_count}/${h.total_questions} (${fmtVNScore(h.accuracy_pct)}%)</span>
+                              </div>
+                            </td>
+                            <td class="rt-nowrap">
+                              ${h.badge ? renderBadgePillHtml(h.badge.code) : `<span style="font-size:0.76rem;color:var(--text-muted);">Chưa đạt mức Bạch kim</span>`}
+                            </td>
+                            <td class="rt-nowrap">
+                              <div class="rt-stack">
+                                <span class="rt-primary">${formatDuration(h.duration_seconds)}</span>
+                                <span class="rt-sub">${formatDateTimeVN(h.submitted_at)}</span>
+                              </div>
+                            </td>
+                          </tr>
+                        `
+          )
+          .join("")
+        : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px;">Chưa có lượt làm bài ôn tập nào.</td></tr>`
+      }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" class="btn btn-primary" id="hb-prof-done">Đóng</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    modalRoot.querySelector("#hb-prof-close")?.addEventListener("click", close);
+    modalRoot.querySelector("#hb-prof-done")?.addEventListener("click", close);
+    modalRoot.querySelector("#hb-profile-backdrop")?.addEventListener("click", (e) => {
+      if (e.target.id === "hb-profile-backdrop") close();
+    });
+  } catch (err) {
+    close();
+    showToast?.(err.message || "Không thể tải hồ sơ thành tích.", "error");
+  }
+}
+
+// ================== TRANG CHÍNH: 🏆 BẢNG VINH DANH HỌC SINH ==================
+export function mountHonorBoardSection(container, { currentUser, showToast, onNavigateTab } = {}) {
+  const isStudent = currentUser?.role === "student";
+
+  const st = {
+    loading: true,
+    error: "",
+    sortBy: "points", // 'points' | 'streak' | 'badges'
+    classFilter: "",
+    period: "all", // 'all' | '30d' | '7d'
+    data: null,
+  };
+
+  async function loadBoard(silent = false) {
+    if (!silent) {
+      st.loading = true;
+      st.error = "";
+      render();
+    }
+    try {
+      if (isStudent && !st.data) {
+        // Đảm bảo hoạt động học tập hôm nay được ghi nhận (idempotent, chống cộng trùng)
+        await api.honorCheckin().catch(() => null);
+      }
+      const res = await api.getHonorBoard({
+        sort: st.sortBy,
+        class_name: st.classFilter,
+        period: st.period,
+      });
+      st.data = res;
+      st.error = "";
+    } catch (err) {
+      st.error = err.message || "Không thể tải Bảng Vinh Danh.";
+    } finally {
+      st.loading = false;
+      render();
+    }
+  }
+
+  function renderPodiumCard(item, pos) {
+    const medal = pos === 1 ? "🥇" : pos === 2 ? "🥈" : "🥉";
+    const cls = pos === 1 ? "podium-1" : pos === 2 ? "podium-2" : "podium-3";
+    const rankLabel = pos === 1 ? "HẠNG NHẤT" : pos === 2 ? "HẠNG NHÌ" : "HẠNG BA";
+    const mainMetric =
+      st.sortBy === "streak"
+        ? `🔥 ${item.current_streak} ngày`
+        : st.sortBy === "badges"
+          ? `🏆 ${item.total_badges} huy hiệu`
+          : `⭐ ${fmtVNNum(item.total_reward_points, 1)} điểm`;
+    return `
+      <button type="button" class="hb-podium-card ${cls} ${item.is_me ? "is-me" : ""}" data-open-honor-student="${item.user_id}" title="Nhấn để xem hồ sơ thành tích của ${escapeHtml(item.full_name)}">
+        <div class="hb-podium-crown">${medal} <span>${rankLabel}</span></div>
+        <span class="hb-podium-avatar" style="background:${escapeHtml(item.avatar_color || "#0f766e")};">
+          ${escapeHtml(initialsOf(item.full_name || item.username))}
+        </span>
+        <div class="hb-podium-name">${escapeHtml(item.full_name)}</div>
+        <div class="hb-podium-class">${item.class_name ? `Lớp ${escapeHtml(item.class_name)}` : `@${escapeHtml(item.username)}`}</div>
+        <div class="hb-podium-score">${mainMetric}</div>
+        <div class="hb-podium-sub">
+          ${item.highest_badge ? renderBadgePillHtml(item.highest_badge.code) : `<span class="hb-badge-pill tier-none">Đang nỗ lực</span>`}
+        </div>
+      </button>
+    `;
+  }
+
+  function renderBadgeCountsInline(counts = {}) {
+    const tiers = [
+      ["thach_dau", "🏆"],
+      ["cao_thu", "🥇"],
+      ["tinh_anh", "💎"],
+      ["kim_cuong", "🔷"],
+      ["bach_kim", "🛡️"],
+    ];
+    const active = tiers.filter(([code]) => Number(counts[code] || 0) > 0);
+    if (!active.length) {
+      return `<span style="font-size:0.75rem;color:var(--text-muted);">—</span>`;
+    }
+    return `
+      <div class="hb-mini-counts">
+        ${active
+        .map(
+          ([code, icon]) =>
+            `<span class="hb-mini-count ${BADGE_META_MAP[code].cls}" title="${escapeHtml(BADGE_META_MAP[code].name)}: ${counts[code]} bài">${icon} ${counts[code]}</span>`
+        )
+        .join("")}
+      </div>
+    `;
+  }
+
+  function render() {
+    if (st.loading && !st.data) {
+      container.innerHTML = `
+        <div class="card" style="text-align:center;padding:48px 20px;">
+          <div class="spinner" style="margin:0 auto 12px;"></div>
+          <div style="color:var(--text-secondary);">Đang tổng hợp Bảng Vinh Danh Học Sinh...</div>
+        </div>
+      `;
+      return;
+    }
+
+    if (st.error && !st.data) {
+      container.innerHTML = `
+        <div class="card" style="text-align:center;padding:36px 20px;">
+          <p style="color:var(--red);margin:0 0 12px;">${escapeHtml(st.error)}</p>
+          <button type="button" class="btn btn-primary btn-sm" id="hb-retry-btn">Thử lại</button>
+        </div>
+      `;
+      container.querySelector("#hb-retry-btn")?.addEventListener("click", () => loadBoard());
+      return;
+    }
+
+    const d = st.data || {};
+    const summary = d.summary || {};
+    const myProf = d.my_profile;
+    const myStats = myProf?.stats;
+    const myStudent = myProf?.student;
+    const myCal = myProf?.recent_calendar || [];
+    const myCollection = myProf?.badge_collection || [];
+    const tiers = d.badge_tiers || [];
+    const milestones = d.streak_milestones || [
+      { days: 1, points: 0.1 },
+      { days: 3, points: 0.3 },
+      { days: 5, points: 0.5 },
+      { days: 7, points: 0.7 },
+      { days: 10, points: 1.0 },
+      { days: 30, points: 3.0 },
+    ];
+    const lb = d.leaderboard || [];
+    const classes = d.classes || [];
+    const top3 = lb.slice(0, 3);
+
+    // Sắp xếp bục vinh quang: [Hạng 2, Hạng 1, Hạng 3] khi đủ 3 người
+    const podiumOrdered =
+      top3.length === 3
+        ? [
+          { item: top3[1], pos: 2 },
+          { item: top3[0], pos: 1 },
+          { item: top3[2], pos: 3 },
+        ]
+        : top3.map((item, idx) => ({ item, pos: idx + 1 }));
+
+    const curStreak = myStats?.current_streak || 0;
+    const streakPct = Math.min(100, Math.round((curStreak / 30) * 100));
+
+    container.innerHTML = `
+      <div class="hb-wrap">
+        <!-- HERO BANNER -->
+        <section class="hb-hero">
+          <div class="hb-hero-main">
+            <div class="hb-hero-kicker">✨ VINH DANH &amp; ĐỘNG LỰC HỌC TẬP · SINH HỌC 12</div>
+            <h1 class="hb-hero-title">🏆 BẢNG VINH DANH HỌC SINH</h1>
+            <p class="hb-hero-sub">
+              Ghi nhận nỗ lực học tập bền bỉ mỗi ngày (+0,1 điểm thưởng/ngày theo giờ Việt Nam GMT+7) và vinh danh thành tích xuất sắc trong Hệ thống Ôn tập.
+            </p>
+          </div>
+          <div class="hb-hero-stats">
+            <div class="hb-hero-stat">
+              <strong>${summary.total_students || 0}</strong>
+              <span>Học sinh</span>
+            </div>
+            <div class="hb-hero-stat">
+              <strong>${summary.studied_today_count || 0}</strong>
+              <span>Học hôm nay</span>
+            </div>
+            <div class="hb-hero-stat">
+              <strong>${summary.total_badges_earned || 0}</strong>
+              <span>Huy hiệu đạt</span>
+            </div>
+            <div class="hb-hero-stat">
+              <strong>${summary.top_current_streak || 0} 🔥</strong>
+              <span>Chuỗi cao nhất</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- KHU VỰC 1 & 2: THÀNH TÍCH CÁ NHÂN + CHUỖI NGÀY HỌC TẬP LIÊN TỤC -->
+        ${isStudent && myStats && myStudent
+        ? `
+              <section class="hb-personal-grid">
+                <!-- 1. THÀNH TÍCH CÁ NHÂN -->
+                <div class="card hb-personal-card">
+                  <div class="hb-section-head">
+                    <div>
+                      <span class="hb-sec-num">1</span>
+                      <h2 class="hb-sec-title">Thành tích cá nhân</h2>
+                    </div>
+                    <button type="button" class="btn btn-soft btn-sm" data-open-honor-student="${myStudent.id}">
+                      Xem chi tiết →
+                    </button>
+                  </div>
+
+                  <div class="hb-me-identity" data-open-honor-student="${myStudent.id}" role="button" tabindex="0" title="Nhấn để mở Trang thành tích cá nhân">
+                    <span class="hb-avatar-lg" style="background:${escapeHtml(myStudent.avatar_color || "#0f766e")};">
+                      ${escapeHtml(initialsOf(myStudent.full_name || myStudent.username))}
+                    </span>
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-weight:800;font-size:1.06rem;color:var(--text);">${escapeHtml(myStudent.full_name)}</div>
+                      <div style="font-size:0.8rem;color:var(--text-muted);margin:2px 0 6px;">
+                        @${escapeHtml(myStudent.username)}${myStudent.class_name ? ` · Lớp ${escapeHtml(myStudent.class_name)}` : ""}${d.my_rank ? ` · Hạng <strong>#${d.my_rank}</strong>` : ""}
+                      </div>
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        ${myStats.highest_badge ? renderBadgePillHtml(myStats.highest_badge.code) : `<span class="hb-badge-pill tier-none">Chưa có danh hiệu</span>`}
+                        ${myStats.studied_today ? `<span class="pill pill-green">✓ Đã điểm danh hôm nay (+0,1đ)</span>` : ""}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="hb-me-kpis">
+                    <div class="hb-kpi-tile is-gold">
+                      <span class="hb-kpi-ic">⭐</span>
+                      <div class="hb-kpi-val">${fmtVNNum(myStats.total_reward_points, 1)}</div>
+                      <div class="hb-kpi-lbl">Tổng điểm thưởng</div>
+                    </div>
+                    <div class="hb-kpi-tile is-fire">
+                      <span class="hb-kpi-ic">🔥</span>
+                      <div class="hb-kpi-val">${myStats.current_streak} ngày</div>
+                      <div class="hb-kpi-lbl">Chuỗi hiện tại</div>
+                    </div>
+                    <div class="hb-kpi-tile is-teal">
+                      <span class="hb-kpi-ic">🏆</span>
+                      <div class="hb-kpi-val">${myStats.longest_streak} ngày</div>
+                      <div class="hb-kpi-lbl">Chuỗi dài nhất</div>
+                    </div>
+                    <div class="hb-kpi-tile is-blue">
+                      <span class="hb-kpi-ic">📅</span>
+                      <div class="hb-kpi-val">${myStats.total_study_days} ngày</div>
+                      <div class="hb-kpi-lbl">Số ngày đã học</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 2. CHUỖI NGÀY HỌC TẬP LIÊN TỤC -->
+                <div class="card hb-streak-card">
+                  <div class="hb-section-head">
+                    <div>
+                      <span class="hb-sec-num">2</span>
+                      <h2 class="hb-sec-title">Chuỗi ngày học tập liên tục</h2>
+                    </div>
+                    <span class="pill pill-primary">+0,1 điểm / ngày (GMT+7)</span>
+                  </div>
+
+                  <div class="hb-streak-encourage">
+                    <span class="hb-flame-big" aria-hidden="true">🔥</span>
+                    <div>
+                      <div style="font-weight:700;font-size:0.92rem;color:#0f4c46;">${escapeHtml(myStats.streak_message)}</div>
+                      <div style="font-size:0.78rem;color:var(--text-muted);margin-top:2px;">
+                        Mỗi ngày học hợp lệ được cộng tối đa 1 lần (+0,1 điểm). Bỏ lỡ 1 ngày chuỗi liên tục sẽ đặt lại về 0 (chuỗi dài nhất vẫn được lưu giữ).
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Cột mốc tích luỹ điểm thưởng -->
+                  <div class="hb-milestones-wrap">
+                    <div class="hb-ms-track"><div class="hb-ms-fill" style="width:${streakPct}%;"></div></div>
+                    <div class="hb-ms-grid">
+                      ${milestones
+            .map((m) => {
+              const reached = curStreak >= m.days;
+              return `
+                            <div class="hb-ms-node ${reached ? "is-reached" : ""}">
+                              <div class="hb-ms-dot">${reached ? "✓" : m.days}</div>
+                              <div class="hb-ms-days">${m.days} ngày</div>
+                              <div class="hb-ms-pts">${fmtVNNum(m.points, 1)}đ</div>
+                            </div>
+                          `;
+            })
+            .join("")}
+                    </div>
+                  </div>
+
+                  <!-- Lịch 14 ngày học tập gần nhất -->
+                  <div style="margin-top:10px;">
+                    <div style="font-size:0.75rem;font-weight:700;color:var(--text-muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:0.04em;">
+                      Nhật ký 14 ngày gần nhất (giờ Việt Nam GMT+7)
+                    </div>
+                    <div class="hb-cal-strip">
+                      ${myCal
+            .map(
+              (day) => `
+                          <div class="hb-cal-day ${day.active ? "is-active" : ""} ${day.is_today ? "is-today" : ""}" title="${escapeHtml(day.date)}${day.active ? " — Đã học (+0,1đ)" : " — Chưa học"}">
+                            <span class="hb-cal-wd">${escapeHtml(day.weekday)}</span>
+                            <span class="hb-cal-dot">${day.active ? "🔥" : day.day_num}</span>
+                          </div>
+                        `
+            )
+            .join("")}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            `
+        : `
+              <section class="card hb-staff-note">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                  <div>
+                    <div style="font-weight:700;font-size:0.98rem;color:#0f4c46;">
+                      Bảng Vinh Danh trực tiếp của toàn bộ học sinh
+                    </div>
+                    <p style="margin:4px 0 0;font-size:0.84rem;color:var(--text-secondary);">
+                      Thầy/Cô có thể nhấn vào tên bất kỳ học sinh nào trong bảng xếp hạng bên dưới để xem chi tiết chuỗi học tập, bộ sưu tập huy hiệu và lịch sử bài làm.
+                    </p>
+                  </div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <span class="pill pill-primary">+0,1đ / ngày học (GMT+7)</span>
+                    <span class="pill pill-amber">5 cấp bậc danh hiệu Ôn tập</span>
+                  </div>
+                </div>
+              </section>
+            `
+      }
+
+        <!-- KHU VỰC 3: HỆ THỐNG DANH HIỆU & BỘ SƯU TẬP HUY HIỆU -->
+        <section class="card">
+          <div class="hb-section-head">
+            <div>
+              <span class="hb-sec-num">3</span>
+              <h2 class="hb-sec-title">Hệ thống danh hiệu &amp; Bộ sưu tập huy hiệu (Hệ thống Ôn tập)</h2>
+            </div>
+            ${typeof onNavigateTab === "function"
+        ? `<button type="button" class="btn btn-primary btn-sm" id="hb-go-review-btn">Làm bài Ôn tập ngay →</button>`
+        : ""
+      }
+          </div>
+          <p style="margin:0 0 14px;font-size:0.84rem;color:var(--text-secondary);">
+            Mỗi bài kiểm tra hoàn thành trong mục <strong>Hệ thống Ôn tập</strong> được xét tự động <strong>1 danh hiệu cao nhất tương ứng</strong>. Học sinh giữ nguyên toàn bộ lịch sử huy hiệu đã đạt và hiển thị <strong>Danh hiệu tổng thể cao nhất</strong>.
+          </p>
+
+          <div class="hb-collection-grid">
+            ${(isStudent && myCollection.length ? myCollection : tiers.map((t) => ({ ...t, unlocked: false, count: 0 })))
+        .map((b) => {
+          const meta = BADGE_META_MAP[b.code] || { cls: "tier-none" };
+          const unlockedCls = isStudent ? (b.unlocked ? "is-unlocked" : "is-locked") : "is-unlocked";
+          return `
+                  <div class="hb-badge-card ${meta.cls} ${unlockedCls}">
+                    <div class="hb-badge-emblem">${b.icon}</div>
+                    <div class="hb-badge-name">${escapeHtml(b.name)}</div>
+                    <div class="hb-badge-crit">${escapeHtml(b.criteria)}</div>
+                    <div class="hb-badge-tagline">${escapeHtml(b.tagline || "")}</div>
+                    ${isStudent
+              ? `<div class="hb-badge-status">
+                             ${b.unlocked
+                ? `<span class="hb-unlock-pill">✓ Đã đạt ×${b.count} bài</span>`
+                : `<span class="hb-lock-pill">🔒 Chưa mở khóa</span>`
+              }
+                           </div>`
+              : ""
+            }
+                  </div>
+                `;
+        })
+        .join("")}
+          </div>
+        </section>
+
+        <!-- KHU VỰC 4: BẢNG XẾP HẠNG HỌC SINH -->
+        <section class="card">
+          <div class="hb-section-head">
+            <div>
+              <span class="hb-sec-num">4</span>
+              <h2 class="hb-sec-title">Bảng xếp hạng học sinh (${lb.length})</h2>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="hb-refresh-btn" ${st.loading ? "disabled" : ""}>
+              ${st.loading ? "Đang cập nhật..." : "↻ Làm mới"}
+            </button>
+          </div>
+
+          <div class="hb-lb-controls">
+            <div class="hb-sort-tabs" role="tablist">
+              <button type="button" class="hb-sort-tab ${st.sortBy === "points" ? "active" : ""}" data-hb-sort="points">
+                ⭐ Xếp hạng tổng điểm
+              </button>
+              <button type="button" class="hb-sort-tab ${st.sortBy === "streak" ? "active" : ""}" data-hb-sort="streak">
+                🔥 Xếp hạng chuỗi học tập
+              </button>
+              <button type="button" class="hb-sort-tab ${st.sortBy === "badges" ? "active" : ""}" data-hb-sort="badges">
+                🏆 Xếp hạng thành tích
+              </button>
+            </div>
+
+            <div class="hb-lb-filters">
+              <select id="hb-class-filter" class="form-control form-control-sm" style="width:auto;">
+                <option value="">Tất cả các lớp</option>
+                ${classes
+        .map(
+          (c) => `<option value="${escapeHtml(c)}" ${st.classFilter === c ? "selected" : ""}>Lớp ${escapeHtml(c)}</option>`
+        )
+        .join("")}
+              </select>
+              <select id="hb-period-filter" class="form-control form-control-sm" style="width:auto;">
+                <option value="all" ${st.period === "all" ? "selected" : ""}>Tất cả thời gian</option>
+                <option value="30d" ${st.period === "30d" ? "selected" : ""}>30 ngày gần đây</option>
+                <option value="7d" ${st.period === "7d" ? "selected" : ""}>7 ngày gần đây</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- TOP 3 BỤC VINH QUANG (VÀNG - BẠC - ĐỒNG) -->
+          ${podiumOrdered.length
+        ? `
+                <div class="hb-podium-grid">
+                  ${podiumOrdered.map(({ item, pos }) => renderPodiumCard(item, pos)).join("")}
+                </div>
+              `
+        : ""
+      }
+
+          <!-- BẢNG XẾP HẠNG CHI TIẾT -->
+          <div class="rt-table-wrap">
+            <table class="rt-table hb-lb-table">
+              <thead>
+                <tr>
+                  <th style="width:68px;">Hạng</th>
+                  <th>Học sinh</th>
+                  <th>Lớp</th>
+                  <th>Tổng điểm</th>
+                  <th>Chuỗi học</th>
+                  <th>Danh hiệu cao nhất</th>
+                  <th>Số bài đạt từng danh hiệu</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${lb.length
+        ? lb
+          .map((r) => {
+            const rankBadge =
+              r.rank === 1
+                ? `<span class="hb-rank-medal rank-1">🥇 1</span>`
+                : r.rank === 2
+                  ? `<span class="hb-rank-medal rank-2">🥈 2</span>`
+                  : r.rank === 3
+                    ? `<span class="hb-rank-medal rank-3">🥉 3</span>`
+                    : `<span class="hb-rank-num">#${r.rank}</span>`;
+            return `
+                          <tr class="${r.is_me ? "hb-row-me" : ""}">
+                            <td class="rt-nowrap">${rankBadge}</td>
+                            <td>
+                              <div class="rt-user-cell">
+                                <span class="rt-avatar" style="background:${escapeHtml(r.avatar_color || "#0f766e")};">${escapeHtml(initialsOf(r.full_name || r.username))}</span>
+                                <div class="rt-stack">
+                                  <button type="button" class="rt-primary-link" data-open-honor-student="${r.user_id}" title="Xem trang thành tích cá nhân">
+                                    ${escapeHtml(r.full_name)} ${r.is_me ? `<span class="hb-you-tag">Bạn</span>` : ""}
+                                  </button>
+                                  <span class="rt-sub">@${escapeHtml(r.username)} · ${r.total_study_days} ngày học</span>
+                                </div>
+                              </div>
+                            </td>
+                            <td class="rt-nowrap"><span class="rt-num-badge is-slate">${escapeHtml(r.class_name || "—")}</span></td>
+                            <td class="rt-nowrap">
+                              <strong style="color:#b45309;">⭐ ${fmtVNNum(r.total_reward_points, 1)}</strong>
+                            </td>
+                            <td class="rt-nowrap">
+                              <span class="rt-num-badge ${r.current_streak > 0 ? "is-amber" : "is-slate"}">🔥 ${r.current_streak} ngày</span>
+                              <div class="rt-sub">Kỷ lục: ${r.longest_streak} ngày</div>
+                            </td>
+                            <td class="rt-nowrap">
+                              ${r.highest_badge ? renderBadgePillHtml(r.highest_badge.code) : `<span style="font-size:0.76rem;color:var(--text-muted);">Chưa có</span>`}
+                            </td>
+                            <td>${renderBadgeCountsInline(r.badge_counts)}</td>
+                          </tr>
+                        `;
+          })
+          .join("")
+        : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:26px;">Chưa có học sinh nào trong bộ lọc này.</td></tr>`
+      }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    `;
+
+    container.querySelectorAll("[data-hb-sort]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (st.sortBy === btn.dataset.hbSort) return;
+        st.sortBy = btn.dataset.hbSort;
+        loadBoard(true);
+      });
+    });
+
+    container.querySelector("#hb-class-filter")?.addEventListener("change", (e) => {
+      st.classFilter = e.target.value;
+      loadBoard(true);
+    });
+
+    container.querySelector("#hb-period-filter")?.addEventListener("change", (e) => {
+      st.period = e.target.value;
+      loadBoard(true);
+    });
+
+    container.querySelector("#hb-refresh-btn")?.addEventListener("click", () => loadBoard(true));
+
+    container.querySelector("#hb-go-review-btn")?.addEventListener("click", () => {
+      onNavigateTab?.("review");
+    });
+
+    container.querySelectorAll("[data-open-honor-student]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const uid = Number(el.dataset.openHonorStudent);
+        if (uid) openStudentAchievementModal(uid, { currentUser, showToast });
+      });
+    });
+  }
+
+  loadBoard();
+}

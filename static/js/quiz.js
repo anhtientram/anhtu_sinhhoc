@@ -6,6 +6,7 @@
 
 import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./api.js";
 import { escapeHtml, formatBioHtml } from "./format.js";
+import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v17";
 
 const LEVEL_MAP = {
   nhan_biet: { label: "Nhận biết", cls: "pill-muted" },
@@ -60,13 +61,14 @@ function fisherYatesShuffle(arr) {
 
 function prepareMcqForDisplay(q, shuffleOptions = false) {
   const opts = [...(q.options || [])];
+  const origIndices = opts.map((_, i) => i);
   if (!shuffleOptions || opts.length < 2) {
-    return { ...q, _displayOptions: opts, _displayCorrectIdx: q.correct_index };
+    return { ...q, _displayOptions: opts, _displayCorrectIdx: q.correct_index, _displayOrigIndices: origIndices };
   }
   // Không trộn nếu đáp án chứa "Cả A và B" / "Tất cả đều đúng"
   const hasRef = opts.some((o) => /(cả\s*[a-d]|tất\s*cả\s*(?:các|đều))/i.test(o));
   if (hasRef) {
-    return { ...q, _displayOptions: opts, _displayCorrectIdx: q.correct_index };
+    return { ...q, _displayOptions: opts, _displayCorrectIdx: q.correct_index, _displayOrigIndices: origIndices };
   }
   const indexed = fisherYatesShuffle(opts.map((text, oldIdx) => ({ text, oldIdx })));
   let newCorrect = q.correct_index;
@@ -77,6 +79,7 @@ function prepareMcqForDisplay(q, shuffleOptions = false) {
     ...q,
     _displayOptions: indexed.map((x) => x.text),
     _displayCorrectIdx: newCorrect,
+    _displayOrigIndices: indexed.map((x) => x.oldIdx),
   };
 }
 
@@ -134,6 +137,8 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
   let recentAttempts = [];
   let keyEditMode = false;
   let shuffleCount = 0;
+  let submittingQuiz = false;
+  let currentSubmissionUid = `qsub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   // Bộ câu hỏi đang hiển thị (được giữ cố định trong phiên làm bài và trộn mới hoàn toàn khi bấm "Làm mới câu hỏi")
   let activeLists = { mcq: [], true_false: [], short_answer: [] };
@@ -195,6 +200,8 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     activeMode = newMode;
     answers = { mcq: {}, true_false: {}, short_answer: {} };
     submitted = false;
+    submittingQuiz = false;
+    currentSubmissionUid = `qsub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     resultSummary = null;
     startTime = Date.now();
     if (shouldShuffle) shuffleCount += 1;
@@ -830,10 +837,28 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       lessonFilterLabel,
     };
 
+    if (submittingQuiz) return;
+    submittingQuiz = true;
+
+    const origMcqAnswers = {};
+    lists.mcq.forEach((q) => {
+      const picked = answers.mcq[q.id];
+      if (picked !== undefined && picked !== null) {
+        const origMap = q._displayOrigIndices;
+        origMcqAnswers[q.id] = Array.isArray(origMap) && origMap[picked] !== undefined ? origMap[picked] : picked;
+      }
+    });
+    const questionIdsPayload = {
+      mcq: lists.mcq.map((q) => q.id),
+      true_false: lists.true_false.map((q) => q.id),
+      short_answer: lists.short_answer.map((q) => q.id),
+    };
+
     try {
-      await api.submitQuiz({
+      const submitRes = await api.submitQuiz({
         topic_id: topic.id,
         quiz_type: activeMode,
+        submission_uid: currentSubmissionUid,
         score,
         max_score: maxScore || Math.max(1, answeredPendingCount),
         correct_count: correctCount,
@@ -841,6 +866,8 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
         duration_seconds: durationSeconds,
         answers: {
           raw_answers: answers,
+          orig_mcq_answers: origMcqAnswers,
+          question_ids: questionIdsPayload,
           meta: {
             topic_title: topic.title || topic.id,
             lesson_filter: lessonFilter,
@@ -855,16 +882,39 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
           },
         },
       });
+      if (submitRes?.verified_result && submitRes.verified_result.max_score > 0) {
+        const vr = submitRes.verified_result;
+        resultSummary.score = vr.score;
+        resultSummary.maxScore = vr.max_score;
+        resultSummary.correctCount = vr.correct_count;
+        resultSummary.totalGradable = vr.total_questions;
+        resultSummary.accuracyPct =
+          vr.total_questions > 0 ? Math.round((vr.correct_count * 1000) / vr.total_questions) / 10 : 0;
+      }
+      if (submitRes?.awarded_badge) {
+        resultSummary.awardedBadge = submitRes.awarded_badge;
+      }
       showToast(
-        maxScore > 0
-          ? `Đã nộp bài: ${score}/${maxScore} điểm (Đúng ${accuracyPct}%)`
+        resultSummary.maxScore > 0
+          ? `Đã nộp bài: ${resultSummary.score}/${resultSummary.maxScore} điểm (Đúng ${resultSummary.accuracyPct}%)`
           : `Đã lưu bài làm (${answeredPendingCount} câu)`,
         "success"
       );
+      if (submitRes?.honor_checkin?.is_new_day && submitRes.honor_checkin.message) {
+        showToast(`🔥 ${submitRes.honor_checkin.message}`, "success");
+      }
       clientCache.invalidateAttempts(topic.id);
       clientCache.invalidateTeacherData();
       loadAttempts(true);
+      if (submitRes?.awarded_badge && !submitRes?.deduplicated) {
+        setTimeout(() => {
+          showBadgeCelebrationPopup(submitRes.awarded_badge, {
+            onOpenHonorBoard: opts.onOpenHonorBoard,
+          });
+        }, 180);
+      }
     } catch (err) {
+      submittingQuiz = false;
       showToast(err.message, "error");
     }
 
@@ -1140,7 +1190,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       <div class="data-table-wrap">
         <table class="data-table">
           <thead>
-            <tr><th>Phần ôn tập</th><th>Điểm số</th><th>Số câu/ý đúng</th><th>Thời gian làm</th><th>Thời điểm nộp</th></tr>
+            <tr><th>Phần ôn tập</th><th>Điểm số</th><th>Danh hiệu</th><th>Số câu/ý đúng</th><th>Thời gian làm</th><th>Thời điểm nộp</th></tr>
           </thead>
           <tbody>
             ${recentAttempts
@@ -1150,6 +1200,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
                 <tr>
                   <td><strong>${typeLabel[a.quiz_type] || a.quiz_type}</strong></td>
                   <td><span class="pill pill-primary">${a.score} / ${a.max_score}</span></td>
+                  <td>${a.badge_code ? renderBadgePillHtml(a.badge_code) : `<span style="font-size:0.76rem;color:var(--text-muted);">—</span>`}</td>
                   <td>${a.correct_count} / ${a.total_questions}</td>
                   <td>${formatDuration(a.duration_seconds)}</td>
                   <td>${formatDateTimeVN(a.submitted_at)}</td>
@@ -1257,6 +1308,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
           <button type="button" class="sticky-qtab" data-quick-tab="knowledge" title="2. Hệ thống kiến thức">KT</button>
           <button type="button" class="sticky-qtab active" data-quick-tab="review" title="3. Hệ thống ôn tập">Ôn tập</button>
           <button type="button" class="sticky-qtab" data-quick-tab="mock_exam" title="Thi thử TN THPT">Thi thử</button>
+          <button type="button" class="sticky-qtab" data-quick-tab="honor_board" title="Bảng Vinh Danh Học Sinh">🏆</button>
           <button type="button" class="sticky-qtab sticky-qtab-top" data-scroll-top title="Lên đầu trang">↑</button>
         </div>
       </div>
@@ -1266,7 +1318,10 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
             <div class="card" style="margin-bottom:18px;border-color:var(--primary-border);background:var(--surface-tint);">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
                 <div>
-                  <span class="pill pill-green">Đã lưu kết quả</span>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span class="pill pill-green">Đã lưu kết quả</span>
+                    ${resultSummary.awardedBadge ? renderBadgePillHtml(resultSummary.awardedBadge.code) : ""}
+                  </div>
                   <h2 style="margin:6px 0 4px;font-size:1.18rem;">
                     ${resultSummary.maxScore > 0
           ? `Điểm số: ${resultSummary.score} / ${resultSummary.maxScore} điểm`

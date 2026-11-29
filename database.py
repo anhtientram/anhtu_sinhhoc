@@ -554,6 +554,57 @@ CREATE TABLE IF NOT EXISTS student_exercise_records (
 );
 
 CREATE INDEX IF NOT EXISTS idx_exercise_rec_user ON student_exercise_records(user_id, topic_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS student_daily_checkins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    activity_date TEXT NOT NULL,
+    points_awarded REAL NOT NULL DEFAULT 0.1,
+    streak_after INTEGER NOT NULL DEFAULT 1,
+    source TEXT NOT NULL DEFAULT 'workspace_checkin',
+    created_at TEXT NOT NULL,
+    UNIQUE(user_id, activity_date),
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_checkins_user ON student_daily_checkins(user_id, activity_date DESC);
+
+CREATE TABLE IF NOT EXISTS student_honor_profiles (
+    user_id INTEGER PRIMARY KEY,
+    current_streak INTEGER NOT NULL DEFAULT 0,
+    longest_streak INTEGER NOT NULL DEFAULT 0,
+    total_study_days INTEGER NOT NULL DEFAULT 0,
+    total_reward_points REAL NOT NULL DEFAULT 0.0,
+    last_activity_date TEXT NOT NULL DEFAULT '',
+    highest_badge_code TEXT NOT NULL DEFAULT '',
+    thach_dau_count INTEGER NOT NULL DEFAULT 0,
+    cao_thu_count INTEGER NOT NULL DEFAULT 0,
+    tinh_anh_count INTEGER NOT NULL DEFAULT 0,
+    kim_cuong_count INTEGER NOT NULL DEFAULT 0,
+    bach_kim_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS student_quiz_badges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    attempt_id INTEGER UNIQUE NOT NULL,
+    user_id INTEGER NOT NULL,
+    topic_id TEXT NOT NULL,
+    quiz_type TEXT NOT NULL,
+    badge_code TEXT NOT NULL,
+    badge_name TEXT NOT NULL,
+    score REAL NOT NULL DEFAULT 0.0,
+    max_score REAL NOT NULL DEFAULT 10.0,
+    score_scale10 REAL NOT NULL DEFAULT 0.0,
+    accuracy_pct REAL NOT NULL DEFAULT 0.0,
+    effective_pct REAL NOT NULL DEFAULT 0.0,
+    awarded_at TEXT NOT NULL,
+    FOREIGN KEY(attempt_id) REFERENCES quiz_attempts(id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_quiz_badges_user ON student_quiz_badges(user_id, awarded_at DESC);
 """
 
 MYSQL_SCHEMA_STATEMENTS = [
@@ -751,6 +802,58 @@ MYSQL_SCHEMA_STATEMENTS = [
         UNIQUE KEY uq_exercise_rec (user_id, topic_id, unit_id),
         INDEX idx_exercise_rec_user (user_id, topic_id, updated_at),
         CONSTRAINT fk_exercise_rec_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS student_daily_checkins (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        activity_date VARCHAR(10) NOT NULL,
+        points_awarded DOUBLE NOT NULL DEFAULT 0.1,
+        streak_after INT NOT NULL DEFAULT 1,
+        source VARCHAR(32) NOT NULL DEFAULT 'workspace_checkin',
+        created_at VARCHAR(40) NOT NULL,
+        UNIQUE KEY uq_daily_checkin (user_id, activity_date),
+        INDEX idx_daily_checkins_user (user_id, activity_date),
+        CONSTRAINT fk_daily_checkins_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS student_honor_profiles (
+        user_id INT PRIMARY KEY,
+        current_streak INT NOT NULL DEFAULT 0,
+        longest_streak INT NOT NULL DEFAULT 0,
+        total_study_days INT NOT NULL DEFAULT 0,
+        total_reward_points DOUBLE NOT NULL DEFAULT 0.0,
+        last_activity_date VARCHAR(10) NOT NULL DEFAULT '',
+        highest_badge_code VARCHAR(32) NOT NULL DEFAULT '',
+        thach_dau_count INT NOT NULL DEFAULT 0,
+        cao_thu_count INT NOT NULL DEFAULT 0,
+        tinh_anh_count INT NOT NULL DEFAULT 0,
+        kim_cuong_count INT NOT NULL DEFAULT 0,
+        bach_kim_count INT NOT NULL DEFAULT 0,
+        updated_at VARCHAR(40) NOT NULL,
+        CONSTRAINT fk_honor_profile_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS student_quiz_badges (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        attempt_id INT UNIQUE NOT NULL,
+        user_id INT NOT NULL,
+        topic_id VARCHAR(120) NOT NULL,
+        quiz_type VARCHAR(64) NOT NULL,
+        badge_code VARCHAR(32) NOT NULL,
+        badge_name VARCHAR(64) NOT NULL,
+        score DOUBLE NOT NULL DEFAULT 0.0,
+        max_score DOUBLE NOT NULL DEFAULT 10.0,
+        score_scale10 DOUBLE NOT NULL DEFAULT 0.0,
+        accuracy_pct DOUBLE NOT NULL DEFAULT 0.0,
+        effective_pct DOUBLE NOT NULL DEFAULT 0.0,
+        awarded_at VARCHAR(40) NOT NULL,
+        INDEX idx_quiz_badges_user (user_id, awarded_at),
+        CONSTRAINT fk_quiz_badges_attempt FOREIGN KEY (attempt_id) REFERENCES quiz_attempts(id) ON DELETE CASCADE,
+        CONSTRAINT fk_quiz_badges_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
 ]

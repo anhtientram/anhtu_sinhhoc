@@ -1,6 +1,6 @@
 import { BASE_PATH } from "./api.js";
 
-export const VALID_TABS = new Set(["theory", "knowledge", "review", "mock_exam", "teacher", "profile"]);
+export const VALID_TABS = new Set(["theory", "knowledge", "review", "mock_exam", "honor_board", "teacher", "profile"]);
 export const VALID_TEACHER_SUBTABS = new Set([
   "members",
   "attendance",
@@ -111,6 +111,12 @@ export function parseRoute(
     return route;
   }
 
+  if (first === "honor-board" || first === "honor_board" || first === "bang-vinh-danh") {
+    route.hasExplicitRoute = true;
+    route.activeTab = "honor_board";
+    return route;
+  }
+
   if (first === "profile") {
     route.hasExplicitRoute = true;
     route.activeTab = "profile";
@@ -173,6 +179,10 @@ export function buildRouteUrl(routeState = {}, basePath = BASE_PATH) {
 
   if (tab === "mock_exam") {
     return `${cleanBase}/mock-exam`;
+  }
+
+  if (tab === "honor_board") {
+    return `${cleanBase}/honor-board`;
   }
 
   if (tab === "profile") {
