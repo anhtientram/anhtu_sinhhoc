@@ -7,7 +7,7 @@
 
 import { api, formatDateTimeVN, formatDuration } from "./api.js";
 import { escapeHtml } from "./format.js";
-import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v23";
+import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v24";
 
 export const BADGE_META_MAP = {
   thach_dau: { code: "thach_dau", name: "Thách đấu", icon: "🏆", cls: "tier-thach-dau" },

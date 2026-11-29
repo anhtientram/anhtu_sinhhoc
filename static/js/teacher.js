@@ -5,9 +5,10 @@
 // - Kết quả Ôn tập & Danh sách Thành viên
 
 import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./api.js";
+import { resolveTopicImageUrl } from "./brand.js?v=20261129-v24";
 import { slimDocxFile } from "./docx_slim.js";
 import { escapeHtml, formatBioHtml } from "./format.js";
-import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v23";
+import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v24";
 import { openTopicPreviewModal } from "./topic_preview.js";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
@@ -1653,11 +1654,9 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                           ${
                                             isUploadingBanner
                                               ? `<span class="rt-num-badge is-amber">Đang tải ảnh...</span>`
-                                              : tp.banner_image
-                                              ? `<button type="button" class="rt-banner-thumb" data-pick-topic-banner="${escapeHtml(tp.id)}" title="Bấm để đổi ảnh banner (tối đa 1 ảnh)">
-                                                   <img src="${escapeHtml(withBase(tp.banner_image))}" alt="Banner ${escapeHtml(tp.title)}" loading="lazy" />
+                                              : `<button type="button" class="rt-banner-thumb" data-pick-topic-banner="${escapeHtml(tp.id)}" title="${tp.banner_image ? "Ảnh tuỳ chỉnh — Bấm để đổi ảnh" : "Ảnh nhận diện chuẩn Sinh học 12 — Bấm để đổi ảnh riêng"}">
+                                                   <img src="${escapeHtml(resolveTopicImageUrl(tp))}" alt="Ảnh ${escapeHtml(tp.title)}" loading="lazy" />
                                                  </button>`
-                                              : `<button type="button" class="rt-banner-empty" data-pick-topic-banner="${escapeHtml(tp.id)}" title="Bấm để chọn ảnh banner cho Chủ đề này">+ Thêm ảnh</button>`
                                           }
                                         </td>
                                         <td>

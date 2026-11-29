@@ -4,6 +4,7 @@
 // 3. Kết quả Hệ thống ôn tập (điểm TB/cao nhất thang 10, danh hiệu, tiến bộ, biểu đồ theo chủ đề)
 
 import { api, formatDateTimeVN, formatDuration } from "./api.js";
+import { getTopicVisualMeta, resolveTopicImageUrl } from "./brand.js?v=20261129-v24";
 import { escapeHtml } from "./format.js";
 
 function fmtNum(val, digits = 1) {
@@ -161,6 +162,55 @@ export function mountProgressDashboard(
             </div>
           </div>
         </div>
+
+        <!-- THƯ VIỆN 7 CHỦ ĐỀ SINH HỌC 12 (HÌNH ẢNH KHOA HỌC TRỰC QUAN) -->
+        ${topicChart.length
+        ? `
+          <div class="card pd-section-card">
+            <div class="pd-sec-head">
+              <div>
+                <h3 class="card-title" style="margin:0 0 2px;">🧬 Thư viện Chủ đề Sinh học 12</h3>
+                <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                  Chọn nhanh từng chủ đề để tiếp tục học Lý thuyết hoặc luyện đề Ôn tập 5:3:2.
+                </p>
+              </div>
+            </div>
+            <div class="topic-library-grid">
+              ${topicChart
+                .map((tc, idx) => {
+                  const vis = getTopicVisualMeta({ id: tc.topic_id, title: tc.title, order_index: idx + 1 }, idx);
+                  const imgUrl = resolveTopicImageUrl({ id: tc.topic_id, title: tc.title, order_index: idx + 1 }, idx);
+                  const thPct = Math.min(100, Math.max(0, Number(tc.theory_pct || 0)));
+                  return `
+                    <article class="topic-lib-card">
+                      <div class="topic-lib-media">
+                        <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(tc.title)}" loading="lazy" />
+                        <span class="topic-lib-badge">Chủ đề ${idx + 1}</span>
+                        <span class="topic-lib-tag">${escapeHtml(vis.tag)}</span>
+                      </div>
+                      <div class="topic-lib-body">
+                        <h4 class="topic-lib-title" title="${escapeHtml(tc.title)}">${escapeHtml((tc.title || "").replace(/^Chủ đề\s*\d+[\.\:]?\s*/i, "") || tc.title)}</h4>
+                        <div class="topic-lib-metrics">
+                          <span>Lý thuyết: <strong>${Math.round(thPct)}%</strong></span>
+                          <span>Ôn tập: <strong>${tc.attempts ? `${fmtNum(tc.avg_score_10, 1)}/10` : "Chưa làm"}</strong></span>
+                        </div>
+                        <div class="progress-bar-track" style="height:5px;margin:6px 0 10px;">
+                          <div class="progress-bar-fill" style="width:${thPct}%;"></div>
+                        </div>
+                        <div class="topic-lib-actions">
+                          <button type="button" class="btn btn-soft btn-sm" data-jump-theory-topic="${escapeHtml(tc.topic_id)}">Học lý thuyết</button>
+                          <button type="button" class="btn btn-primary btn-sm" data-pd-topic="${escapeHtml(tc.topic_id)}">Ôn tập →</button>
+                        </div>
+                      </div>
+                    </article>
+                  `;
+                })
+                .join("")}
+            </div>
+          </div>
+        `
+        : ""
+      }
 
         <!-- BIỂU ĐỒ KẾT QUẢ ÔN TẬP & TIẾN ĐỘ LÝ THUYẾT THEO TỪNG CHỦ ĐỀ -->
         <div class="card pd-section-card">

@@ -12,6 +12,11 @@ import {
   setToken,
   withBase,
 } from "./api.js";
+import {
+  BRAND_INFO,
+  getTopicVisualMeta,
+  resolveTopicImageUrl,
+} from "./brand.js?v=20261129-v24";
 import { mountInteractiveDiagram } from "./diagrams.js";
 import { initContentGuard, setContentGuardAdmin } from "./content_guard.js?v=20261128-v13";
 import { escapeHtml, formatBioHtml } from "./format.js";
@@ -23,14 +28,14 @@ import {
   hydrateExerciseState,
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
-} from "./interactive_blocks.js?v=20261129-v23";
-import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v23";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v23";
-import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v23";
-import { mountQuizSection } from "./quiz.js?v=20261129-v23";
-import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261129-v23";
-import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v23";
-import { mountTeacherDashboard } from "./teacher.js?v=20261129-v23";
+} from "./interactive_blocks.js?v=20261129-v24";
+import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v24";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v24";
+import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
+import { mountQuizSection } from "./quiz.js?v=20261129-v24";
+import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261129-v24";
+import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v24";
+import { mountTeacherDashboard } from "./teacher.js?v=20261129-v24";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");
@@ -38,6 +43,11 @@ const toastContainer = document.getElementById("toast-container");
 
 const ICONS = {
   dna: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 15c6.667-6 13.333 0 20-6"/><path d="M9 22c1.798-1.998 2.518-3.995 2.807-5.993"/><path d="M15 2c-1.798 1.998-2.518 3.995-2.807 5.993"/><path d="M17 6l-2.5-2.5"/><path d="M14 8l-1-1"/><path d="M7 18l2.5 2.5"/><path d="M6.5 12.5l1 1"/><path d="M16.5 10.5l1 1"/></svg>`,
+  shield: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
+  teacherRole: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><path d="M7 8h10"/><path d="M7 12h6"/></svg>`,
+  studentRole: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>`,
+  eye: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  eyeOff: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`,
   book: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`,
   layers: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
   checkSquare: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
@@ -444,135 +454,205 @@ async function loadMyProgressAndSessions() {
   } catch { }
 }
 
-// ================== AUTH VIEW (3 PHÂN QUYỀN RIÊNG BIỆT) ==================
+// ================== AUTH VIEW (PREMIUM SCIENTIFIC BRANDING · 3 VAI TRÒ) ==================
 function renderAuthView() {
   const roleMeta = {
     admin: {
+      label: "QUẢN TRỊ VIÊN",
+      short: "Toàn quyền",
+      icon: ICONS.shield,
       title: "Đăng nhập Quản trị viên",
-      desc: "Toàn quyền quản trị hệ thống, thêm/xoá giáo viên, thêm học sinh, trộn đề và theo dõi báo cáo đổi mật khẩu.",
+      desc: "Toàn quyền quản trị hệ thống, quản lý tài khoản Giáo viên & Học sinh, phân quyền, sao lưu dữ liệu và biên soạn nội dung.",
       placeholder: "bachanhtu",
+      guide: "Tài khoản <strong>Quản trị viên</strong> nắm toàn quyền điều hành hệ thống, quản lý tài khoản và bảo mật.",
     },
     teacher: {
+      label: "GIÁO VIÊN",
+      short: "Quản lý lớp",
+      icon: ICONS.teacherRole,
       title: "Đăng nhập Giáo viên",
-      desc: "Quản lý lớp học, thêm học sinh (Excel/thủ công), chỉnh sửa nội dung, trộn đề theo ma trận và theo dõi điểm.",
+      desc: "Quản lý lớp học, nhập danh sách học sinh từ Excel, quản lý ngân hàng câu hỏi, trộn đề và theo dõi kết quả học tập.",
       placeholder: "Tên đăng nhập do Quản trị viên cấp",
+      guide: "Tài khoản <strong>Giáo viên</strong> do Quản trị viên cấp phát. Lần đầu đăng nhập, hệ thống yêu cầu cập nhật thông tin và đổi mật khẩu mới.",
     },
     student: {
+      label: "HỌC SINH",
+      short: "Học & Ôn tập",
+      icon: ICONS.studentRole,
       title: "Đăng nhập Học sinh",
-      desc: "Học lý thuyết, hệ thống kiến thức, làm bài ôn tập 3 phần và ghi nhận thời gian vào/rời lớp.",
+      desc: "Học lý thuyết theo 7 chủ đề, làm phiếu hệ thống kiến thức, ôn tập 3 phần theo ma trận 5:3:2 và tích luỹ huy hiệu vinh danh.",
       placeholder: "Nhập SBD (VD: 120101) hoặc tên đăng nhập",
+      guide: "Đăng nhập bằng <strong>SBD</strong> (VD: <code>120101</code>) với mật khẩu mặc định là <strong>chữ cái đầu Họ Tên viết thường không dấu + <code>@123</code></strong> (VD: <code>nhka@123</code>). Hệ thống tự động nhận lớp theo SBD.",
     },
   };
   const cur = roleMeta[state.loginRole] || roleMeta.student;
+  const isSubmitting = Boolean(state.loginSubmitting);
+  const errMsg = state.loginError || "";
 
   appEl.innerHTML = `
     <div class="auth-page">
-      <section class="auth-hero">
-        <div class="auth-brand">
-          <div class="brand-mark">${ICONS.dna}</div>
-          <div>
-            <div style="font-weight:700;font-size:1rem;">Sinh học 12</div>
-            <div style="font-size:0.78rem;color:#94a3b8;">Chương trình GDPT 2018</div>
-          </div>
+      <section class="auth-hero" aria-label="Giới thiệu thương hiệu Sinh học 12">
+        <div class="auth-hero-bg" aria-hidden="true">
+          <img src="${BRAND_INFO.loginHeroBgUrl()}" alt="" />
+          <div class="auth-hero-scrim"></div>
         </div>
+
+        <header class="auth-brand">
+          <img src="${BRAND_INFO.logoMarkUrl()}" alt="Logo ${BRAND_INFO.name}" class="auth-logo-mark" width="48" height="48" />
+          <div class="auth-brand-meta">
+            <div class="auth-brand-title">${BRAND_INFO.name}</div>
+            <div class="auth-brand-sub">${BRAND_INFO.subtitle}</div>
+            <div class="auth-brand-curr">${BRAND_INFO.curriculumShort}</div>
+          </div>
+        </header>
 
         <div class="auth-hero-main">
-          <span class="pill" style="background:rgba(20,184,166,0.18);color:#5eead4;border-color:rgba(94,234,212,0.3);">
-            Hệ thống Giảng dạy &amp; Ôn tập
-          </span>
-          <h1>Nền tảng học tập khoa học bộ môn Sinh học 12</h1>
-          <p>
-            Phân quyền chặt chẽ cho 3 nhóm tài khoản: Quản trị viên, Giáo viên và Học sinh xuyên suốt các chủ đề di truyền học và biến dị.
+          <div class="auth-kicker-badge">
+            <span class="auth-kicker-dot"></span>
+            <span>NỀN TẢNG GIÁO DỤC KHOA HỌC HIỆN ĐẠI</span>
+          </div>
+
+          <h1 class="auth-hero-headline">
+            Khám phá sự sống.<br/>
+            <span class="auth-headline-accent">Chinh phục tri thức.</span>
+          </h1>
+
+          <p class="auth-hero-lead">
+            Nền tảng học tập và ôn tập Sinh học 12, hỗ trợ học sinh hệ thống hóa kiến thức, phát triển tư duy khoa học và chinh phục các kỳ kiểm tra.
           </p>
 
-          <div class="hero-points">
-            <div class="hero-point">
-              <span class="hero-point-num">1</span>
-              <div><strong>Quản trị viên:</strong> Toàn quyền quản trị hệ thống, cấp/xoá tài khoản Giáo viên &amp; Học sinh và nhận thông báo đổi mật khẩu.</div>
+          <div class="hero-pillars">
+            <div class="hero-pillar">
+              <span class="hero-pillar-num">01</span>
+              <div class="hero-pillar-body">
+                <strong>HỌC TẬP HỆ THỐNG</strong>
+                <span>Tiếp cận kiến thức Sinh học theo chủ đề, bài học và nội dung trọng tâm.</span>
+              </div>
             </div>
-            <div class="hero-point">
-              <span class="hero-point-num">2</span>
-              <div><strong>Giáo viên sử dụng:</strong> Quản lý lớp học, nhập danh sách Học sinh bằng Excel hoặc thủ công, biên soạn nội dung và trộn đề Ma trận 3×3.</div>
+            <div class="hero-pillar">
+              <span class="hero-pillar-num">02</span>
+              <div class="hero-pillar-body">
+                <strong>LUYỆN TẬP KHOA HỌC</strong>
+                <span>Rèn luyện câu hỏi trắc nghiệm, Đúng/Sai, trả lời ngắn và đề ôn tập tổng hợp.</span>
+              </div>
             </div>
-            <div class="hero-point">
-              <span class="hero-point-num">3</span>
-              <div><strong>Học sinh:</strong> Học lý thuyết, làm phiếu hệ thống kiến thức và ôn tập 3 phần theo thang điểm chuẩn Bộ GD&amp;ĐT.</div>
+            <div class="hero-pillar">
+              <span class="hero-pillar-num">03</span>
+              <div class="hero-pillar-body">
+                <strong>PHÁT TRIỂN NĂNG LỰC</strong>
+                <span>Theo dõi kết quả, tiến độ học tập và thành tích cá nhân.</span>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="auth-author-bar">
-          <div class="auth-author-chip">
-            ${ICONS.feather}
-            <span>Tác giả: <strong>Thầy Bạch Anh Tú</strong></span>
-          </div>
-          <div style="font-size:0.76rem;color:#94a3b8;">
-            Bộ môn Sinh học 12 (CT GDPT 2018) · Hệ thống cấp phát tài khoản tập trung
-          </div>
-        </div>
+        <footer class="auth-author-bar">
+          <div class="auth-copyright-main">${BRAND_INFO.copyrightLine1.replace(" – HỆ THỐNG GIẢNG DẠY & ÔN TẬP", "")}</div>
+          <div class="auth-copyright-owner">${BRAND_INFO.copyrightLine2}</div>
+        </footer>
       </section>
 
       <section class="auth-panel-wrap">
         <div class="auth-card">
-          <div style="font-size:0.78rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px;">
-            Chọn quyền đăng nhập
+          <div class="auth-mobile-brand">
+            <img src="${BRAND_INFO.logoMarkUrl()}" alt="Logo Sinh học 12" width="38" height="38" />
+            <div>
+              <strong>${BRAND_INFO.name}</strong>
+              <span>${BRAND_INFO.subtitle}</span>
+            </div>
           </div>
 
-          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:18px;">
-            <button type="button" class="role-option ${state.loginRole === "admin" ? "selected" : ""}" data-login-role="admin" style="padding:10px 8px;text-align:center;">
-              <strong style="font-size:0.86rem;">Quản trị viên</strong>
-              <small style="font-size:0.72rem;">Toàn quyền</small>
-            </button>
-            <button type="button" class="role-option ${state.loginRole === "teacher" ? "selected" : ""}" data-login-role="teacher" style="padding:10px 8px;text-align:center;">
-              <strong style="font-size:0.86rem;">Giáo viên</strong>
-              <small style="font-size:0.72rem;">Quản lý lớp</small>
-            </button>
-            <button type="button" class="role-option ${state.loginRole === "student" ? "selected" : ""}" data-login-role="student" style="padding:10px 8px;text-align:center;">
-              <strong style="font-size:0.86rem;">Học sinh</strong>
-              <small style="font-size:0.72rem;">Học &amp; Ôn tập</small>
-            </button>
+          <div class="auth-role-kicker">CHỌN VAI TRÒ ĐĂNG NHẬP</div>
+
+          <div class="auth-role-grid" role="tablist" aria-label="Chọn vai trò đăng nhập">
+            ${["admin", "teacher", "student"]
+              .map((rk) => {
+                const rm = roleMeta[rk];
+                const isSel = state.loginRole === rk;
+                return `
+                  <button type="button" class="auth-role-card ${isSel ? "selected" : ""}" data-login-role="${rk}" role="tab" aria-selected="${isSel ? "true" : "false"}">
+                    <span class="auth-role-ic">${rm.icon}</span>
+                    <strong>${rm.label}</strong>
+                    <small>${rm.short}</small>
+                  </button>
+                `;
+              })
+              .join("")}
           </div>
 
-          <h2 style="margin:0 0 4px;font-size:1.18rem;font-weight:700;">${cur.title}</h2>
-          <p style="margin:0 0 18px;font-size:0.84rem;color:var(--text-muted);line-height:1.5;">
-            ${cur.desc}
-          </p>
+          <div class="auth-card-head">
+            <h2>${cur.title}</h2>
+            <p>${cur.desc}</p>
+          </div>
 
-          <form id="login-form">
+          ${errMsg ? `<div class="auth-err-banner" role="alert">${escapeHtml(errMsg)}</div>` : ""}
+
+          <form id="login-form" class="auth-form">
             <div class="form-group">
-              <label>Tên đăng nhập</label>
-              <input class="form-control" name="identifier" required autocomplete="username" placeholder="${cur.placeholder}" />
+              <label for="login-identifier">Tên đăng nhập</label>
+              <input id="login-identifier" class="form-control auth-input" name="identifier" required autocomplete="username" value="${escapeHtml(state.loginIdentifierDraft || "")}" placeholder="${cur.placeholder}" ${isSubmitting ? "disabled" : ""} />
             </div>
             <div class="form-group">
-              <label>Mật khẩu</label>
-              <input type="password" class="form-control" name="password" required autocomplete="current-password" placeholder="Nhập mật khẩu" />
+              <label for="login-password">Mật khẩu</label>
+              <div class="auth-pwd-wrap">
+                <input id="login-password" type="password" class="form-control auth-input" name="password" required autocomplete="current-password" placeholder="Nhập mật khẩu" ${isSubmitting ? "disabled" : ""} />
+                <button type="button" class="auth-pwd-toggle" id="btn-toggle-pwd" aria-label="Hiện hoặc ẩn mật khẩu" title="Hiện / ẩn mật khẩu">
+                  ${ICONS.eye}
+                </button>
+              </div>
             </div>
-            <button type="submit" class="btn btn-primary btn-lg" style="width:100%;margin-top:4px;">
-              Đăng nhập (${roleDisplayName(state.loginRole)})
+            <button type="submit" class="btn btn-primary btn-lg auth-submit-btn" id="btn-login-submit" ${isSubmitting ? "disabled" : ""}>
+              ${isSubmitting ? `<span class="auth-btn-spinner" aria-hidden="true"></span> Đang đăng nhập...` : `Đăng nhập (${roleDisplayName(state.loginRole)})`}
             </button>
           </form>
 
-          <div class="demo-box" style="margin-top:18px;">
-            <p style="margin:0;line-height:1.5;">
-              Tài khoản <strong>Giáo viên</strong> do Quản trị viên cấp; tài khoản <strong>Học sinh</strong> đăng nhập bằng <strong>SBD</strong> (VD: <code>120101</code>) với mật khẩu mặc định là <strong>chữ cái đầu Họ Tên viết thường không dấu + <code>@123</code></strong> (VD: <code>nhka@123</code>). Khi đăng nhập lần đầu, hệ thống tự động nhận lớp theo SBD và yêu cầu đổi mật khẩu mới.
-            </p>
+          <div class="auth-guide-box">
+            <p>${cur.guide}</p>
+          </div>
+
+          <div class="auth-card-owner-foot">
+            ${BRAND_INFO.copyrightLine1} · ${BRAND_INFO.copyrightLine2}
           </div>
         </div>
       </section>
     </div>
   `;
 
+  const idInput = document.getElementById("login-identifier");
+  const pwdInput = document.getElementById("login-password");
+  const togglePwdBtn = document.getElementById("btn-toggle-pwd");
+
+  idInput?.addEventListener("input", () => {
+    state.loginIdentifierDraft = idInput.value;
+    if (state.loginError) state.loginError = "";
+  });
+
+  togglePwdBtn?.addEventListener("click", () => {
+    if (!pwdInput) return;
+    const isHidden = pwdInput.type === "password";
+    pwdInput.type = isHidden ? "text" : "password";
+    togglePwdBtn.innerHTML = isHidden ? ICONS.eyeOff : ICONS.eye;
+    togglePwdBtn.setAttribute("aria-pressed", isHidden ? "true" : "false");
+    pwdInput.focus();
+  });
+
   document.querySelectorAll("[data-login-role]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (state.loginSubmitting) return;
       state.loginRole = btn.dataset.loginRole;
+      state.loginError = "";
       render();
     });
   });
 
   document.getElementById("login-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (state.loginSubmitting) return;
     const fd = new FormData(e.target);
-    await performLogin(fd.get("identifier"), fd.get("password"), state.loginRole);
+    const identifier = String(fd.get("identifier") || "").trim();
+    const password = String(fd.get("password") || "");
+    state.loginIdentifierDraft = identifier;
+    await performLogin(identifier, password, state.loginRole);
   });
 }
 
@@ -598,10 +678,19 @@ function renderFirstLoginSetupView() {
 
   appEl.innerHTML = `
     <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg);">
-      <div class="card" style="width:100%;max-width:540px;padding:28px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;">
-          <span class="pill pill-amber">Yêu cầu kích hoạt tài khoản lần đầu</span>
+      <div class="card" style="width:100%;max-width:540px;padding:28px;border-radius:var(--radius-xl);box-shadow:var(--shadow-lg);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border);">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <img src="${BRAND_INFO.logoMarkUrl()}" alt="Logo Sinh học 12" width="34" height="34" />
+            <div>
+              <div style="font-weight:800;font-size:0.88rem;color:var(--brand-navy);letter-spacing:0.03em;">${BRAND_INFO.name}</div>
+              <div style="font-size:0.7rem;color:var(--brand-teal);font-weight:700;">${BRAND_INFO.author}</div>
+            </div>
+          </div>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-first-logout">Đăng xuất</button>
+        </div>
+        <div style="margin-bottom:10px;">
+          <span class="pill pill-amber">Yêu cầu kích hoạt tài khoản lần đầu</span>
         </div>
 
         <h2 style="margin:0 0 6px;font-size:1.28rem;">
@@ -712,10 +801,16 @@ function renderFirstLoginSetupView() {
 }
 
 async function performLogin(identifier, password, role = "") {
+  state.loginSubmitting = true;
+  state.loginError = "";
+  render();
   try {
     const res = await api.login(identifier, password, role);
     setToken(res.token);
     state.user = res.user;
+    state.loginSubmitting = false;
+    state.loginError = "";
+    state.loginIdentifierDraft = "";
     if (state.user.must_change_password) {
       showToast("Vui lòng cập nhật thông tin và mật khẩu mới để kích hoạt tài khoản.", "info");
       render();
@@ -724,7 +819,10 @@ async function performLogin(identifier, password, role = "") {
     showToast(`Xin chào ${res.user.full_name}`, "success");
     await enterAuthenticatedApp();
   } catch (err) {
-    showToast(err.message, "error");
+    state.loginSubmitting = false;
+    state.loginError = err.message || "Đăng nhập không thành công. Vui lòng kiểm tra lại thông tin.";
+    showToast(state.loginError, "error");
+    render();
   }
 }
 
@@ -956,11 +1054,11 @@ function renderMainShell() {
             <span>${state.topicsRailCollapsed ? "Hiện Chủ đề" : "Ẩn Chủ đề"}</span>
           </button>
 
-          <div class="topbar-brand-inline" id="btn-brand-home">
-            <div class="brand-mark" style="width:32px;height:32px;">${ICONS.dna}</div>
+          <div class="topbar-brand-inline" id="btn-brand-home" title="SINH HỌC 12 — Hệ thống Giảng dạy &amp; Ôn tập">
+            <img src="${BRAND_INFO.logoMarkUrl()}" alt="Logo Sinh học 12" class="topbar-brand-logo" width="36" height="36" />
             <div class="topbar-brand-text">
-              <span class="topbar-brand-name">Sinh học 12</span>
-              <span class="topbar-brand-sub">CT GDPT 2018</span>
+              <span class="topbar-brand-name">${BRAND_INFO.name}</span>
+              <span class="topbar-brand-sub">${BRAND_INFO.subtitle}</span>
             </div>
           </div>
 
@@ -972,9 +1070,9 @@ function renderMainShell() {
         </div>
 
         <div class="topbar-actions">
-          <span class="topbar-author-badge" title="Tác giả biên soạn hệ thống">
+          <span class="topbar-author-badge" title="${BRAND_INFO.copyrightLine2}">
             ${ICONS.feather}
-            <span>Tác giả: <strong>Thầy Bạch Anh Tú</strong></span>
+            <span><strong>${BRAND_INFO.author}</strong></span>
           </span>
           ${!isStaff
       ? state.activeSession
@@ -1007,6 +1105,10 @@ function renderMainShell() {
                 <span class="pill pill-primary topbar-role-pill">${state.teacherPreviewAsStudent ? "Xem như Học sinh" : roleDisplayName(user.role)}</span>
               `
     }
+          <button type="button" class="topbar-user-chip" data-tab="profile" title="Mở Hồ sơ cá nhân (${escapeHtml(user.full_name)})">
+            <span class="topbar-user-avatar" style="background:${escapeHtml(user.avatar_color || "#107C78")}">${getInitials(user.full_name)}</span>
+            <span class="topbar-user-name">${escapeHtml(user.full_name)}</span>
+          </button>
         </div>
       </header>
 
@@ -1014,14 +1116,14 @@ function renderMainShell() {
       <div class="drawer-backdrop ${state.mobileMenuOpen ? "open" : ""}" id="drawer-backdrop"></div>
       <aside class="menu-drawer ${state.mobileMenuOpen ? "open" : ""}" id="menu-drawer" aria-label="Thanh công cụ đầy đủ">
         <div class="drawer-header">
-          <div style="display:flex;align-items:center;gap:9px;">
-            <div class="brand-mark" style="width:30px;height:30px;">${ICONS.dna}</div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <img src="${BRAND_INFO.logoMarkUrl()}" alt="Logo Sinh học 12" width="34" height="34" />
             <div>
-              <div style="font-weight:700;font-size:0.94rem;">Menu công cụ</div>
-              <div style="font-size:0.72rem;color:var(--text-muted);">Sinh học 12 · Thầy Bạch Anh Tú</div>
+              <div style="font-weight:800;font-size:0.9rem;color:#FFFFFF;letter-spacing:0.03em;">${BRAND_INFO.name}</div>
+              <div style="font-size:0.7rem;color:#35C9B0;">${BRAND_INFO.author}</div>
             </div>
           </div>
-          <button class="btn btn-ghost btn-sm" id="btn-close-menu">Đóng ✕</button>
+          <button class="btn btn-ghost btn-sm drawer-close-btn" id="btn-close-menu">Đóng ✕</button>
         </div>
 
         <div class="drawer-section">
@@ -1120,10 +1222,10 @@ function renderMainShell() {
         <aside class="topics-rail ${state.topicsRailCollapsed ? "collapsed" : ""}" id="topics-rail" aria-label="Danh sách Chủ đề Sinh học 12">
           <div class="topics-rail-header">
             <div class="topics-rail-header-title">
-              <span class="topics-rail-dna-dot" aria-hidden="true">${ICONS.dna}</span>
+              <img src="${BRAND_INFO.logoMarkUrl()}" alt="" class="topics-rail-brand-img" width="30" height="30" />
               <div>
-                <div class="topics-rail-heading">Chủ đề Sinh học 12</div>
-                <div class="topics-rail-sub">${state.topicsList.length} chủ đề · GDPT 2018</div>
+                <div class="topics-rail-heading">THƯ VIỆN CHỦ ĐỀ</div>
+                <div class="topics-rail-sub">${state.topicsList.length} chủ đề · ${BRAND_INFO.curriculumShort}</div>
               </div>
             </div>
             <button type="button" class="rail-collapse-icon-btn" id="btn-collapse-rail" title="Ẩn thanh Chủ đề" aria-label="Ẩn thanh Chủ đề">
@@ -1135,33 +1237,51 @@ function renderMainShell() {
             ${state.topicsList
       .map((t, i) => {
         const num = t.order_index || i + 1;
-        const themeCls = `topic-theme-${((num - 1) % 8) + 1}`;
+        const visMeta = getTopicVisualMeta(t, i);
+        const imgUrl = resolveTopicImageUrl(t, i);
         const shortTitle = (t.title || "").replace(/^Chủ đề\s*\d+[\.\:]?\s*/i, "");
         const isLoadingThis = state.topicLoading && state.loadingTopicId === t.id;
+        const isActiveCard = t.id === state.activeTopicId && isTopicTab;
         return `
-                  <button class="topic-color-card ${themeCls} ${t.id === state.activeTopicId && isTopicTab ? "active" : ""} ${isLoadingThis ? "is-loading" : ""}" data-select-topic="${t.id}">
-                    <span class="topic-color-badge">Chủ đề ${num}${isLoadingThis ? `<span class="topic-card-spinner" aria-hidden="true"></span>` : ""}</span>
-                    <span class="topic-color-title">${escapeHtml(shortTitle || t.title)}</span>
+                  <button class="topic-visual-card ${isActiveCard ? "active" : ""} ${isLoadingThis ? "is-loading" : ""}" data-select-topic="${t.id}">
+                    <span class="topic-vis-thumb" aria-hidden="true">
+                      <img src="${escapeHtml(imgUrl)}" alt="" loading="lazy" />
+                      <span class="topic-vis-num">${num}</span>
+                    </span>
+                    <span class="topic-vis-body">
+                      <span class="topic-vis-kicker">Chủ đề ${num}${isLoadingThis ? `<span class="topic-card-spinner" aria-hidden="true"></span>` : ""}</span>
+                      <span class="topic-vis-title">${escapeHtml(shortTitle || t.title)}</span>
+                      <span class="topic-vis-tag">${escapeHtml(visMeta.tag)}</span>
+                    </span>
                   </button>
                 `;
       })
       .join("")}
 
             <div class="topics-rail-divider">Kỳ thi &amp; Luyện đề</div>
-            <button class="topic-color-card topic-theme-mock ${state.activeTab === "mock_exam" ? "active" : ""}" data-tab="mock_exam">
-              <span class="topic-color-badge">PHÒNG LUYỆN TẬP · 45 PHÚT</span>
-              <span class="topic-color-title">Thi thử Tốt nghiệp THPT</span>
+            <button class="topic-utility-card ${state.activeTab === "mock_exam" ? "active" : ""}" data-tab="mock_exam">
+              <span class="topic-util-ic">${ICONS.award}</span>
+              <span class="topic-vis-body">
+                <span class="topic-vis-kicker">PHÒNG LUYỆN TẬP · 45 PHÚT</span>
+                <span class="topic-vis-title">Thi thử Tốt nghiệp THPT</span>
+              </span>
             </button>
 
             <div class="topics-rail-divider">Vinh danh &amp; Tiến độ</div>
-            <button class="topic-color-card topic-theme-honor ${state.activeTab === "honor_board" ? "active" : ""}" data-tab="honor_board">
-              <span class="topic-color-badge">🏆 XẾP HẠNG · HUY HIỆU</span>
-              <span class="topic-color-title">Bảng Vinh Danh Học Sinh</span>
+            <button class="topic-utility-card ${state.activeTab === "honor_board" ? "active" : ""}" data-tab="honor_board">
+              <span class="topic-util-ic is-gold">${ICONS.trophy}</span>
+              <span class="topic-vis-body">
+                <span class="topic-vis-kicker">XẾP HẠNG · HUY HIỆU</span>
+                <span class="topic-vis-title">Bảng Vinh Danh Học Sinh</span>
+              </span>
             </button>
             ${user.role === "student"
-        ? `<button class="topic-color-card topic-theme-progress ${state.activeTab === "my_progress" ? "active" : ""}" data-tab="my_progress">
-                   <span class="topic-color-badge">📊 3 PHÂN HỆ · BIỂU ĐỒ</span>
-                   <span class="topic-color-title">Tiến độ học tập của tôi</span>
+        ? `<button class="topic-utility-card ${state.activeTab === "my_progress" ? "active" : ""}" data-tab="my_progress">
+                   <span class="topic-util-ic is-mint">${ICONS.barChart}</span>
+                   <span class="topic-vis-body">
+                     <span class="topic-vis-kicker">3 PHÂN HỆ · BIỂU ĐỒ</span>
+                     <span class="topic-vis-title">Tiến độ học tập của tôi</span>
+                   </span>
                  </button>`
         : ""
       }
@@ -1171,8 +1291,8 @@ function renderMainShell() {
             <div class="rail-author-card">
               <span class="rail-author-icon">${ICONS.feather}</span>
               <div class="rail-author-info">
-                <span class="rail-author-label">Tác giả biên soạn</span>
-                <strong class="rail-author-name">Thầy Bạch Anh Tú</strong>
+                <span class="rail-author-label">Phát triển và sở hữu bởi</span>
+                <strong class="rail-author-name">${BRAND_INFO.author}</strong>
               </div>
             </div>
           </div>
@@ -1198,11 +1318,11 @@ function renderMainShell() {
                     ${ICONS.award}<span>${user.role === "teacher" ? "Đề thi thử THPT" : "Thi thử TN THPT"}</span>
                   </button>
                   <button class="center-tab-card ctab-honor ${state.activeTab === "honor_board" ? "active" : ""}" data-tab="honor_board">
-                    ${ICONS.trophy}<span>🏆 Bảng Vinh Danh</span>
+                    ${ICONS.trophy}<span>Bảng Vinh Danh</span>
                   </button>
                   ${user.role === "student"
         ? `<button class="center-tab-card ctab-progress ${state.activeTab === "my_progress" ? "active" : ""}" data-tab="my_progress">
-                       ${ICONS.barChart}<span>📊 Tiến độ của tôi</span>
+                       ${ICONS.barChart}<span>Tiến độ của tôi</span>
                      </button>`
         : ""
       }
@@ -1213,17 +1333,17 @@ function renderMainShell() {
 
           <div class="center-content-wrap" id="tab-view"></div>
 
-          <footer class="bio-workspace-footer" aria-label="Thông tin tác giả và bản quyền">
+          <footer class="bio-workspace-footer" aria-label="Thông tin bản quyền và tác giả">
             <div class="bio-footer-left">
-              <span class="bio-footer-dna">${ICONS.dna}</span>
+              <img src="${BRAND_INFO.logoMarkUrl()}" alt="Logo Sinh học 12" class="bio-footer-logo" width="38" height="38" />
               <div>
-                <div class="bio-footer-title">Hệ thống Giảng dạy &amp; Ôn tập Thông minh — Sinh học 12</div>
-                <div class="bio-footer-sub">Chương trình Giáo dục Phổ thông 2018 · Học tập khoa học &amp; trực quan</div>
+                <div class="bio-footer-title">${BRAND_INFO.copyrightLine1}</div>
+                <div class="bio-footer-sub">${BRAND_INFO.copyrightLine2} · ${BRAND_INFO.curriculum}</div>
               </div>
             </div>
             <div class="bio-footer-author">
               ${ICONS.feather}
-              <span>Tác giả: <strong>Thầy Bạch Anh Tú</strong></span>
+              <span>Sở hữu: <strong>${BRAND_INFO.author}</strong></span>
             </div>
           </footer>
         </section>
@@ -1479,10 +1599,8 @@ function renderDocumentBlocks(blocks, editableEmptyCells = false) {
 }
 
 function renderTopicBannerLayer(topic) {
-  if (topic?.banner_image) {
-    return `<div class="bio-header-banner-layer" aria-hidden="true"><img src="${escapeHtml(withBase(topic.banner_image))}" alt="" loading="lazy" /></div>`;
-  }
-  return ICONS.helixBg;
+  const imgUrl = resolveTopicImageUrl(topic);
+  return `<div class="bio-header-banner-layer" aria-hidden="true"><img src="${escapeHtml(imgUrl)}" alt="" loading="lazy" /></div>`;
 }
 
 // ================== TAB 1: LÝ THUYẾT & THƯ VIỆN VIDEO YOUTUBE ==================
@@ -1507,7 +1625,7 @@ function renderTheoryTab(container) {
   }).length;
 
   container.innerHTML = `
-    <div class="page-header bio-page-header ${topic.banner_image ? "has-banner" : ""}">
+    <div class="page-header bio-page-header has-banner">
       ${renderTopicBannerLayer(topic)}
       <div class="bio-page-header-main">
         <div class="bio-topic-kicker">
@@ -1861,7 +1979,7 @@ function renderKnowledgeTab(container) {
 
   const draw = () => {
     container.innerHTML = `
-      <div class="page-header bio-page-header ${topic.banner_image ? "has-banner" : ""}">
+      <div class="page-header bio-page-header has-banner">
         ${renderTopicBannerLayer(topic)}
         <div class="bio-page-header-main">
           <div class="bio-topic-kicker">

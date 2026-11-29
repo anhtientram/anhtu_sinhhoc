@@ -1,0 +1,83 @@
+/* ==========================================================================
+   DESIGN SYSTEM TOKENS — SINH HỌC 12 · HỆ THỐNG GIẢNG DẠY & ÔN TẬP
+   Phát triển và sở hữu bởi Thầy Bạch Anh Tú
+   Định hướng: Premium Scientific Education · Modern Biology Platform
+   ========================================================================== */
+
+:root {
+  /* 1. BỘ MÀU THƯƠNG HIỆU CHÍNH THỨC */
+  --brand-navy: #0B252B;
+  --brand-navy-elevated: #11343C;
+  --brand-navy-border: rgba(53, 201, 176, 0.22);
+  --brand-teal: #107C78;
+  --brand-teal-hover: #0C6360;
+  --brand-teal-deep: #094D4B;
+  --brand-mint: #35C9B0;
+  --brand-mint-glow: rgba(53, 201, 176, 0.24);
+  --brand-soft-mint: #E5F5F0;
+  --brand-ivory: #F3F8F6;
+  --brand-white: #FFFFFF;
+  --brand-slate: #71858A;
+
+  /* 2. BẢNG MÀU NGỮ NGHĨA (SEMANTIC TOKENS — ÁP DỤNG ĐỒNG BỘ TOÀN HỆ THỐNG) */
+  --bg: var(--brand-ivory);
+  --surface: var(--brand-white);
+  --surface-subtle: #F7FBFA;
+  --surface-tint: var(--brand-soft-mint);
+  --border: #DCEBE6;
+  --border-strong: #C2DAD3;
+
+  --text: #0B252B;
+  --text-secondary: #2B454B;
+  --text-muted: var(--brand-slate);
+
+  --primary: var(--brand-teal);
+  --primary-hover: var(--brand-teal-hover);
+  --primary-soft: var(--brand-soft-mint);
+  --primary-border: #9EE2D5;
+
+  /* Trạng thái hệ thống thống nhất */
+  --green: #15803D;
+  --green-soft: #ECFDF5;
+  --green-border: #86EFAC;
+
+  --amber: #B45309;
+  --amber-soft: #FFFBEB;
+  --amber-border: #FDE68A;
+
+  --red: #B91C1C;
+  --red-soft: #FEF2F2;
+  --red-border: #FCA5A5;
+
+  --info: #0369A1;
+  --info-soft: #F0F9FF;
+  --info-border: #BAE6FD;
+
+  /* 3. TYPOGRAPHY */
+  --font-sans: 'Be Vietnam Pro', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* 4. SPACING & RADII */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+
+  /* 5. ELEVATION / SHADOWS */
+  --shadow-xs: 0 1px 2px rgba(11, 37, 43, 0.05);
+  --shadow-sm: 0 3px 12px rgba(11, 37, 43, 0.06);
+  --shadow-md: 0 10px 28px rgba(11, 37, 43, 0.09);
+  --shadow-lg: 0 20px 48px rgba(11, 37, 43, 0.14);
+
+  /* 6. LAYOUT */
+  --sidebar-w: 288px;
+  --topbar-h: 64px;
+}

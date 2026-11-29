@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Logo Sinh học 12 (Dark Tile)">
+  <defs>
+    <linearGradient id="sh12-tile-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B252B"/>
+      <stop offset="100%" stop-color="#103940"/>
+    </linearGradient>
+    <linearGradient id="sh12-tile-hex" x1="12" y1="10" x2="52" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#35C9B0"/>
+      <stop offset="100%" stop-color="#107C78"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="15" fill="url(#sh12-tile-bg)" stroke="#35C9B0" stroke-opacity="0.32" stroke-width="1.5"/>
+  <path d="M32 10.5L50.5 21.2V42.8L32 53.5L13.5 42.8V21.2L32 10.5Z" stroke="url(#sh12-tile-hex)" stroke-width="2.2" stroke-linejoin="round"/>
+  <line x1="24.5" y1="22.8" x2="39.5" y2="22.8" stroke="#35C9B0" stroke-opacity="0.72" stroke-width="1.8" stroke-linecap="round"/>
+  <line x1="26.5" y1="27.8" x2="37.5" y2="27.8" stroke="#E5F5F0" stroke-opacity="0.6" stroke-width="1.6" stroke-linecap="round"/>
+  <line x1="26.5" y1="36.2" x2="37.5" y2="36.2" stroke="#E5F5F0" stroke-opacity="0.6" stroke-width="1.6" stroke-linecap="round"/>
+  <line x1="24.5" y1="41.2" x2="39.5" y2="41.2" stroke="#35C9B0" stroke-opacity="0.72" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M23.5 18.5C23.5 26 40.5 27 40.5 32C40.5 37 23.5 38 23.5 45.5" stroke="#35C9B0" stroke-width="2.9" stroke-linecap="round"/>
+  <path d="M40.5 18.5C40.5 26 23.5 27 23.5 32C23.5 37 40.5 38 40.5 45.5" stroke="#E5F5F0" stroke-width="2.9" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="2.4" fill="#35C9B0"/>
+</svg>

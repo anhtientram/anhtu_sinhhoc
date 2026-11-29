@@ -5,8 +5,9 @@
 // - 3.3 Trắc nghiệm trả lời ngắn: 0,25 điểm / câu đúng (giá trị số tối đa 4 ký tự: số, dấu âm -, dấu phẩy ,)
 
 import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./api.js";
+import { resolveTopicImageUrl } from "./brand.js?v=20261129-v24";
 import { escapeHtml, formatBioHtml } from "./format.js";
-import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v23";
+import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v24";
 
 const LEVEL_MAP = {
   nhan_biet: { label: "Nhận biết", shortLabel: "Nhận biết", fullLabel: "Nhận biết", cls: "pill-muted" },
@@ -1309,12 +1310,8 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     const lists = activeLists;
 
     container.innerHTML = `
-      <div class="page-header bio-page-header ${topic.banner_image ? "has-banner" : ""}">
-        ${
-          topic.banner_image
-            ? `<div class="bio-header-banner-layer" aria-hidden="true"><img src="${escapeHtml(withBase(topic.banner_image))}" alt="" loading="lazy" /></div>`
-            : ""
-        }
+      <div class="page-header bio-page-header has-banner">
+        <div class="bio-header-banner-layer" aria-hidden="true"><img src="${escapeHtml(resolveTopicImageUrl(topic))}" alt="" loading="lazy" /></div>
         <div class="bio-page-header-main">
           <div class="bio-topic-kicker">
             <span class="bio-kicker-dot"></span>
