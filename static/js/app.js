@@ -23,14 +23,14 @@ import {
   hydrateExerciseState,
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
-} from "./interactive_blocks.js?v=20261129-v21";
-import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v21";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v21";
-import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v21";
-import { mountQuizSection } from "./quiz.js?v=20261129-v21";
-import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261129-v21";
-import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v21";
-import { mountTeacherDashboard } from "./teacher.js?v=20261129-v21";
+} from "./interactive_blocks.js?v=20261129-v22";
+import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v22";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v22";
+import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v22";
+import { mountQuizSection } from "./quiz.js?v=20261129-v22";
+import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261129-v22";
+import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v22";
+import { mountTeacherDashboard } from "./teacher.js?v=20261129-v22";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");

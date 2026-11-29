@@ -7144,3 +7144,213 @@ body.sh12-protected img {
     width: 100%;
   }
 }
+
+/* ================== ANT DESIGN (REACT ANTD) TABLE PAGINATION ================== */
+.antd-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #f1f5f9;
+  font-size: 0.82rem;
+  color: #475569;
+  user-select: none;
+}
+
+.antd-pagination.is-compact {
+  margin-top: 10px;
+  padding-top: 10px;
+  font-size: 0.79rem;
+}
+
+.antd-pg-total {
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.antd-pg-total strong {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.antd-pg-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.antd-pg-list {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+}
+
+.antd-pg-list li {
+  margin: 0;
+  padding: 0;
+}
+
+.antd-pg-btn {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #d9e2ec;
+  background: #ffffff;
+  color: #1e293b;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.antd-pagination.is-compact .antd-pg-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 0.78rem;
+}
+
+.antd-pg-btn:hover:not(:disabled):not(.is-active) {
+  border-color: var(--primary, #0f766e);
+  color: var(--primary, #0f766e);
+  background: #f0fdfa;
+}
+
+.antd-pg-btn.is-active {
+  border-color: var(--primary, #0f766e);
+  color: var(--primary, #0f766e);
+  background: #f0fdfa;
+  font-weight: 700;
+  box-shadow: 0 0 0 1px rgba(15, 118, 110, 0.12);
+}
+
+.antd-pg-btn:disabled {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  color: #cbd5e1;
+  cursor: not-allowed;
+}
+
+.antd-pg-ellipsis {
+  border-color: transparent;
+  background: transparent;
+  color: #94a3b8;
+}
+
+.antd-pg-ellipsis:hover:not(:disabled) {
+  border-color: transparent;
+  background: #f0fdfa;
+  color: var(--primary, #0f766e);
+}
+
+.antd-pg-ellipsis .antd-pg-jump-arrow {
+  display: none;
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+
+.antd-pg-ellipsis:hover .antd-pg-dots {
+  display: none;
+}
+
+.antd-pg-ellipsis:hover .antd-pg-jump-arrow {
+  display: inline;
+}
+
+.antd-pg-sizer {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+}
+
+.antd-pg-size-select {
+  height: 32px;
+  padding: 0 26px 0 10px;
+  border-radius: 6px;
+  border: 1px solid #d9e2ec;
+  background-color: #ffffff;
+  color: #1e293b;
+  font-family: inherit;
+  font-size: 0.81rem;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.antd-pagination.is-compact .antd-pg-size-select {
+  height: 28px;
+  font-size: 0.78rem;
+}
+
+.antd-pg-size-select:hover,
+.antd-pg-size-select:focus {
+  border-color: var(--primary, #0f766e);
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.12);
+}
+
+.antd-pg-jumper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: #64748b;
+  font-size: 0.81rem;
+  white-space: nowrap;
+}
+
+.antd-pg-jump-input {
+  width: 52px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #d9e2ec;
+  background: #ffffff;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 0.81rem;
+  text-align: center;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.antd-pagination.is-compact .antd-pg-jump-input {
+  height: 28px;
+  width: 46px;
+  font-size: 0.78rem;
+}
+
+.antd-pg-jump-input:hover,
+.antd-pg-jump-input:focus {
+  border-color: var(--primary, #0f766e);
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.12);
+}
+
+@media (max-width: 720px) {
+  .antd-pagination {
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .antd-pg-controls {
+    margin-left: 0;
+    width: 100%;
+  }
+  .antd-pg-jumper {
+    display: none;
+  }
+}

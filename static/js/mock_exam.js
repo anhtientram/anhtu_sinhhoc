@@ -10,6 +10,7 @@
 
 import { api, formatDateTimeVN, formatDuration, nowVnIso, VN_TIMEZONE } from "./api.js";
 import { escapeHtml, formatBioHtml } from "./format.js";
+import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v22";
 
 const LETTERS = ["A", "B", "C", "D"];
 
@@ -2372,8 +2373,11 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
   }
 
   // ================== VIEW 5: ATTEMPTS SCOREBOARD (ADMIN / TEACHER) ==================
+  const attemptsPgStore = createPaginationStore({ mock_attempts_scoreboard: { pageSize: 10 } });
+
   function renderAttempts() {
     const ex = st.attemptsExam;
+    const attPage = attemptsPgStore.paginate("mock_attempts_scoreboard", st.attemptsList || [], 10);
     container.innerHTML = `
       <div class="card" style="padding:20px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
@@ -2404,11 +2408,11 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                     </tr>
                   </thead>
                   <tbody>
-                    ${st.attemptsList
+                    ${attPage.items
           .map(
             (a, i) => `
                         <tr>
-                          <td>${i + 1}</td>
+                          <td>${attPage.startIndex + i + 1}</td>
                           <td><strong>${escapeHtml(a.full_name)}</strong> <span style="color:var(--text-muted);font-size:0.78rem;">(@${escapeHtml(a.username)})</span></td>
                           <td>${escapeHtml(a.class_name || "—")}</td>
                           <td style="font-size:0.8rem;">${formatDateTimeVN(a.started_at)}</td>
@@ -2423,12 +2427,21 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                   </tbody>
                 </table>
               </div>
+              ${renderAntdPagination(attPage, { unitLabel: "lượt nộp bài" })}
             `
       }
       </div>
     `;
 
+    bindAntdPaginationEvents(container, attemptsPgStore, (_key, prevScrollY) => {
+      render();
+      if (typeof window !== "undefined") {
+        requestAnimationFrame(() => window.scrollTo(0, prevScrollY));
+      }
+    });
+
     document.getElementById("btn-att-back")?.addEventListener("click", () => {
+      attemptsPgStore.resetPage("mock_attempts_scoreboard");
       st.view = "lobby";
       render();
     });

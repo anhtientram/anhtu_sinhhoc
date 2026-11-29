@@ -7,6 +7,7 @@
 import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./api.js";
 import { slimDocxFile } from "./docx_slim.js";
 import { escapeHtml, formatBioHtml } from "./format.js";
+import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v22";
 import { openTopicPreviewModal } from "./topic_preview.js";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
@@ -237,6 +238,27 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   let studentExcelFilter = "all";
   let studentExcelResult = null;
   let studentExcelLoading = false;
+
+  // Kho lưu trạng thái phân trang chuẩn Ant Design cho toàn bộ bảng Quản trị viên & Giáo viên
+  const pgStore = createPaginationStore({
+    members_all_users: { pageSize: 10 },
+    members_teachers: { pageSize: 10 },
+    members_students: { pageSize: 10 },
+    members_excel_preview: { pageSize: 10 },
+    members_excel_created: { pageSize: 10 },
+    attendance_sessions: { pageSize: 10 },
+    attendance_logins: { pageSize: 10 },
+    scores_students: { pageSize: 10 },
+    scores_attempts: { pageSize: 10 },
+    scores_high_error: { pageSize: 10 },
+    pw_alerts: { pageSize: 10 },
+    content_topics: { pageSize: 10 },
+    word_mixer_preview: { pageSize: 10 },
+    modal_student_exercises: { pageSize: 10 },
+    modal_student_reviews: { pageSize: 10 },
+    modal_student_mock: { pageSize: 10 },
+    modal_attempt_items: { pageSize: 10 },
+  });
 
   // Trạng thái Trộn đề Kiểm tra (Chế độ 1: Từ file Word .docx | Chế độ 2: Từ Ngân hàng Ma trận 3x3)
   let examMixerMode = opts.initialExamMixerMode || "word"; // 'word' | 'matrix'
@@ -588,12 +610,14 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
     });
 
     const tabNames = { theory: "Lý thuyết", knowledge: "Hệ thống kiến thức", review: "Ôn tập", profile: "Hồ sơ" };
+    const sessionsPage = pgStore.paginate("attendance_sessions", sessions, 10);
+    const loginsPage = pgStore.paginate("attendance_logins", loginLogs, 10);
 
     return `
       <div style="display:flex;flex-direction:column;gap:18px;">
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
-            <h3 class="card-title" style="margin:0;">Nhật ký thời gian vào học &amp; rời lớp</h3>
+            <h3 class="card-title" style="margin:0;">Nhật ký thời gian vào học &amp; rời lớp (${sessions.length})</h3>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <select id="att-class-filter" class="form-control form-control-sm" style="width:auto;">
                 <option value="">Tất cả các lớp</option>
@@ -610,8 +634,8 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                 <tr><th>Học sinh</th><th>Lớp</th><th>Vào học</th><th>Rời lớp</th><th>Thời lượng</th><th>Mục gần nhất</th><th>Trạng thái</th></tr>
               </thead>
               <tbody>
-                ${sessions.length
-        ? sessions
+                ${sessionsPage.items.length
+        ? sessionsPage.items
           .map(
             (s) => `
                           <tr>
@@ -631,19 +655,19 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
               </tbody>
             </table>
           </div>
+          ${renderAntdPagination(sessionsPage, { unitLabel: "phiên học" })}
         </div>
 
         <div class="card">
-          <h3 class="card-title">Lịch sử đăng nhập hệ thống của Học sinh (${loginLogs.length} lượt gần nhất)</h3>
+          <h3 class="card-title">Lịch sử đăng nhập hệ thống của Học sinh (${loginLogs.length} lượt)</h3>
           <div class="data-table-wrap">
             <table class="data-table">
               <thead>
                 <tr><th>Họ và tên</th><th>Tên đăng nhập</th><th>Trường</th><th>Lớp</th><th>Số điện thoại</th><th>Thời điểm đăng nhập</th></tr>
               </thead>
               <tbody>
-                ${loginLogs.length
-        ? loginLogs
-          .slice(0, 60)
+                ${loginsPage.items.length
+        ? loginsPage.items
           .map(
             (l) => `
                           <tr>
@@ -662,6 +686,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
               </tbody>
             </table>
           </div>
+          ${renderAntdPagination(loginsPage, { unitLabel: "lượt đăng nhập" })}
         </div>
       </div>
     `;
@@ -826,42 +851,48 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
           }
 
                       ${wordMixer.showPreview
-            ? `
-                            <div class="data-table-wrap" style="margin-top:10px;max-height:360px;overflow-y:auto;">
+            ? (() => {
+              const flatPreviewRows = [
+                ...(wc.mcq || []).map((q, idx) => ({ _kind: "mcq", _idx: idx, q })),
+                ...(wc.true_false || []).map((q, idx) => ({ _kind: "true_false", _idx: idx, q })),
+                ...(wc.short_answer || []).map((q, idx) => ({ _kind: "short_answer", _idx: idx, q })),
+              ];
+              const wxPage = pgStore.paginate("word_mixer_preview", flatPreviewRows, 10);
+              return `
+                            <div class="data-table-wrap" style="margin-top:10px;">
                               <table class="data-table">
                                 <thead>
                                   <tr><th style="width:90px;">Phần / Câu</th><th>Nội dung câu hỏi</th><th style="width:180px;">Đáp án đã nhận diện</th></tr>
                                 </thead>
                                 <tbody>
-                                  ${(wc.mcq || [])
-              .map((q, idx) => {
-                const fixedBadge = (q.fixed_options || []).length
-                  ? `<span class="pill pill-amber" style="margin-left:4px;font-size:0.7rem;">Cố định ${(q.fixed_options || []).map((i) => `#${letters[i]}`).join(",")}</span>`
-                  : "";
-                return `
-                                      <tr>
-                                        <td>
-                                          <strong>${ws.exam_format === "format_1part_mcq" ? `Câu ${idx + 1}` : `Phần I · C${idx + 1}`}</strong>
-                                          ${q.group_tag ? `<br/><small style="color:var(--text-muted);"><code>${escapeHtml(q.group_tag)}</code></small>` : ""}
-                                        </td>
-                                        <td style="font-size:0.82rem;">${formatBioHtml((q.question || "").slice(0, 180))}</td>
-                                        <td>
-                                          ${q.correct_index !== null && q.correct_index !== undefined
-                    ? `<span class="pill pill-green">Đáp án ${letters[q.correct_index] || "?"}</span>`
-                    : `<span class="pill pill-red">Chưa nhận diện</span>`
-                  }${fixedBadge}
-                                        </td>
-                                      </tr>
-                                    `;
-              })
-              .join("")}
-                                  ${(wc.true_false || [])
-              .map((q, idx) => {
-                const stSummary = (q.statements || [])
-                  .map((s) => `${s.fixed ? "#" : ""}${s.key}-${s.answer === true ? "Đ" : s.answer === false ? "S" : "?"}`)
-                  .join(" · ");
-                const allReady = (q.statements || []).every((s) => s.answer !== null && s.answer !== undefined);
-                return `
+                                  ${wxPage.items
+                .map(({ _kind, _idx: idx, q }) => {
+                  if (_kind === "mcq") {
+                    const fixedBadge = (q.fixed_options || []).length
+                      ? `<span class="pill pill-amber" style="margin-left:4px;font-size:0.7rem;">Cố định ${(q.fixed_options || []).map((i) => `#${letters[i]}`).join(",")}</span>`
+                      : "";
+                    return `
+                                        <tr>
+                                          <td>
+                                            <strong>${ws.exam_format === "format_1part_mcq" ? `Câu ${idx + 1}` : `Phần I · C${idx + 1}`}</strong>
+                                            ${q.group_tag ? `<br/><small style="color:var(--text-muted);"><code>${escapeHtml(q.group_tag)}</code></small>` : ""}
+                                          </td>
+                                          <td style="font-size:0.82rem;">${formatBioHtml((q.question || "").slice(0, 180))}</td>
+                                          <td>
+                                            ${q.correct_index !== null && q.correct_index !== undefined
+                        ? `<span class="pill pill-green">Đáp án ${letters[q.correct_index] || "?"}</span>`
+                        : `<span class="pill pill-red">Chưa nhận diện</span>`
+                      }${fixedBadge}
+                                          </td>
+                                        </tr>
+                                      `;
+                  }
+                  if (_kind === "true_false") {
+                    const stSummary = (q.statements || [])
+                      .map((s) => `${s.fixed ? "#" : ""}${s.key}-${s.answer === true ? "Đ" : s.answer === false ? "S" : "?"}`)
+                      .join(" · ");
+                    const allReady = (q.statements || []).every((s) => s.answer !== null && s.answer !== undefined);
+                    return `
                                         <tr>
                                           <td>
                                             <strong>Phần II · C${idx + 1}</strong>
@@ -871,11 +902,8 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                           <td><span class="pill ${allReady ? "pill-green" : "pill-amber"}">${escapeHtml(stSummary)}</span></td>
                                         </tr>
                                       `;
-              })
-              .join("")}
-                                  ${(wc.short_answer || [])
-              .map(
-                (q, idx) => `
+                  }
+                  return `
                                       <tr>
                                         <td>
                                           <strong>Phần III · C${idx + 1}</strong>
@@ -884,18 +912,20 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                         <td style="font-size:0.82rem;">${formatBioHtml((q.question || "").slice(0, 180))}</td>
                                         <td>
                                           ${(q.accepted_answers || []).length
-                    ? `<span class="pill pill-green">A. ${escapeHtml(q.accepted_answers[0])}</span>`
-                    : `<span class="pill pill-red">Chưa nhận diện</span>`
-                  }
+                      ? `<span class="pill pill-green">A. ${escapeHtml(q.accepted_answers[0])}</span>`
+                      : `<span class="pill pill-red">Chưa nhận diện</span>`
+                    }
                                         </td>
                                       </tr>
-                                    `
-              )
-              .join("")}
+                                    `;
+                })
+                .join("")}
                                 </tbody>
                               </table>
                             </div>
-                          `
+                            ${renderAntdPagination(wxPage, { unitLabel: "câu hỏi", compact: true })}
+                          `;
+            })()
             : ""
           }
                     </div>
@@ -1607,14 +1637,16 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                           </tr>
                         </thead>
                         <tbody>
-                          ${topicsList.length
-                  ? topicsList
-                    .map((tp) => {
-                      const isCur = tp.id === activeTopic?.id;
-                      const isEditing = editingTopicId === tp.id;
-                      const isSavingMeta = savingTopicMetaId === tp.id;
-                      const isUploadingBanner = uploadingBannerTopicId === tp.id;
-                      return `
+                          ${(() => {
+                            const topicsPage = pgStore.paginate("content_topics", topicsList, 10);
+                            return topicsPage.items.length
+                              ? topicsPage.items
+                                .map((tp) => {
+                                  const isCur = tp.id === activeTopic?.id;
+                                  const isEditing = editingTopicId === tp.id;
+                                  const isSavingMeta = savingTopicMetaId === tp.id;
+                                  const isUploadingBanner = uploadingBannerTopicId === tp.id;
+                                  return `
                                       <tr>
                                         <td class="rt-nowrap"><span class="rt-num-badge is-teal">Chủ đề ${escapeHtml(String(tp.order_index || ""))}</span></td>
                                         <td class="rt-nowrap">
@@ -1662,13 +1694,14 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                         </td>
                                       </tr>
                                     `;
-                    })
-                    .join("")
-                  : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px;">Chưa có Chủ đề nào.</td></tr>`
-                }
+                                })
+                                .join("")
+                              : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px;">Chưa có Chủ đề nào.</td></tr>`;
+                          })()}
                         </tbody>
                       </table>
                     </div>
+                    ${renderAntdPagination(pgStore.paginate("content_topics", topicsList, 10), { unitLabel: "chủ đề", sizeOptions: [5, 10, 20, 50] })}
                   </div>
                 `;
             })()
@@ -1750,6 +1783,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   }
 
   async function openStudentReportModal(studentId) {
+    pgStore.resetPages(["modal_student_exercises", "modal_student_reviews", "modal_student_mock"]);
     reportModal = { kind: "student", loading: true, error: "", data: null, tab: "theory", studentId };
     render();
     try {
@@ -1762,6 +1796,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   }
 
   async function openAttemptDetailModal(attemptId, prevStudentId = null) {
+    pgStore.resetPage("modal_attempt_items");
     reportModal = { kind: "attempt", loading: true, error: "", data: null, prevStudentId };
     render();
     try {
@@ -1848,6 +1883,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       short_answer: "TL ngắn",
       combined: "Tổng hợp 3 phần",
     };
+
+    const scoreStudentsPage = pgStore.paginate("scores_students", filteredStudents, 10);
+    const scoreAttemptsPage = pgStore.paginate("scores_attempts", filteredAttempts, 10);
+    const scoreHighErrPage = pgStore.paginate("scores_high_error", filteredHighError, 10);
 
     return `
       <div style="display:flex;flex-direction:column;gap:18px;">
@@ -1941,10 +1980,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                 </tr>
               </thead>
               <tbody>
-                ${filteredStudents.length
-        ? filteredStudents
+                ${scoreStudentsPage.items.length
+        ? scoreStudentsPage.items
           .map((s, idx) => {
-            const avColor = s.avatar_color || AVATAR_PALETTE[idx % AVATAR_PALETTE.length];
+            const avColor = s.avatar_color || AVATAR_PALETTE[(scoreStudentsPage.startIndex + idx) % AVATAR_PALETTE.length];
             const exAccStr =
               s.exercise_accuracy_pct !== null && s.exercise_accuracy_pct !== undefined
                 ? `Đúng ${s.exercise_accuracy_pct}%`
@@ -2016,6 +2055,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
               </tbody>
             </table>
           </div>
+          ${renderAntdPagination(scoreStudentsPage, { unitLabel: "học sinh" })}
         </div>
 
         <!-- Bảng 2: Báo cáo chi tiết từng Đợt làm bài tại Hệ thống ôn tập -->
@@ -2043,8 +2083,8 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                 </tr>
               </thead>
               <tbody>
-                ${filteredAttempts.length
-        ? filteredAttempts
+                ${scoreAttemptsPage.items.length
+        ? scoreAttemptsPage.items
           .map((a) => {
             const acc = a.accuracy_pct ?? (a.total_questions > 0 ? Math.round((a.correct_count * 1000) / a.total_questions) / 10 : 0);
             return `
@@ -2090,6 +2130,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
               </tbody>
             </table>
           </div>
+          ${renderAntdPagination(scoreAttemptsPage, { unitLabel: "đợt làm bài" })}
         </div>
 
         <!-- Bảng 3: Thống kê bài học có tỷ lệ trả lời sai cao -->
@@ -2116,8 +2157,8 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                 </tr>
               </thead>
               <tbody>
-                ${filteredHighError.length
-        ? filteredHighError
+                ${scoreHighErrPage.items.length
+        ? scoreHighErrPage.items
           .map((item) => {
             const wCls = item.wrong_pct >= 50 ? "is-red" : item.wrong_pct >= 30 ? "is-amber" : "is-teal";
             return `
@@ -2143,6 +2184,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
               </tbody>
             </table>
           </div>
+          ${renderAntdPagination(scoreHighErrPage, { unitLabel: "bài học" })}
         </div>
       </div>
     `;
@@ -2285,7 +2327,9 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                           </div>
                         `
               : activeTab === "exercises"
-                ? `
+                ? (() => {
+                  const exPage = pgStore.paginate("modal_student_exercises", rep.exercises || [], 10);
+                  return `
                           <div class="data-table-wrap">
                             <table class="data-table">
                               <thead>
@@ -2301,31 +2345,35 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                 </tr>
                               </thead>
                               <tbody>
-                                ${(rep.exercises || []).length
-                  ? rep.exercises
-                    .map(
-                      (ex) => `
-                                          <tr>
-                                            <td><span class="pill ${ex.source_tab === "theory" ? "pill-primary" : "pill-amber"}">${ex.source_tab === "theory" ? "Lý thuyết" : "HTKT"}</span></td>
-                                            <td style="font-size:0.82rem;"><strong>${escapeHtml(ex.lesson_label || ex.topic_id)}</strong></td>
-                                            <td style="font-size:0.82rem;">${escapeHtml(ex.unit_title)}</td>
-                                            <td><strong>${ex.correct_count} / ${ex.total_items}</strong></td>
-                                            <td><span class="pill ${accPillClass(ex.accuracy_pct)}">${ex.accuracy_pct}%</span></td>
-                                            <td>${ex.best_accuracy_pct}%</td>
-                                            <td>${ex.attempt_count}</td>
-                                            <td style="font-size:0.78rem;">${formatDateTimeVN(ex.updated_at)}</td>
-                                          </tr>
-                                        `
-                    )
-                    .join("")
-                  : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:20px;">Học sinh chưa kiểm tra bài tập vận dụng nào trong mục Lý thuyết / Hệ thống kiến thức.</td></tr>`
-                }
+                                ${exPage.items.length
+                    ? exPage.items
+                      .map(
+                        (ex) => `
+                                            <tr>
+                                              <td><span class="pill ${ex.source_tab === "theory" ? "pill-primary" : "pill-amber"}">${ex.source_tab === "theory" ? "Lý thuyết" : "HTKT"}</span></td>
+                                              <td style="font-size:0.82rem;"><strong>${escapeHtml(ex.lesson_label || ex.topic_id)}</strong></td>
+                                              <td style="font-size:0.82rem;">${escapeHtml(ex.unit_title)}</td>
+                                              <td><strong>${ex.correct_count} / ${ex.total_items}</strong></td>
+                                              <td><span class="pill ${accPillClass(ex.accuracy_pct)}">${ex.accuracy_pct}%</span></td>
+                                              <td>${ex.best_accuracy_pct}%</td>
+                                              <td>${ex.attempt_count}</td>
+                                              <td style="font-size:0.78rem;">${formatDateTimeVN(ex.updated_at)}</td>
+                                            </tr>
+                                          `
+                      )
+                      .join("")
+                    : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:20px;">Học sinh chưa kiểm tra bài tập vận dụng nào trong mục Lý thuyết / Hệ thống kiến thức.</td></tr>`
+                  }
                               </tbody>
                             </table>
                           </div>
-                        `
+                          ${renderAntdPagination(exPage, { unitLabel: "bài tập", compact: true })}
+                        `;
+                })()
                 : activeTab === "reviews"
-                  ? `
+                  ? (() => {
+                    const revPage = pgStore.paginate("modal_student_reviews", rep.review_rounds || [], 10);
+                    return `
                           <div class="data-table-wrap">
                             <table class="data-table">
                               <thead>
@@ -2342,73 +2390,79 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                 </tr>
                               </thead>
                               <tbody>
-                                ${(rep.review_rounds || []).length
-                    ? rep.review_rounds
-                      .map(
-                        (rd) => `
-                                          <tr>
-                                            <td><span class="pill pill-primary">Đợt #${rd.round_number}</span></td>
-                                            <td>
-                                              <div style="font-weight:600;font-size:0.82rem;">${escapeHtml(rd.topic_title)}</div>
-                                              <small style="color:var(--primary);">${escapeHtml(rd.lesson_filter_label)}</small>
-                                            </td>
-                                            <td style="font-size:0.8rem;">${typeLabel[rd.quiz_type] || escapeHtml(rd.quiz_type)}</td>
-                                            <td><strong>${rd.correct_count} / ${rd.total_questions}</strong></td>
-                                            <td><span class="pill ${accPillClass(rd.accuracy_pct)}">${rd.accuracy_pct}%</span></td>
-                                            <td><strong>${rd.score} / ${rd.max_score}</strong></td>
-                                            <td style="font-size:0.76rem;">
-                                              ${(rd.by_lesson || []).length
-                            ? rd.by_lesson
-                              .map(
-                                (bl) =>
-                                  `<span class="pill pill-muted" style="margin:2px;font-size:0.72rem;">${escapeHtml(bl.lesson)}: ${bl.correct}/${bl.total} (${bl.accuracy_pct}%)</span>`
-                              )
-                              .join("")
-                            : "—"
-                          }
-                                            </td>
-                                            <td style="font-size:0.78rem;">${formatDateTimeVN(rd.submitted_at)}</td>
-                                            <td>
-                                              <button type="button" class="btn btn-secondary btn-sm" data-open-attempt-detail="${rd.id}" data-from-student="${st.id}">🔍 Xem câu</button>
-                                            </td>
-                                          </tr>
-                                        `
-                      )
-                      .join("")
-                    : `<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:20px;">Học sinh chưa có đợt làm bài nào tại Hệ thống ôn tập.</td></tr>`
-                  }
+                                ${revPage.items.length
+                      ? revPage.items
+                        .map(
+                          (rd) => `
+                                            <tr>
+                                              <td><span class="pill pill-primary">Đợt #${rd.round_number}</span></td>
+                                              <td>
+                                                <div style="font-weight:600;font-size:0.82rem;">${escapeHtml(rd.topic_title)}</div>
+                                                <small style="color:var(--primary);">${escapeHtml(rd.lesson_filter_label)}</small>
+                                              </td>
+                                              <td style="font-size:0.8rem;">${typeLabel[rd.quiz_type] || escapeHtml(rd.quiz_type)}</td>
+                                              <td><strong>${rd.correct_count} / ${rd.total_questions}</strong></td>
+                                              <td><span class="pill ${accPillClass(rd.accuracy_pct)}">${rd.accuracy_pct}%</span></td>
+                                              <td><strong>${rd.score} / ${rd.max_score}</strong></td>
+                                              <td style="font-size:0.76rem;">
+                                                ${(rd.by_lesson || []).length
+                              ? rd.by_lesson
+                                .map(
+                                  (bl) =>
+                                    `<span class="pill pill-muted" style="margin:2px;font-size:0.72rem;">${escapeHtml(bl.lesson)}: ${bl.correct}/${bl.total} (${bl.accuracy_pct}%)</span>`
+                                )
+                                .join("")
+                              : "—"
+                            }
+                                              </td>
+                                              <td style="font-size:0.78rem;">${formatDateTimeVN(rd.submitted_at)}</td>
+                                              <td>
+                                                <button type="button" class="btn btn-secondary btn-sm" data-open-attempt-detail="${rd.id}" data-from-student="${st.id}">🔍 Xem câu</button>
+                                              </td>
+                                            </tr>
+                                          `
+                        )
+                        .join("")
+                      : `<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:20px;">Học sinh chưa có đợt làm bài nào tại Hệ thống ôn tập.</td></tr>`
+                    }
                               </tbody>
                             </table>
                           </div>
-                        `
-                  : `
+                          ${renderAntdPagination(revPage, { unitLabel: "đợt ôn tập", compact: true })}
+                        `;
+                  })()
+                  : (() => {
+                    const mockPage = pgStore.paginate("modal_student_mock", rep.mock_attempts || [], 10);
+                    return `
                           <div class="data-table-wrap">
                             <table class="data-table">
                               <thead>
                                 <tr><th>Đề thi</th><th>Điểm tổng</th><th>Phần I / II / III</th><th>Đúng / Tổng</th><th>Thời gian</th><th>Nộp lúc</th></tr>
                               </thead>
                               <tbody>
-                                ${(rep.mock_attempts || []).length
-                    ? rep.mock_attempts
-                      .map(
-                        (ma) => `
-                                          <tr>
-                                            <td><strong>Đề ${ma.order_number}: ${escapeHtml(ma.exam_title)}</strong></td>
-                                            <td><span class="pill pill-primary">${ma.score} / ${ma.max_score}</span></td>
-                                            <td>${ma.part1_score} · ${ma.part2_score} · ${ma.part3_score}</td>
-                                            <td>${ma.correct_count} / ${ma.total_questions}</td>
-                                            <td>${formatDuration(ma.duration_seconds)}</td>
-                                            <td>${formatDateTimeVN(ma.submitted_at)}</td>
-                                          </tr>
-                                        `
-                      )
-                      .join("")
-                    : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px;">Học sinh chưa có lượt thi thử THPT nào.</td></tr>`
-                  }
+                                ${mockPage.items.length
+                      ? mockPage.items
+                        .map(
+                          (ma) => `
+                                            <tr>
+                                              <td><strong>Đề ${ma.order_number}: ${escapeHtml(ma.exam_title)}</strong></td>
+                                              <td><span class="pill pill-primary">${ma.score} / ${ma.max_score}</span></td>
+                                              <td>${ma.part1_score} · ${ma.part2_score} · ${ma.part3_score}</td>
+                                              <td>${ma.correct_count} / ${ma.total_questions}</td>
+                                              <td>${formatDuration(ma.duration_seconds)}</td>
+                                              <td>${formatDateTimeVN(ma.submitted_at)}</td>
+                                            </tr>
+                                          `
+                        )
+                        .join("")
+                      : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px;">Học sinh chưa có lượt thi thử THPT nào.</td></tr>`
+                    }
                               </tbody>
                             </table>
                           </div>
-                        `
+                          ${renderAntdPagination(mockPage, { unitLabel: "lượt thi thử", compact: true })}
+                        `;
+                  })()
             }
                   `
         }
@@ -2484,7 +2538,9 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
           }
 
                   ${items.length
-            ? `
+            ? (() => {
+              const attItemsPage = pgStore.paginate("modal_attempt_items", items, 10);
+              return `
                         <div class="data-table-wrap">
                           <table class="data-table">
                             <thead>
@@ -2497,10 +2553,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                               </tr>
                             </thead>
                             <tbody>
-                              ${items
-              .map((it) => {
-                const partTag = it.part === "mcq" ? "TN" : it.part === "true_false" ? "Đ/S" : "TLN";
-                return `
+                              ${attItemsPage.items
+                .map((it) => {
+                  const partTag = it.part === "mcq" ? "TN" : it.part === "true_false" ? "Đ/S" : "TLN";
+                  return `
                                     <tr style="background:${it.is_correct ? "rgba(22,163,74,0.04)" : "rgba(220,38,38,0.04)"};">
                                       <td>
                                         <strong>${partTag} ${it.num}</strong><br/>
@@ -2509,18 +2565,18 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                       <td style="font-size:0.82rem;line-height:1.45;">
                                         ${formatBioHtml(it.question || "")}
                                         ${Array.isArray(it.statements) && it.statements.length
-                    ? `<div style="margin-top:6px;display:flex;flex-direction:column;gap:3px;">
+                      ? `<div style="margin-top:6px;display:flex;flex-direction:column;gap:3px;">
                                                 ${it.statements
-                      .map(
-                        (st) =>
-                          `<div style="font-size:0.78rem;color:${st.is_correct ? "#15803d" : "#b91c1c"};">
+                        .map(
+                          (st) =>
+                            `<div style="font-size:0.78rem;color:${st.is_correct ? "#15803d" : "#b91c1c"};">
                                                          <strong>${escapeHtml(st.key)})</strong> ${formatBioHtml(st.text)} — HS: <strong>${escapeHtml(st.user)}</strong> · ĐA: <strong>${escapeHtml(st.correct)}</strong>
                                                        </div>`
-                      )
-                      .join("")}
+                        )
+                        .join("")}
                                                </div>`
-                    : ""
-                  }
+                      : ""
+                    }
                                       </td>
                                       <td style="font-size:0.82rem;font-weight:600;color:${it.is_correct ? "#15803d" : "#b91c1c"};">${formatBioHtml(it.user_answer || "Bỏ trống")}</td>
                                       <td style="font-size:0.82rem;color:#0f766e;font-weight:600;">${formatBioHtml(it.correct_answer || "")}</td>
@@ -2532,12 +2588,14 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                       </td>
                                     </tr>
                                   `;
-              })
-              .join("")}
+                })
+                .join("")}
                             </tbody>
                           </table>
                         </div>
-                      `
+                        ${renderAntdPagination(attItemsPage, { unitLabel: "câu hỏi", compact: true })}
+                      `;
+            })()
             : `<div class="card" style="background:var(--surface-tint);font-size:0.85rem;color:var(--text-secondary);">Đợt làm bài này được nộp trước đợt nâng cấp ghi chi tiết từng câu, nên chỉ có thống kê tổng hợp điểm và tỉ lệ đúng (${att.correct_count}/${att.total_questions} — ${att.accuracy_pct}%). Các đợt mới nộp từ bây giờ sẽ hiển thị đầy đủ đối chiếu từng câu.</div>`
           }
                 `
@@ -2608,6 +2666,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       if (r === "teacher") return `<span class="rt-num-badge is-teal">TEACHER · Giáo viên</span>`;
       return `<span class="rt-num-badge is-slate">STUDENT · Học sinh</span>`;
     };
+
+    const allUsersPage = pgStore.paginate("members_all_users", filteredAllUsers, 10);
+    const teachersPage = pgStore.paginate("members_teachers", teachers, 10);
+    const studentsPage = pgStore.paginate("members_students", filteredStudents, 10);
 
     return `
       <div style="display:flex;flex-direction:column;gap:18px;">
@@ -2682,7 +2744,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                     </select>
                   </div>
                 </div>
-                <div class="rt-table-wrap" style="max-height:360px;overflow-y:auto;">
+                <div class="rt-table-wrap">
                   <table class="rt-table">
                     <thead>
                       <tr>
@@ -2694,10 +2756,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                       </tr>
                     </thead>
                     <tbody>
-                      ${filteredAllUsers.length
-          ? filteredAllUsers
+                      ${allUsersPage.items.length
+          ? allUsersPage.items
             .map((u, idx) => {
-              const avColor = u.avatar_color || AVATAR_PALETTE[idx % AVATAR_PALETTE.length];
+              const avColor = u.avatar_color || AVATAR_PALETTE[(allUsersPage.startIndex + idx) % AVATAR_PALETTE.length];
               return `
                               <tr style="${u.is_locked ? "opacity:0.72;background:#fef2f2;" : ""}">
                                 <td>
@@ -2736,6 +2798,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                     </tbody>
                   </table>
                 </div>
+                ${renderAntdPagination(allUsersPage, { unitLabel: "tài khoản" })}
               </div>
 
               <!-- CHỈ QUẢN TRỊ VIÊN: RESET MẬT KHẨU NHANH VỀ MẶC ĐỊNH 123456@ -->
@@ -2804,10 +2867,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                       </tr>
                     </thead>
                     <tbody>
-                      ${teachers.length
-          ? teachers
+                      ${teachersPage.items.length
+          ? teachersPage.items
             .map((t, idx) => {
-              const avColor = t.avatar_color || AVATAR_PALETTE[(idx + 1) % AVATAR_PALETTE.length];
+              const avColor = t.avatar_color || AVATAR_PALETTE[(teachersPage.startIndex + idx + 1) % AVATAR_PALETTE.length];
               return `
                                 <tr>
                                   <td>
@@ -2839,6 +2902,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                     </tbody>
                   </table>
                 </div>
+                ${renderAntdPagination(teachersPage, { unitLabel: "giáo viên" })}
               </div>
             `
         : ""
@@ -2963,7 +3027,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
             }
                   </div>
 
-                  <div class="rt-table-wrap" style="max-height:300px;overflow-y:auto;margin-bottom:12px;">
+                  ${(() => {
+                    const pvPage = pgStore.paginate("members_excel_preview", pvItems, 10);
+                    return `
+                  <div class="rt-table-wrap" style="margin-bottom:8px;">
                     <table class="rt-table">
                       <thead>
                         <tr>
@@ -2975,41 +3042,46 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                         </tr>
                       </thead>
                       <tbody>
-                        ${pvItems.slice(0, 250).map((it) => {
-              const meta = statusMeta[it.status] || statusMeta.invalid;
-              const isConf = it.status === "conflict_school";
-              const isChecked = studentExcelConfirmConflicts.has(String(it.username).toLowerCase());
-              return `
+                        ${pvPage.items.length
+                      ? pvPage.items.map((it) => {
+                        const meta = statusMeta[it.status] || statusMeta.invalid;
+                        const isConf = it.status === "conflict_school";
+                        const isChecked = studentExcelConfirmConflicts.has(String(it.username).toLowerCase());
+                        return `
                             <tr style="${isConf ? "background:#fffbeb;" : it.status === "invalid" ? "background:#fef2f2;" : ""}">
                               <td class="rt-nowrap"><strong>${escapeHtml(it.username)}</strong>${it.class_name ? `<div class="rt-sub">${escapeHtml(it.class_name)}</div>` : ""}</td>
                               <td>${escapeHtml(it.full_name)}</td>
                               <td class="rt-nowrap"><code>${escapeHtml(it.password)}</code></td>
                               <td>
                                 ${isConf
-                  ? `<div><span style="text-decoration:line-through;color:var(--text-muted);">${escapeHtml(it.current_school)}</span> → <strong style="color:#b45309;">${escapeHtml(it.excel_school)}</strong></div>`
-                  : it.school_name
-                  ? `<strong>${escapeHtml(it.school_name)}</strong>`
-                  : `<span style="color:var(--text-muted);">— (để trống)</span>`
-                }
+                            ? `<div><span style="text-decoration:line-through;color:var(--text-muted);">${escapeHtml(it.current_school)}</span> → <strong style="color:#b45309;">${escapeHtml(it.excel_school)}</strong></div>`
+                            : it.school_name
+                            ? `<strong>${escapeHtml(it.school_name)}</strong>`
+                            : `<span style="color:var(--text-muted);">— (để trống)</span>`
+                          }
                                 ${it.warning ? `<div style="font-size:0.74rem;color:#b45309;">⚠️ ${escapeHtml(it.warning)}</div>` : ""}
                               </td>
                               <td>
                                 <span class="rt-num-badge ${meta.cls}">${escapeHtml(it.status_label || meta.lbl)}</span>
                                 ${isConf && pv.can_confirm_conflicts
-                  ? `<label style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:0.75rem;color:#92400e;cursor:pointer;">
+                            ? `<label style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:0.75rem;color:#92400e;cursor:pointer;">
                                        <input type="checkbox" data-confirm-conflict="${escapeHtml(it.username)}" ${isChecked ? "checked" : ""} />
                                        Xác nhận đổi sang trường mới
                                      </label>`
-                  : `<div class="rt-sub">${escapeHtml(it.note || "")}</div>`
-                }
+                            : `<div class="rt-sub">${escapeHtml(it.note || "")}</div>`
+                          }
                               </td>
                             </tr>
                           `;
-            }).join("")}
-                        ${pvItems.length > 250 ? `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);font-size:0.8rem;">Đang hiển thị 250/${pvItems.length} dòng đầu tiên (khi xác nhận sẽ xử lý đầy đủ toàn bộ ${pvItems.length} dòng).</td></tr>` : ""}
+                      }).join("")
+                      : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:18px;">Không có dòng nào ở bộ lọc này.</td></tr>`
+                    }
                       </tbody>
                     </table>
                   </div>
+                  ${renderAntdPagination(pvPage, { unitLabel: "dòng", compact: true })}
+                    `;
+                  })()}
 
                   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:flex-end;">
                     ${canApplyUpdate && !canApplyCreate
@@ -3052,16 +3124,18 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                   <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-import-res" style="padding:2px 8px;font-size:0.74rem;">Ẩn kết quả</button>
                 </div>
                 ${(studentExcelResult.created_students || []).length
-          ? `
-                      <div class="rt-table-wrap" style="max-height:220px;overflow-y:auto;margin-top:8px;">
+          ? (() => {
+            const createdPage = pgStore.paginate("members_excel_created", studentExcelResult.created_students || [], 10);
+            return `
+                      <div class="rt-table-wrap" style="margin-top:8px;">
                         <table class="rt-table">
                           <thead>
                             <tr><th>ID (SBD)</th><th>Họ và Tên</th><th>Lớp tự động</th><th>Trường</th><th>Mật khẩu mặc định</th></tr>
                           </thead>
                           <tbody>
-                            ${studentExcelResult.created_students
-            .map(
-              (cs) => `
+                            ${createdPage.items
+              .map(
+                (cs) => `
                                 <tr>
                                   <td><strong>${escapeHtml(cs.username)}</strong></td>
                                   <td>${escapeHtml(cs.full_name)}</td>
@@ -3070,12 +3144,14 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                   <td><code>${escapeHtml(cs.password)}</code></td>
                                 </tr>
                               `
-            )
-            .join("")}
+              )
+              .join("")}
                           </tbody>
                         </table>
                       </div>
-                    `
+                      ${renderAntdPagination(createdPage, { unitLabel: "học sinh", compact: true })}
+                    `;
+          })()
           : ""
         }
                 ${(studentExcelResult.updated_schools || []).length
@@ -3154,10 +3230,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                 </tr>
               </thead>
               <tbody>
-                ${filteredStudents.length
-        ? filteredStudents
+                ${studentsPage.items.length
+        ? studentsPage.items
           .map((s, idx) => {
-            const avColor = s.avatar_color || AVATAR_PALETTE[idx % AVATAR_PALETTE.length];
+            const avColor = s.avatar_color || AVATAR_PALETTE[(studentsPage.startIndex + idx) % AVATAR_PALETTE.length];
             const lastLoginFull = formatDateTimeVN(s.last_login);
             return `
                           <tr>
@@ -3209,6 +3285,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
               </tbody>
             </table>
           </div>
+          ${renderAntdPagination(studentsPage, { unitLabel: "học sinh" })}
         </div>
       </div>
     `;
@@ -3218,6 +3295,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   function renderPasswordAlertsView() {
     const logs = overview.password_change_logs || [];
     const unreadCount = overview.stats?.unread_password_changes || 0;
+    const logsPage = pgStore.paginate("pw_alerts", logs, 10);
     const reasonText = {
       first_login_setup: "Kích hoạt & đổi mật khẩu lần đầu",
       profile_change: "Đổi mật khẩu trong Hồ sơ",
@@ -3258,10 +3336,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
               </tr>
             </thead>
             <tbody>
-              ${logs.length
-        ? logs
+              ${logsPage.items.length
+        ? logsPage.items
           .map((l, idx) => {
-            const avColor = AVATAR_PALETTE[(idx + (l.role === "teacher" ? 1 : 0)) % AVATAR_PALETTE.length];
+            const avColor = AVATAR_PALETTE[(logsPage.startIndex + idx + (l.role === "teacher" ? 1 : 0)) % AVATAR_PALETTE.length];
             const rMeta = reasonMeta[l.reason] || { label: l.reason || "Cập nhật MK", cls: "is-slate" };
             const fullTime = formatDateTimeVN(l.changed_at);
             return `
@@ -3310,6 +3388,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
             </tbody>
           </table>
         </div>
+        ${renderAntdPagination(logsPage, { unitLabel: "thông báo" })}
       </div>
     `;
   }
@@ -3438,6 +3517,14 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   }
 
   function bindSubviewEvents() {
+    // Gắn sự kiện phân trang chuẩn Ant Design cho toàn bộ các bảng đang hiển thị (kể cả trong Modal)
+    bindAntdPaginationEvents(container, pgStore, (_key, prevScrollY) => {
+      render();
+      if (typeof window !== "undefined") {
+        requestAnimationFrame(() => window.scrollTo(0, prevScrollY));
+      }
+    });
+
     // ---- MEMBERS & PASSWORD ALERTS EVENTS ----
     if (subtab === "members") {
       container.querySelector("#admin-create-user-form")?.addEventListener("submit", async (e) => {
@@ -3461,6 +3548,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
 
       container.querySelector("#admin-role-filter")?.addEventListener("change", (e) => {
         memberRoleFilter = e.target.value;
+        pgStore.resetPage("members_all_users");
         render();
       });
 
@@ -3546,23 +3634,27 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
 
       container.querySelector("#members-school-filter")?.addEventListener("change", (e) => {
         memberSchoolFilter = e.target.value;
+        pgStore.resetPage("members_students");
         render();
       });
 
       container.querySelectorAll("[data-pick-school-pill]").forEach((btn) => {
         btn.addEventListener("click", () => {
           memberSchoolFilter = btn.dataset.pickSchoolPill || "";
+          pgStore.resetPage("members_students");
           render();
         });
       });
 
       container.querySelector("#members-class-filter")?.addEventListener("change", (e) => {
         memberClassFilter = e.target.value;
+        pgStore.resetPage("members_students");
         render();
       });
 
       container.querySelector("#members-search")?.addEventListener("input", (e) => {
         memberSearchFilter = e.target.value;
+        pgStore.resetPages(["members_students", "members_all_users"]);
         render();
         const el = container.querySelector("#members-search");
         if (el) {
@@ -3728,6 +3820,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       container.querySelectorAll("[data-pv-filter]").forEach((btn) => {
         btn.addEventListener("click", () => {
           studentExcelFilter = btn.dataset.pvFilter || "all";
+          pgStore.resetPage("members_excel_preview");
           render();
         });
       });
@@ -3795,23 +3888,28 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
 
     container.querySelector("#att-class-filter")?.addEventListener("change", (e) => {
       classFilter = e.target.value;
+      pgStore.resetPages(["attendance_sessions", "attendance_logins", "scores_students", "scores_attempts"]);
       render();
     });
     container.querySelector("#rep-topic-filter")?.addEventListener("change", (e) => {
       reportTopicFilter = e.target.value;
       reportLessonFilter = "";
+      pgStore.resetPages(["scores_attempts", "scores_high_error"]);
       render();
     });
     container.querySelector("#rep-lesson-filter")?.addEventListener("change", (e) => {
       reportLessonFilter = e.target.value;
+      pgStore.resetPages(["scores_attempts", "scores_high_error"]);
       render();
     });
     container.querySelector("#rep-incomplete-only")?.addEventListener("change", (e) => {
       reportIncompleteOnly = Boolean(e.target.checked);
+      pgStore.resetPage("scores_students");
       render();
     });
     container.querySelector("#rep-student-search")?.addEventListener("input", (e) => {
       reportStudentFilter = e.target.value;
+      pgStore.resetPages(["scores_students", "scores_attempts"]);
       render();
       const el = container.querySelector("#rep-student-search");
       if (el) {
@@ -3821,6 +3919,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
     });
     container.querySelector("#att-search")?.addEventListener("input", (e) => {
       searchFilter = e.target.value;
+      pgStore.resetPages(["attendance_sessions", "attendance_logins"]);
       render();
       const el = container.querySelector("#att-search");
       if (el) {
