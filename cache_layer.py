@@ -314,10 +314,12 @@ class HybridCache:
         keys = ["topics:list", "admin:exam_pool"]
         if topic_id:
             keys.append(f"topic:{topic_id}")
+            keys.append(f"topic_student:{topic_id}")
             self.invalidate_keys(*keys)
         else:
             self.invalidate_keys(*keys)
             self.invalidate_prefix("topic:")
+            self.invalidate_prefix("topic_student:")
 
     def clear_all(self):
         with self._lock:

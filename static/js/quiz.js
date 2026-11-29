@@ -6,13 +6,26 @@
 
 import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./api.js";
 import { escapeHtml, formatBioHtml } from "./format.js";
-import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v20";
+import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v21";
 
 const LEVEL_MAP = {
-  nhan_biet: { label: "Nhận biết", cls: "pill-muted" },
-  thong_hieu: { label: "Hiểu", cls: "pill-primary" },
-  van_dung: { label: "Vận dụng", cls: "pill-amber" },
+  nhan_biet: { label: "Nhận biết", shortLabel: "Nhận biết", fullLabel: "Nhận biết", cls: "pill-muted" },
+  thong_hieu: { label: "Hiểu", shortLabel: "Hiểu", fullLabel: "Thông hiểu", cls: "pill-primary" },
+  van_dung: { label: "Vận dụng", shortLabel: "Vận dụng", fullLabel: "Vận dụng", cls: "pill-amber" },
 };
+
+const LEVEL_ORDER = [
+  { key: "nhan_biet", label: "Nhận biết", title: "Nhận biết", tone: "is-nb" },
+  { key: "thong_hieu", label: "Hiểu", title: "Thông hiểu", tone: "is-th" },
+  { key: "van_dung", label: "Vận dụng", title: "Vận dụng", tone: "is-vd" },
+];
+
+function normalizeLevelCode(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "nhan_biet" || s === "nb") return "nhan_biet";
+  if (s === "van_dung" || s === "vd") return "van_dung";
+  return "thong_hieu";
+}
 
 function sanitizeShortAnswerInput(raw) {
   let s = String(raw || "").replace(/\./g, ",").replace(/[^0-9,\-]/g, "");
@@ -124,19 +137,21 @@ function renderQuestionMedia(q) {
 export function mountQuizSection(container, topic, user, showToast, opts = {}) {
   const canEditKeys = Boolean(opts.canEditKeys);
   const teacherBankOnly = Boolean(opts.teacherBankOnly);
+  const showAdminKeys = canEditKeys && topic.can_view_review_keys !== false;
   const onTopicUpdated = opts.onTopicUpdated || (() => { });
   const review = topic.review || { mcq: [], true_false: [], short_answer: [] };
   const lessons = topic.lessons || [];
 
   let activeMode = "mcq";
   let lessonFilter = "all";
-  let batchLimit = teacherBankOnly ? 50 : 20;
+  let levelFilter = "all";
+  let batchLimit = canEditKeys ? 50 : 20;
   let answers = { mcq: {}, true_false: {}, short_answer: {} };
   let submitted = false;
   let resultSummary = null;
   let startTime = Date.now();
   let recentAttempts = [];
-  let keyEditMode = teacherBankOnly;
+  let keyEditMode = false;
   let shuffleCount = 0;
   let submittingQuiz = false;
   let currentSubmissionUid = `qsub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -150,10 +165,36 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       : (list || []).filter((q) => q.lesson_id === lessonFilter || q.lesson === lessonFilter);
   }
 
+  function filterByLessonAndLevel(list) {
+    const byLesson = filterByLesson(list);
+    if (levelFilter === "all") return byLesson;
+    return byLesson.filter((q) => normalizeLevelCode(q.cognitive_level) === levelFilter);
+  }
+
+  function computeLevelStatsForActiveMode() {
+    let pool = [];
+    if (activeMode === "mcq") pool = filterByLesson(review.mcq);
+    else if (activeMode === "true_false") pool = filterByLesson(review.true_false);
+    else if (activeMode === "short_answer") pool = filterByLesson(review.short_answer);
+    else {
+      pool = [
+        ...filterByLesson(review.mcq),
+        ...filterByLesson(review.true_false),
+        ...filterByLesson(review.short_answer),
+      ];
+    }
+    const counts = { nhan_biet: 0, thong_hieu: 0, van_dung: 0, total: pool.length };
+    pool.forEach((q) => {
+      const lv = normalizeLevelCode(q.cognitive_level);
+      counts[lv] = (counts[lv] || 0) + 1;
+    });
+    return counts;
+  }
+
   function buildActiveLists(shouldShuffle = false) {
-    let mcqPool = filterByLesson(review.mcq);
-    let tfPool = filterByLesson(review.true_false);
-    let saPool = filterByLesson(review.short_answer);
+    let mcqPool = filterByLessonAndLevel(review.mcq);
+    let tfPool = filterByLessonAndLevel(review.true_false);
+    let saPool = filterByLessonAndLevel(review.short_answer);
 
     if (shouldShuffle) {
       mcqPool = fisherYatesShuffle(mcqPool);
@@ -166,14 +207,14 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       const tfPick = batchLimit > 0 ? tfPool.slice(0, 4) : tfPool;
       const saPick = batchLimit > 0 ? saPool.slice(0, 6) : saPool;
       activeLists = {
-        mcq: mcqPick.map((q) => prepareMcqForDisplay(q, shouldShuffle && !keyEditMode)),
+        mcq: mcqPick.map((q) => prepareMcqForDisplay(q, shouldShuffle && !canEditKeys)),
         true_false: tfPick,
         short_answer: saPick,
       };
     } else {
       const lim = (arr) => (batchLimit > 0 ? arr.slice(0, batchLimit) : arr);
       activeLists = {
-        mcq: activeMode === "mcq" ? lim(mcqPool).map((q) => prepareMcqForDisplay(q, shouldShuffle && !keyEditMode)) : [],
+        mcq: activeMode === "mcq" ? lim(mcqPool).map((q) => prepareMcqForDisplay(q, shouldShuffle && !canEditKeys)) : [],
         true_false: activeMode === "true_false" ? lim(tfPool) : [],
         short_answer: activeMode === "short_answer" ? lim(saPool) : [],
       };
@@ -226,7 +267,9 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     if (updatedQ && Array.isArray(review[kind])) {
       const idxInRev = review[kind].findIndex((x) => String(x.id) === String(qId));
       if (idxInRev >= 0) review[kind][idxInRev] = updatedQ;
-      if (Array.isArray(activeLists[kind])) {
+      if (levelFilter !== "all") {
+        buildActiveLists(false);
+      } else if (Array.isArray(activeLists[kind])) {
         const idxInAct = activeLists[kind].findIndex((x) => String(x.id) === String(qId));
         if (idxInAct >= 0) {
           activeLists[kind][idxInAct] = kind === "mcq" ? prepareMcqForDisplay(updatedQ, false) : updatedQ;
@@ -925,21 +968,71 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
   }
 
   function renderLevelBadge(q) {
-    const lv = LEVEL_MAP[q.cognitive_level] || LEVEL_MAP.thong_hieu;
+    const lv = LEVEL_MAP[normalizeLevelCode(q.cognitive_level)] || LEVEL_MAP.thong_hieu;
     return `<span class="pill ${lv.cls}">${lv.label}</span>`;
   }
 
-  function renderLevelEditor(kind, q) {
-    const cur = q.cognitive_level || "thong_hieu";
+  function renderAdminLevelToolbar(kind, q, extraHtml = "") {
+    if (!canEditKeys) {
+      return `
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          ${renderLevelBadge(q)}
+          ${extraHtml}
+        </div>
+      `;
+    }
+    const cur = normalizeLevelCode(q.cognitive_level);
+    const editTitle =
+      kind === "true_false"
+        ? "Sửa lệnh hỏi, các phát biểu & đáp án Đúng/Sai"
+        : kind === "short_answer"
+        ? "Sửa lệnh hỏi & đáp án Trả lời ngắn"
+        : "Sửa lệnh hỏi, các phương án & đáp án";
     return `
-      <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;">
-        <small style="color:var(--amber);font-weight:600;">Mức độ:</small>
-        <select class="form-control form-control-sm" style="width:auto;" data-set-level-kind="${kind}" data-set-level-id="${q.id}">
-          <option value="nhan_biet" ${cur === "nhan_biet" ? "selected" : ""}>Nhận biết</option>
-          <option value="thong_hieu" ${cur === "thong_hieu" ? "selected" : ""}>Hiểu</option>
-          <option value="van_dung" ${cur === "van_dung" ? "selected" : ""}>Vận dụng</option>
-        </select>
-      </span>
+      <div class="q-admin-header-right">
+        ${extraHtml}
+        <div class="q-level-toolbar" data-lvl-toolbar="${kind}:${escapeHtml(q.id)}" role="group" aria-label="Phân loại mức độ câu hỏi">
+          ${LEVEL_ORDER.map((item) => {
+            const isAct = cur === item.key;
+            return `
+              <button type="button"
+                      class="q-lvl-btn ${item.tone}${isAct ? " is-active" : ""}"
+                      data-quick-lvl-kind="${kind}"
+                      data-quick-lvl-id="${escapeHtml(q.id)}"
+                      data-quick-lvl="${item.key}"
+                      aria-pressed="${isAct ? "true" : "false"}"
+                      title="Đặt mức độ: ${item.title}">
+                ${isAct ? `<span class="q-lvl-check" aria-hidden="true">✓</span>` : ""}${item.label}
+              </button>
+            `;
+          }).join("")}
+          <button type="button" class="q-edit-btn" data-open-q-editor="${kind}" data-edit-q-id="${escapeHtml(q.id)}" title="${editTitle}">✎ Sửa câu hỏi</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderLevelStatsBarHtml() {
+    if (!canEditKeys) return "";
+    const st = computeLevelStatsForActiveMode();
+    const pct = (n) => (st.total > 0 ? Math.round((n * 1000) / st.total) / 10 : 0);
+    return `
+      <div class="quiz-level-stats-bar" id="quiz-level-stats-bar" aria-label="Thống kê phân bổ mức độ nhận thức">
+        <span class="qls-label">Phân bổ mức độ:</span>
+        <button type="button" class="qls-chip ${levelFilter === "all" ? "is-active" : ""}" data-filter-lvl="all">
+          Tất cả <strong>${st.total}</strong>
+        </button>
+        <button type="button" class="qls-chip is-nb ${levelFilter === "nhan_biet" ? "is-active" : ""}" data-filter-lvl="nhan_biet">
+          Nhận biết <strong>${st.nhan_biet}</strong> <span>(${pct(st.nhan_biet)}%)</span>
+        </button>
+        <button type="button" class="qls-chip is-th ${levelFilter === "thong_hieu" ? "is-active" : ""}" data-filter-lvl="thong_hieu">
+          Hiểu <strong>${st.thong_hieu}</strong> <span>(${pct(st.thong_hieu)}%)</span>
+        </button>
+        <button type="button" class="qls-chip is-vd ${levelFilter === "van_dung" ? "is-active" : ""}" data-filter-lvl="van_dung">
+          Vận dụng <strong>${st.van_dung}</strong> <span>(${pct(st.van_dung)}%)</span>
+        </button>
+        ${showAdminKeys ? `<span class="qls-key-hint">✓ Đáp án đúng đang hiển thị trực tiếp (chế độ quản trị)</span>` : ""}
+      </div>
     `;
   }
 
@@ -956,18 +1049,12 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
           const opts = q._displayOptions || q.options || [];
           const corrIdx = q._displayCorrectIdx !== undefined ? q._displayCorrectIdx : q.correct_index;
           const hasKey = q.answer_key_ready !== false && corrIdx !== null && corrIdx !== undefined && corrIdx >= 0;
+          const statusPill = !hasKey ? `<span class="pill pill-muted">Chưa có đáp án</span>` : "";
           return `
-            <div class="question-card">
+            <div class="question-card" data-q-card="mcq:${escapeHtml(q.id)}">
               <div class="q-header">
                 <span class="q-num">Câu ${idx + 1} · ${escapeHtml(q.lesson || "")}</span>
-                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  ${renderLevelBadge(q)}
-                  ${!hasKey ? `<span class="pill pill-muted">Chưa có đáp án</span>` : ""}
-                  ${canEditKeys
-              ? `<button type="button" class="q-edit-btn" data-open-q-editor="mcq" data-edit-q-id="${escapeHtml(q.id)}" title="Sửa lệnh hỏi, các phương án & đáp án">✎ Sửa câu hỏi</button>`
-              : ""
-            }
-                </div>
+                ${renderAdminLevelToolbar("mcq", q, statusPill)}
               </div>
               <div class="q-stem">${formatBioHtml(q.question)}</div>
               ${renderQuestionMedia(q)}
@@ -975,26 +1062,34 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
                 ${opts
               .map((opt, optIdx) => {
                 let cls = "option-btn";
+                const isAdminKeyOpt = showAdminKeys && hasKey && optIdx === corrIdx;
                 if (submitted && hasKey) {
                   if (optIdx === corrIdx) cls += " correct";
                   else if (optIdx === picked) cls += " wrong";
-                } else if (optIdx === picked) {
-                  cls += " selected";
+                } else {
+                  if (isAdminKeyOpt) cls += " admin-key-correct";
+                  if (optIdx === picked) cls += " selected";
                 }
                 return `
                       <button class="${cls}" data-mcq="${q.id}" data-opt="${optIdx}" ${submitted ? "disabled" : ""}>
                         <strong>${String.fromCharCode(65 + optIdx)}.</strong>
-                        <span>${formatBioHtml(opt)}</span>
+                        <span class="opt-text">${formatBioHtml(opt)}</span>
+                        ${isAdminKeyOpt ? `<span class="admin-key-tag">✓ ĐÁP ÁN ĐÚNG</span>` : ""}
                       </button>
                     `;
               })
               .join("")}
               </div>
 
+              ${showAdminKeys && !submitted && hasKey && q.explanation
+              ? `<div class="admin-expl-box"><strong>💡 Giải thích (đáp án ${String.fromCharCode(65 + corrIdx)}):</strong> ${formatBioHtml(q.explanation)}</div>`
+              : ""
+            }
+
               ${canEditKeys && keyEditMode
               ? `
                     <div style="margin-top:10px;padding:8px 12px;border-radius:6px;background:var(--amber-soft);border:1px solid var(--amber-border);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                      <span style="font-size:0.8rem;font-weight:600;color:var(--amber);">Đáp án chuẩn (gốc):</span>
+                      <span style="font-size:0.8rem;font-weight:600;color:var(--amber);">Đổi nhanh đáp án chuẩn:</span>
                       ${(q.options || [])
                 .map(
                   (_, optIdx) => `
@@ -1005,7 +1100,6 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
                         `
                 )
                 .join("")}
-                      ${renderLevelEditor("mcq", q)}
                     </div>
                   `
               : ""
@@ -1042,23 +1136,17 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
               if (answers.true_false[`${q.id}:${st.key}`] === st.answer) rightCount += 1;
             });
           }
-          return `
-            <div class="question-card">
-              <div class="q-header">
-                <span class="q-num">Câu ${idx + 1} · ${escapeHtml(q.lesson || "")}</span>
-                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  ${renderLevelBadge(q)}
-                  ${submitted && hasKey
+          const statusPill =
+            submitted && hasKey
               ? `<span class="pill ${rightCount === stmts.length ? "pill-green" : "pill-amber"}">Đúng ${rightCount}/${stmts.length} ý (+${gradeTrueFalseProgressive(rightCount)}đ)</span>`
               : !hasKey
-                ? `<span class="pill pill-muted">Chưa có đáp án</span>`
-                : ""
-            }
-                  ${canEditKeys
-              ? `<button type="button" class="q-edit-btn" data-open-q-editor="true_false" data-edit-q-id="${escapeHtml(q.id)}" title="Sửa lệnh hỏi, các phát biểu & đáp án Đúng/Sai">✎ Sửa câu hỏi</button>`
-              : ""
-            }
-                </div>
+              ? `<span class="pill pill-muted">Chưa có đáp án</span>`
+              : "";
+          return `
+            <div class="question-card" data-q-card="true_false:${escapeHtml(q.id)}">
+              <div class="q-header">
+                <span class="q-num">Câu ${idx + 1} · ${escapeHtml(q.lesson || "")}</span>
+                ${renderAdminLevelToolbar("true_false", q, statusPill)}
               </div>
               <div class="q-stem">${formatBioHtml(q.stem)}</div>
               ${renderQuestionMedia(q)}
@@ -1067,10 +1155,15 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
                 const key = `${q.id}:${st.key}`;
                 const val = answers.true_false[key];
                 const isCorrect = submitted && hasKey && val === st.answer;
+                const stHasKey = st.answer === true || st.answer === false;
                 return `
                     <div class="tf-row" style="${submitted && hasKey ? `border-color:${isCorrect ? "#16a34a" : "#dc2626"};background:${isCorrect ? "var(--green-soft)" : "var(--red-soft)"};` : ""}">
                       <div>
                         <strong>${escapeHtml(st.key)})</strong> ${formatBioHtml(st.text)}
+                        ${showAdminKeys && !submitted && stHasKey
+                    ? `<div class="tf-admin-key-row"><span class="tf-admin-key-pill ${st.answer ? "is-true" : "is-false"}">${st.answer ? "✓ Đáp án: ĐÚNG" : "✕ Đáp án: SAI"}</span>${st.explanation ? `<span class="tf-admin-expl">${formatBioHtml(st.explanation)}</span>` : ""}</div>`
+                    : ""
+                  }
                         ${submitted && hasKey
                     ? `<div style="margin-top:4px;font-size:0.82rem;color:var(--text-secondary);"><strong>Đáp án: ${st.answer ? "Đúng" : "Sai"}</strong>${st.explanation ? ` — ${formatBioHtml(st.explanation)}` : ""}</div>`
                     : ""
@@ -1078,7 +1171,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
                         ${canEditKeys && keyEditMode
                     ? `
                               <div style="margin-top:6px;display:flex;gap:6px;align-items:center;">
-                                <small style="color:var(--amber);font-weight:600;">Đáp án chuẩn:</small>
+                                <small style="color:var(--amber);font-weight:600;">Đổi nhanh đáp án:</small>
                                 <button type="button" class="btn btn-sm ${st.answer === true ? "btn-primary" : "btn-secondary"}" data-set-tf-key="${q.id}" data-stmt-key="${st.key}" data-tf-val="true">Đúng</button>
                                 <button type="button" class="btn btn-sm ${st.answer === false ? "btn-danger" : "btn-secondary"}" data-set-tf-key="${q.id}" data-stmt-key="${st.key}" data-tf-val="false">Sai</button>
                               </div>
@@ -1094,14 +1187,6 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
                   `;
               })
               .join("")}
-              ${canEditKeys && keyEditMode
-              ? `
-                    <div style="margin-top:10px;padding:8px 12px;border-radius:6px;background:var(--amber-soft);border:1px solid var(--amber-border);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                      ${renderLevelEditor("true_false", q)}
-                    </div>
-                  `
-              : ""
-            }
             </div>
           `;
         })
@@ -1122,23 +1207,17 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
           const accepted = (q.accepted_answers || []).map(normalizeShortAnswer).filter(Boolean);
           const hasKey = q.answer_key_ready !== false && accepted.length > 0;
           const isCorrect = submitted && hasKey && accepted.includes(normalizeShortAnswer(val));
-          return `
-            <div class="question-card" style="${submitted && hasKey ? `border-color:${isCorrect ? "#16a34a" : "#dc2626"};` : ""}">
-              <div class="q-header">
-                <span class="q-num">Câu ${idx + 1} · ${escapeHtml(q.lesson || "")}</span>
-                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  ${renderLevelBadge(q)}
-                  ${submitted && hasKey
+          const statusPill =
+            submitted && hasKey
               ? `<span class="pill ${isCorrect ? "pill-green" : "pill-red"}">${isCorrect ? "Đúng (+0,25đ)" : "Chưa đúng"}</span>`
               : !hasKey
-                ? `<span class="pill pill-muted">Chưa có đáp án</span>`
-                : ""
-            }
-                  ${canEditKeys
-              ? `<button type="button" class="q-edit-btn" data-open-q-editor="short_answer" data-edit-q-id="${escapeHtml(q.id)}" title="Sửa lệnh hỏi & đáp án Trả lời ngắn">✎ Sửa câu hỏi</button>`
-              : ""
-            }
-                </div>
+              ? `<span class="pill pill-muted">Chưa có đáp án</span>`
+              : "";
+          return `
+            <div class="question-card" data-q-card="short_answer:${escapeHtml(q.id)}" style="${submitted && hasKey ? `border-color:${isCorrect ? "#16a34a" : "#dc2626"};` : ""}">
+              <div class="q-header">
+                <span class="q-num">Câu ${idx + 1} · ${escapeHtml(q.lesson || "")}</span>
+                ${renderAdminLevelToolbar("short_answer", q, statusPill)}
               </div>
               <div class="q-stem">${formatBioHtml(q.question)}</div>
               ${renderQuestionMedia(q)}
@@ -1151,14 +1230,18 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
                 <span style="font-size:0.78rem;color:var(--text-muted);">Tối đa 4 ký tự gồm chữ số, dấu âm (-) và dấu phẩy (,)</span>
               </div>
 
+              ${showAdminKeys && !submitted && hasKey
+              ? `<div class="sa-admin-key-box"><strong>✓ Đáp án chuẩn:</strong> <code>${escapeHtml((q.accepted_answers || []).join(" ; "))}</code>${q.explanation ? `<span class="sa-admin-expl"> — ${formatBioHtml(q.explanation)}</span>` : ""}</div>`
+              : ""
+            }
+
               ${canEditKeys && keyEditMode
               ? `
                     <div style="margin-top:10px;padding:8px 12px;border-radius:6px;background:var(--amber-soft);border:1px solid var(--amber-border);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                      <span style="font-size:0.8rem;font-weight:600;color:var(--amber);">Đáp án chuẩn (tối đa 4 ký tự):</span>
+                      <span style="font-size:0.8rem;font-weight:600;color:var(--amber);">Đổi nhanh đáp án chuẩn:</span>
                       <input type="text" class="form-control form-control-sm" style="max-width:140px;"
                              data-sa-key-input="${q.id}" value="${escapeHtml((q.accepted_answers || []).join("; "))}" />
                       <button type="button" class="btn btn-sm btn-primary" data-save-sa-key="${q.id}">Lưu</button>
-                      ${renderLevelEditor("short_answer", q)}
                     </div>
                   `
               : ""
@@ -1243,7 +1326,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
         ${canEditKeys
         ? `
               <button class="btn btn-sm ${keyEditMode ? "btn-primary" : "btn-secondary"}" id="toggle-key-edit" style="position:relative;z-index:1;">
-                ${keyEditMode ? "Hoàn tất sửa nhanh đáp án" : "Sửa nhanh đáp án & mức độ"}
+                ${keyEditMode ? "Hoàn tất sửa nhanh đáp án" : "Sửa nhanh đáp án"}
               </button>
             `
         : ""
@@ -1286,7 +1369,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
         </div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted);">Bài học:</label>
-          <select id="quiz-lesson-filter" class="form-control form-control-sm" style="width:auto;min-width:210px;">
+          <select id="quiz-lesson-filter" class="form-control form-control-sm" style="width:auto;min-width:200px;">
             <option value="all" ${lessonFilter === "all" ? "selected" : ""}>Tất cả các bài</option>
             ${lessons
         .map(
@@ -1294,6 +1377,14 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
             `<option value="${ls.id}" ${lessonFilter === ls.id ? "selected" : ""}>${escapeHtml(ls.number)}: ${escapeHtml(ls.title)}</option>`
         )
         .join("")}
+          </select>
+
+          <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted);">Mức độ:</label>
+          <select id="quiz-level-filter" class="form-control form-control-sm" style="width:auto;">
+            <option value="all" ${levelFilter === "all" ? "selected" : ""}>Tất cả mức độ</option>
+            <option value="nhan_biet" ${levelFilter === "nhan_biet" ? "selected" : ""}>Nhận biết</option>
+            <option value="thong_hieu" ${levelFilter === "thong_hieu" ? "selected" : ""}>Thông hiểu (Hiểu)</option>
+            <option value="van_dung" ${levelFilter === "van_dung" ? "selected" : ""}>Vận dụng</option>
           </select>
 
           <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted);">Hiển thị:</label>
@@ -1314,6 +1405,8 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
           <button type="button" class="sticky-qtab sticky-qtab-top" data-scroll-top title="Lên đầu trang">↑</button>
         </div>
       </div>
+
+      <div id="quiz-level-stats-host">${renderLevelStatsBarHtml()}</div>
 
       ${submitted && resultSummary
         ? `
@@ -1363,11 +1456,50 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
         : ""
       }
 
-      <div class="card" style="margin-top:20px;">
-        <h3 class="card-title">Lịch sử làm bài</h3>
-        <div id="quiz-history-box">Đang tải...</div>
-      </div>
+      ${!teacherBankOnly
+        ? `
+            <div class="card" style="margin-top:20px;">
+              <h3 class="card-title">Lịch sử làm bài</h3>
+              <div id="quiz-history-box">Đang tải...</div>
+            </div>
+          `
+        : ""
+      }
     `;
+
+    const bindStatsBarClicks = () => {
+      container.querySelectorAll("[data-filter-lvl]").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const next = chip.dataset.filterLvl || "all";
+          if (next === levelFilter) return;
+          levelFilter = next;
+          resetAttempt(activeMode, false);
+        });
+      });
+    };
+
+    const refreshLevelStatsBarDom = () => {
+      const host = container.querySelector("#quiz-level-stats-host");
+      if (!host) return;
+      host.innerHTML = renderLevelStatsBarHtml();
+      bindStatsBarClicks();
+    };
+
+    const paintToolbarButtons = (toolbarEl, activeLvl, busy = false) => {
+      if (!toolbarEl) return;
+      toolbarEl.querySelectorAll("[data-quick-lvl]").forEach((b) => {
+        const key = b.dataset.quickLvl;
+        const meta = LEVEL_ORDER.find((x) => x.key === key);
+        const isAct = key === activeLvl;
+        b.classList.toggle("is-active", isAct);
+        b.classList.toggle("is-saving", busy && isAct);
+        b.setAttribute("aria-pressed", isAct ? "true" : "false");
+        b.disabled = busy;
+        b.innerHTML = `${isAct ? `<span class="q-lvl-check" aria-hidden="true">✓</span>` : ""}${meta ? meta.label : key}`;
+      });
+    };
+
+    bindStatsBarClicks();
 
     container.querySelectorAll("[data-qmode]").forEach((card) => {
       card.addEventListener("click", () => {
@@ -1379,6 +1511,10 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       lessonFilter = e.target.value;
       resetAttempt(activeMode, false);
       window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+    container.querySelector("#quiz-level-filter")?.addEventListener("change", (e) => {
+      levelFilter = e.target.value;
+      resetAttempt(activeMode, false);
     });
     container.querySelector("#quiz-batch-limit")?.addEventListener("change", (e) => {
       batchLimit = Number(e.target.value);
@@ -1415,6 +1551,57 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     container.querySelectorAll("[data-open-q-editor]").forEach((btn) => {
       btn.addEventListener("click", () => {
         openQuestionEditorModal(btn.dataset.openQEditor, btn.dataset.editQId);
+      });
+    });
+
+    // Đổi mức độ nhận thức 1-click trực tiếp trên từng câu hỏi (không mở modal, không reload trang, giữ nguyên vị trí cuộn)
+    container.querySelectorAll("[data-quick-lvl]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const kind = btn.dataset.quickLvlKind;
+        const qId = btn.dataset.quickLvlId;
+        const nextLvl = btn.dataset.quickLvl;
+        const q = (review[kind] || []).find((x) => String(x.id) === String(qId));
+        if (!q) return;
+        const prevLvl = normalizeLevelCode(q.cognitive_level);
+        if (nextLvl === prevLvl) return;
+
+        const toolbarEl = btn.closest(".q-level-toolbar");
+        const prevScrollY = typeof window !== "undefined" ? window.scrollY : 0;
+        paintToolbarButtons(toolbarEl, nextLvl, true);
+
+        try {
+          const res = await api.updateReviewQuestion(topic.id, {
+            kind,
+            question_id: q.id,
+            patch: { cognitive_level: nextLvl },
+          });
+          const updatedQ = res.question || { ...q, cognitive_level: nextLvl };
+          const idxInRev = (review[kind] || []).findIndex((x) => String(x.id) === String(qId));
+          if (idxInRev >= 0) review[kind][idxInRev] = updatedQ;
+          const idxInAct = (activeLists[kind] || []).findIndex((x) => String(x.id) === String(qId));
+          if (idxInAct >= 0) {
+            activeLists[kind][idxInAct] = { ...activeLists[kind][idxInAct], cognitive_level: updatedQ.cognitive_level };
+          }
+          if (res.topic) {
+            onTopicUpdated(res.topic);
+          }
+          clientCache.invalidateTeacherData();
+          showToast("Đã cập nhật mức độ câu hỏi thành công", "success");
+
+          if (levelFilter !== "all" && normalizeLevelCode(updatedQ.cognitive_level) !== levelFilter) {
+            buildActiveLists(false);
+            render();
+            if (typeof window !== "undefined") {
+              requestAnimationFrame(() => window.scrollTo(0, prevScrollY));
+            }
+          } else {
+            paintToolbarButtons(toolbarEl, normalizeLevelCode(updatedQ.cognitive_level), false);
+            refreshLevelStatsBarDom();
+          }
+        } catch (err) {
+          paintToolbarButtons(toolbarEl, prevLvl, false);
+          showToast("Cập nhật mức độ thất bại. Vui lòng thử lại", "error");
+        }
       });
     });
 
@@ -1478,31 +1665,13 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       });
     });
 
-    container.querySelectorAll("[data-set-level-id]").forEach((sel) => {
-      sel.addEventListener("change", async () => {
-        const kind = sel.dataset.setLevelKind;
-        const q = (review[kind] || []).find((x) => String(x.id) === String(sel.dataset.setLevelId));
-        if (!q) return;
-        try {
-          await saveSingleQuestionToServer(
-            kind,
-            q.id,
-            { cognitive_level: sel.value },
-            `Đã cập nhật mức độ: ${(LEVEL_MAP[sel.value] || {}).label || sel.value}`
-          );
-        } catch (err) {
-          showToast(err.message, "error");
-        }
-      });
-    });
-
     container.querySelector("#quiz-submit-btn")?.addEventListener("click", handleSubmit);
     // Nút Làm mới câu hỏi: trộn bộ câu hỏi mới hoàn toàn!
     container.querySelector("#quiz-reset-btn")?.addEventListener("click", () => resetAttempt(activeMode, true));
     container.querySelector("#quiz-retry-btn")?.addEventListener("click", () => resetAttempt(activeMode, true));
     container.querySelector("#quiz-retry-same-btn")?.addEventListener("click", () => resetAttempt(activeMode, false));
 
-    renderHistoryBlock();
+    if (!teacherBankOnly) renderHistoryBlock();
     window.dispatchEvent(new CustomEvent("sh12:refresh-sticky"));
   }
 

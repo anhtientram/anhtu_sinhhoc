@@ -659,6 +659,62 @@ class Bio12Handler(BaseHTTPRequestHandler):
         if m_topic:
             tid = m_topic.group(1)
 
+            # Kiểm soát quyền xem đáp án Ôn tập ở phía máy chủ:
+            # CHỈ ADMIN & GIÁO VIÊN được nhận đáp án đúng trong topic.review; Học sinh bị ẩn hoàn toàn ở API!
+            token = self.get_auth_token(qs)
+            can_view_keys = False
+            if token:
+                c_auth = get_conn()
+                try:
+                    u_auth = get_user_by_token(c_auth, token)
+                    if (
+                        u_auth
+                        and u_auth.get("role") in ("admin", "teacher")
+                        and not bool(u_auth.get("is_locked"))
+                    ):
+                        can_view_keys = True
+                finally:
+                    c_auth.close()
+
+            def _strip_review_keys_for_student(raw_content: dict) -> dict:
+                out = dict(raw_content)
+                rev = raw_content.get("review")
+                if isinstance(rev, dict):
+                    clean_mcq = []
+                    for q in (rev.get("mcq") or []):
+                        if not isinstance(q, dict):
+                            continue
+                        qc = {k: v for k, v in q.items() if k not in ("correct_index", "explanation")}
+                        clean_mcq.append(qc)
+                    clean_tf = []
+                    for q in (rev.get("true_false") or []):
+                        if not isinstance(q, dict):
+                            continue
+                        qc = {k: v for k, v in q.items() if k != "explanation"}
+                        qc["statements"] = [
+                            {sk: sv for sk, sv in st.items() if sk not in ("answer", "explanation")}
+                            for st in (q.get("statements") or [])
+                            if isinstance(st, dict)
+                        ]
+                        clean_tf.append(qc)
+                    clean_sa = []
+                    for q in (rev.get("short_answer") or []):
+                        if not isinstance(q, dict):
+                            continue
+                        qc = {
+                            k: v
+                            for k, v in q.items()
+                            if k not in ("accepted_answers", "accepted", "explanation")
+                        }
+                        clean_sa.append(qc)
+                    out["review"] = {
+                        "mcq": clean_mcq,
+                        "true_false": clean_tf,
+                        "short_answer": clean_sa,
+                    }
+                out["can_view_review_keys"] = False
+                return out
+
             def _load_topic_detail():
                 c = get_conn()
                 try:
@@ -667,11 +723,15 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         return None
                     content = json.loads(row["content_json"])
                     content["updated_at"] = row["updated_at"]
-                    return {"topic": content}
+                    if can_view_keys:
+                        content["can_view_review_keys"] = True
+                        return {"topic": content}
+                    return {"topic": _strip_review_keys_for_student(content)}
                 finally:
                     c.close()
 
-            found = self.send_cached_json(f"topic:{tid}", _load_topic_detail, ttl=900)
+            cache_key = f"topic:{tid}" if can_view_keys else f"topic_student:{tid}"
+            found = self.send_cached_json(cache_key, _load_topic_detail, ttl=900)
             if not found:
                 return self.send_json(404, {"error": "Không tìm thấy chủ đề."})
             return
@@ -3986,9 +4046,23 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     return self.send_json(404, {"error": "Không tìm thấy câu hỏi cần chỉnh sửa."})
 
                 if "cognitive_level" in patch:
-                    lvl = str(patch.get("cognitive_level") or "").strip()
-                    if lvl in ("nhan_biet", "thong_hieu", "van_dung"):
-                        target_q["cognitive_level"] = lvl
+                    raw_lvl = str(patch.get("cognitive_level") or "").strip().lower()
+                    lvl_alias = {
+                        "nhan_biet": "nhan_biet",
+                        "nb": "nhan_biet",
+                        "thong_hieu": "thong_hieu",
+                        "hieu": "thong_hieu",
+                        "th": "thong_hieu",
+                        "van_dung": "van_dung",
+                        "vd": "van_dung",
+                    }
+                    norm_lvl = lvl_alias.get(raw_lvl)
+                    if not norm_lvl:
+                        return self.send_json(
+                            400,
+                            {"error": "Mức độ nhận thức không hợp lệ (chỉ chấp nhận NHAN_BIET, THONG_HIEU, VAN_DUNG)."},
+                        )
+                    target_q["cognitive_level"] = norm_lvl
 
                 if "explanation" in patch:
                     target_q["explanation"] = str(patch.get("explanation") or "").strip()
@@ -4343,6 +4417,7 @@ def prewarm_caches():
             try:
                 content = json.loads(r["content_json"])
                 content["updated_at"] = r["updated_at"]
+                content["can_view_review_keys"] = True
                 app_cache.set_json_with_gzip(f"topic:{r['id']}", {"topic": content}, ttl=900)
             except Exception:
                 pass
