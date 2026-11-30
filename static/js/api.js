@@ -391,6 +391,25 @@ export const api = {
       body: JSON.stringify({}),
     }),
 
+  parseReviewQuestionsFile: (topicId, file, opts = {}) => {
+    const q = new URLSearchParams({
+      filename: (file && file.name) || "cau-hoi.docx",
+      lesson_id: opts.lesson_id || "",
+      cognitive_level: opts.cognitive_level || "thong_hieu",
+    });
+    return apiBinaryUpload(
+      `/api/topics/${encodeURIComponent(topicId)}/review-questions/parse-file?${q.toString()}`,
+      file,
+      opts.onProgress || null
+    );
+  },
+
+  bulkAddReviewQuestions: (topicId, payload) =>
+    apiRequest(`/api/topics/${encodeURIComponent(topicId)}/review-questions/bulk-add`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   cacheStatus: () => apiRequest("/api/admin/cache-status"),
 
   cacheClear: () =>

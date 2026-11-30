@@ -321,6 +321,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
     scores_attempts: { pageSize: 10 },
     scores_high_error: { pageSize: 10 },
     proctor_sessions: { pageSize: 10 },
+    bulk_q_preview: { pageSize: 10 },
     pw_alerts: { pageSize: 10 },
     content_topics: { pageSize: 10 },
     word_mixer_preview: { pageSize: 10 },
@@ -401,8 +402,41 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
 
   // Trạng thái Chỉnh sửa / Thêm nội dung
   let contentSubMode = opts.initialContentSubMode || cachedTeacher.contentSubMode || "add_topic"; // 'add_topic' | 'add_question' | 'edit_lesson' | 'youtube' | 'import'
+  let addQuestionMode = "file"; // 'file' (Word/PDF hàng loạt) | 'manual' (thêm từng câu thủ công)
   let newQuestionType = "mcq";
   let editLessonId = (activeTopic?.lessons || [])[0]?.id || "__new__";
+  let bulkQDraft = {
+    file: null,
+    loading: false,
+    saving: false,
+    applyingPdf: false,
+    lessonId: (activeTopic?.lessons || [])[0]?.id || "",
+    defaultLevel: "thong_hieu",
+    parsed: null, // { filename, questions: { mcq, true_false, short_answer }, stats, spelling_report, warnings }
+    filter: "all", // 'all' | 'mcq' | 'true_false' | 'short_answer' | 'missing_key'
+    selectedIds: new Set(),
+    pdfReport: null,
+  };
+
+  function getBulkQFlatItems() {
+    const qs = bulkQDraft.parsed?.questions;
+    if (!qs) return [];
+    const out = [];
+    (qs.mcq || []).forEach((q, idx) => {
+      const ready = q.correct_index !== null && q.correct_index !== undefined;
+      out.push({ kind: "mcq", idx, q, ready });
+    });
+    (qs.true_false || []).forEach((q, idx) => {
+      const stmts = q.statements || [];
+      const ready = stmts.length > 0 && stmts.every((s) => s.answer !== null && s.answer !== undefined);
+      out.push({ kind: "true_false", idx, q, ready });
+    });
+    (qs.short_answer || []).forEach((q, idx) => {
+      const ready = Array.isArray(q.accepted_answers) && q.accepted_answers.some((a) => String(a || "").trim() !== "");
+      out.push({ kind: "short_answer", idx, q, ready });
+    });
+    return out;
+  }
 
   const maxTopicOrder = topicsList.length
     ? Math.max(...topicsList.map((x) => Number(x.order_index || 0)), topicsList.length) + 1
@@ -1439,9 +1473,250 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       }
 
         ${contentSubMode === "add_question"
-        ? `
+        ? (() => {
+          const allFlat = getBulkQFlatItems();
+          const bqParsed = bulkQDraft.parsed;
+          const mcqCount = (bqParsed?.questions?.mcq || []).length;
+          const tfCount = (bqParsed?.questions?.true_false || []).length;
+          const saCount = (bqParsed?.questions?.short_answer || []).length;
+          const totalCount = allFlat.length;
+          const keyedCount = allFlat.filter((x) => x.ready).length;
+          const missingKeyCount = totalCount - keyedCount;
+          const filteredFlat = allFlat.filter((it) => {
+            if (bulkQDraft.filter === "all") return true;
+            if (bulkQDraft.filter === "missing_key") return !it.ready;
+            return it.kind === bulkQDraft.filter;
+          });
+          const selectedCount = allFlat.filter((it) => bulkQDraft.selectedIds.has(it.q.id)).length;
+          const bqPage = pgStore.paginate("bulk_q_preview", filteredFlat, 10);
+          const curDefLessonId = bulkQDraft.lessonId && lessons.some((l) => l.id === bulkQDraft.lessonId)
+            ? bulkQDraft.lessonId
+            : (lessons[0]?.id || "");
+          bulkQDraft.lessonId = curDefLessonId;
+
+          return `
               <div class="card">
-                <h3 class="card-title">Thêm câu hỏi ôn tập mới vào ${escapeHtml(t.title)}</h3>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+                  <div>
+                    <h3 class="card-title" style="margin:0 0 3px;">Thêm câu hỏi ôn tập mới vào ${escapeHtml(t.title)}</h3>
+                    <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                      Hỗ trợ tải hàng loạt từ file <strong>Word (.docx)</strong> hoặc <strong>PDF (.pdf)</strong> với đầy đủ quy tắc nhận diện đáp án &amp; lời giải, hoặc thêm từng câu thủ công.
+                    </p>
+                  </div>
+                  <div class="segmented">
+                    <button type="button" class="seg-btn ${addQuestionMode === "file" ? "active" : ""}" data-addq-mode="file">📄 Tải file Word / PDF hàng loạt</button>
+                    <button type="button" class="seg-btn ${addQuestionMode === "manual" ? "active" : ""}" data-addq-mode="manual">✍️ Thêm từng câu thủ công</button>
+                  </div>
+                </div>
+
+                ${addQuestionMode === "file"
+              ? `
+                  <!-- CHẾ ĐỘ 1: THÊM HÀNG LOẠT TỪ FILE WORD (.DOCX) HOẶC PDF (.PDF) -->
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:12px;">
+                    <div class="form-group" style="margin:0;">
+                      <label>Gán vào bài học mặc định *</label>
+                      <select class="form-control form-control-sm" id="bq-default-lesson">
+                        ${lessons.map((l) => `<option value="${escapeHtml(l.id)}" ${curDefLessonId === l.id ? "selected" : ""}>${escapeHtml(l.number)}: ${escapeHtml(l.title)}</option>`).join("")}
+                      </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                      <label>Mức độ nhận thức mặc định (khi file không ghi sẵn)</label>
+                      <select class="form-control form-control-sm" id="bq-default-level">
+                        <option value="nhan_biet" ${bulkQDraft.defaultLevel === "nhan_biet" ? "selected" : ""}>Nhận biết</option>
+                        <option value="thong_hieu" ${bulkQDraft.defaultLevel === "thong_hieu" ? "selected" : ""}>Hiểu (Thông hiểu)</option>
+                        <option value="van_dung" ${bulkQDraft.defaultLevel === "van_dung" ? "selected" : ""}>Vận dụng</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="mock-upload-guide" style="margin-top:0;margin-bottom:14px;">
+                    <div class="mock-upload-guide-title">📌 Quy tắc nhận diện câu hỏi &amp; gợi ý đáp án (đồng bộ 100% với hệ thống hiện tại):</div>
+                    <div class="mock-upload-guide-grid">
+                      <div><strong>• TN 4 đáp án &amp; Đúng/Sai:</strong> Đáp án <strong>Đúng</strong> được <u><strong>gạch chân</strong></u> (hoặc tô đỏ / dòng <code>Đáp án:</code> / bảng đáp án cuối file).</div>
+                      <div><strong>• Trả lời ngắn:</strong> Ghi đáp án ngay sau <code><strong>A.</strong></code> (VD: <code>A. 12,5</code>) hoặc <code>Đáp án:</code>.</div>
+                      <div><strong>• Gợi ý đáp án:</strong> Tự trích nội dung sau <code><strong>Giải chi tiết</strong></code>, <code>Hướng dẫn giải</code> hoặc <code>Lời giải</code>.</div>
+                      <div><strong>• Hỗ trợ đầy đủ:</strong> Hình ảnh nhúng, bảng dữ liệu, công thức Word, chuẩn hoá chính tả SGK &amp; gắn thêm PDF Đáp án.</div>
+                    </div>
+                  </div>
+
+                  <div style="padding:16px;border:1.5px dashed var(--primary-border);border-radius:12px;background:var(--surface-tint);margin-bottom:14px;">
+                    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                      <label class="btn btn-primary" style="cursor:pointer;">
+                        ${bulkQDraft.loading ? "Đang đọc & nhận diện câu hỏi..." : "📤 Chọn file Word (.docx) hoặc PDF (.pdf)"}
+                        <input type="file" id="bulk-q-file-input" accept=".docx,.pdf" style="display:none;" ${bulkQDraft.loading ? "disabled" : ""} />
+                      </label>
+                      <span id="bulk-q-upload-text" style="font-size:0.85rem;color:var(--text-secondary);">
+                        ${bulkQDraft.loading
+                          ? "Đang chuẩn bị tải tệp câu hỏi lên..."
+                          : bqParsed
+                          ? `Đã phân tích xong: <strong>${escapeHtml(bqParsed.filename)}</strong> (${totalCount} câu hỏi)`
+                          : "Tự động tách 3 phần: Trắc nghiệm 4 đáp án, Đúng/Sai & Trả lời ngắn — không ghi đè câu hỏi cũ"}
+                      </span>
+                    </div>
+                    ${bulkQDraft.loading
+                      ? `<div style="margin-top:10px;height:6px;border-radius:999px;background:rgba(15,118,110,0.14);overflow:hidden;">
+                           <div id="bulk-q-upload-bar" style="height:100%;width:10%;background:var(--primary);transition:width 0.15s ease;"></div>
+                         </div>`
+                      : ""
+                    }
+                  </div>
+
+                  ${bqParsed
+                    ? `
+                      <div style="padding:14px 16px;border-radius:12px;border:1.5px solid var(--primary-border);background:#ffffff;">
+                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                          <div>
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px;">
+                              <span class="pill pill-green">✓ Nhận diện được ${totalCount} câu hỏi</span>
+                              <span class="pill pill-primary">TN 4 ĐA: ${mcqCount}</span>
+                              <span class="pill pill-muted">Đúng/Sai: ${tfCount}</span>
+                              <span class="pill pill-muted">TL ngắn: ${saCount}</span>
+                              <span class="pill ${missingKeyCount > 0 ? "pill-amber" : "pill-green"}">Đã có đáp án: ${keyedCount}/${totalCount}</span>
+                              ${(bqParsed.stats?.images_count || 0) > 0 ? `<span class="pill pill-muted">🖼 ${bqParsed.stats.images_count} ảnh</span>` : ""}
+                              ${(bqParsed.stats?.tables_count || 0) > 0 ? `<span class="pill pill-muted">📊 ${bqParsed.stats.tables_count} bảng</span>` : ""}
+                            </div>
+                            ${bqParsed.spelling_report && (bqParsed.spelling_report.auto_fixed_count || 0) > 0
+                              ? `<div style="font-size:0.78rem;color:#0f766e;">✓ Chuẩn hoá chính tả SGK Sinh học 12: tự động sửa ${bqParsed.spelling_report.auto_fixed_count} mục.</div>`
+                              : ""
+                            }
+                            ${bulkQDraft.pdfReport
+                              ? `<div style="font-size:0.78rem;color:#15803d;font-weight:600;margin-top:3px;">✓ Đã đối chiếu PDF Đáp án (${escapeHtml(bulkQDraft.pdfReport.source_name || "")}): khớp thêm ${bulkQDraft.pdfReport.total_matched || 0} câu.</div>`
+                              : ""
+                            }
+                          </div>
+                          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                              ${bulkQDraft.applyingPdf ? "Đang khớp PDF..." : "📎 Đối chiếu thêm PDF Đáp án"}
+                              <input type="file" id="bulk-q-answer-pdf-input" accept=".pdf" style="display:none;" ${bulkQDraft.applyingPdf ? "disabled" : ""} />
+                            </label>
+                            <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-bulk-q">✕ Chọn file khác</button>
+                          </div>
+                        </div>
+
+                        <!-- Bộ lọc & Chọn tất cả -->
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button type="button" class="btn btn-sm ${bulkQDraft.filter === "all" ? "btn-primary" : "btn-secondary"}" data-bq-filter="all">Tất cả (${totalCount})</button>
+                            ${mcqCount ? `<button type="button" class="btn btn-sm ${bulkQDraft.filter === "mcq" ? "btn-primary" : "btn-secondary"}" data-bq-filter="mcq">TN 4 ĐA (${mcqCount})</button>` : ""}
+                            ${tfCount ? `<button type="button" class="btn btn-sm ${bulkQDraft.filter === "true_false" ? "btn-primary" : "btn-secondary"}" data-bq-filter="true_false">Đúng/Sai (${tfCount})</button>` : ""}
+                            ${saCount ? `<button type="button" class="btn btn-sm ${bulkQDraft.filter === "short_answer" ? "btn-primary" : "btn-secondary"}" data-bq-filter="short_answer">TL ngắn (${saCount})</button>` : ""}
+                            ${missingKeyCount ? `<button type="button" class="btn btn-sm ${bulkQDraft.filter === "missing_key" ? "btn-primary" : "btn-secondary"}" data-bq-filter="missing_key">⚠️ Thiếu đáp án (${missingKeyCount})</button>` : ""}
+                          </div>
+                          <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:700;cursor:pointer;margin:0;">
+                            <input type="checkbox" id="chk-bq-select-all" ${selectedCount === totalCount && totalCount > 0 ? "checked" : ""} />
+                            Chọn tất cả (${selectedCount}/${totalCount} câu sẽ lưu)
+                          </label>
+                        </div>
+
+                        <!-- Danh sách xem trước & chỉnh nhanh từng câu -->
+                        <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:12px;">
+                          ${bqPage.items.length
+                            ? bqPage.items
+                                .map((it) => {
+                                  const q = it.q;
+                                  const isSel = bulkQDraft.selectedIds.has(q.id);
+                                  const kLabel = it.kind === "mcq" ? "TN 4 đáp án" : it.kind === "true_false" ? "Đúng / Sai" : "Trả lời ngắn";
+                                  const stemHtml = formatBioHtml(it.kind === "true_false" ? (q.stem || "") : (q.question || ""));
+                                  return `
+                                    <div style="padding:12px 14px;border-radius:10px;border:1px solid ${isSel ? "var(--primary-border)" : "#e2e8f0"};background:${isSel ? "#ffffff" : "#f8fafc"};opacity:${isSel ? "1" : "0.65"};">
+                                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                                        <label style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;margin:0;font-weight:700;font-size:0.85rem;">
+                                          <input type="checkbox" data-bq-check="${escapeHtml(q.id)}" ${isSel ? "checked" : ""} />
+                                          <span class="rt-num-badge is-teal">${kLabel} #${q.orig_num || it.idx + 1}</span>
+                                          <span class="rt-num-badge ${it.ready ? "is-blue" : "is-amber"}">${it.ready ? "✓ Có đáp án" : "⚠️ Chưa có đáp án"}</span>
+                                        </label>
+                                        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                                          <select class="form-control form-control-sm" data-bq-lesson="${escapeHtml(q.id)}" style="width:auto;max-width:190px;font-size:0.76rem;">
+                                            ${lessons.map((l) => `<option value="${escapeHtml(l.id)}" ${q.lesson_id === l.id ? "selected" : ""}>${escapeHtml(l.number)}: ${escapeHtml(l.title)}</option>`).join("")}
+                                          </select>
+                                          <select class="form-control form-control-sm" data-bq-level="${escapeHtml(q.id)}" style="width:auto;font-size:0.76rem;">
+                                            <option value="nhan_biet" ${q.cognitive_level === "nhan_biet" ? "selected" : ""}>Nhận biết</option>
+                                            <option value="thong_hieu" ${q.cognitive_level === "thong_hieu" ? "selected" : ""}>Hiểu</option>
+                                            <option value="van_dung" ${q.cognitive_level === "van_dung" ? "selected" : ""}>Vận dụng</option>
+                                          </select>
+                                        </div>
+                                      </div>
+
+                                      <div style="font-size:0.88rem;line-height:1.5;color:#0f172a;margin-bottom:8px;">${stemHtml}</div>
+
+                                      ${(q.images || []).length
+                                        ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                                             ${q.images.map((src) => `<img src="${escapeHtml(src.startsWith("data:") ? src : withBase(src))}" alt="Hình minh hoạ" style="max-height:110px;border-radius:8px;border:1px solid var(--border);" />`).join("")}
+                                           </div>`
+                                        : ""
+                                      }
+                                      ${(q.tables || []).length
+                                        ? `<div style="font-size:0.75rem;color:#0369a1;margin-bottom:6px;">📊 Kèm ${q.tables.length} bảng dữ liệu (đã trích xuất đầy đủ).</div>`
+                                        : ""
+                                      }
+
+                                      ${it.kind === "mcq"
+                                        ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;margin-bottom:8px;">
+                                             ${(q.options || [])
+                                               .map((opt, oi) => {
+                                                 const isCorr = q.correct_index === oi;
+                                                 return `
+                                                   <button type="button" data-bq-mcq-ans="${escapeHtml(q.id)}" data-bq-opt="${oi}"
+                                                     style="text-align:left;padding:7px 10px;border-radius:8px;cursor:pointer;font-size:0.82rem;border:1.5px solid ${isCorr ? "#16a34a" : "#e2e8f0"};background:${isCorr ? "#f0fdf4" : "#f8fafc"};color:#0f172a;">
+                                                     <strong style="color:${isCorr ? "#15803d" : "#475569"};">${String.fromCharCode(65 + oi)}.</strong> ${formatBioHtml(opt)} ${isCorr ? `<span style="color:#15803d;font-weight:800;">✓</span>` : ""}
+                                                   </button>
+                                                 `;
+                                               })
+                                               .join("")}
+                                           </div>`
+                                        : it.kind === "true_false"
+                                        ? `<div style="display:flex;flex-direction:column;gap:5px;margin-bottom:8px;">
+                                             ${(q.statements || [])
+                                               .map(
+                                                 (st, si) => `
+                                                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:0.82rem;">
+                                                   <div><strong>${escapeHtml(st.key)})</strong> ${formatBioHtml(st.text)}</div>
+                                                   <div style="display:flex;gap:4px;flex-shrink:0;">
+                                                     <button type="button" class="btn btn-sm ${st.answer === true ? "btn-primary" : "btn-secondary"}" data-bq-tf-ans="${escapeHtml(q.id)}" data-bq-si="${si}" data-bq-val="true" style="padding:2px 8px;font-size:0.74rem;">Đúng</button>
+                                                     <button type="button" class="btn btn-sm ${st.answer === false ? "btn-primary" : "btn-secondary"}" data-bq-tf-ans="${escapeHtml(q.id)}" data-bq-si="${si}" data-bq-val="false" style="padding:2px 8px;font-size:0.74rem;">Sai</button>
+                                                   </div>
+                                                 </div>
+                                               `
+                                               )
+                                               .join("")}
+                                           </div>`
+                                        : `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                                             <span style="font-size:0.8rem;font-weight:700;color:var(--text-secondary);">Đáp án chuẩn (TLN):</span>
+                                             <input type="text" class="form-control form-control-sm" data-bq-sa-ans="${escapeHtml(q.id)}" maxlength="6" placeholder="VD: 12,5"
+                                               value="${escapeHtml((q.accepted_answers || [])[0] || "")}" style="width:130px;font-weight:700;text-align:center;" />
+                                           </div>`
+                                      }
+
+                                      <div style="display:flex;align-items:center;gap:8px;">
+                                        <span style="font-size:0.76rem;color:var(--text-muted);white-space:nowrap;">Gợi ý lời giải:</span>
+                                        <input type="text" class="form-control form-control-sm" data-bq-exp="${escapeHtml(q.id)}" placeholder="Tự trích từ Giải chi tiết (có thể sửa nhanh)..."
+                                          value="${escapeHtml(q.explanation || "")}" style="font-size:0.8rem;" />
+                                      </div>
+                                    </div>
+                                  `;
+                                })
+                                .join("")
+                            : `<div style="text-align:center;color:var(--text-muted);padding:18px;">Không có câu hỏi nào ở bộ lọc này.</div>`
+                          }
+                        </div>
+
+                        ${renderAntdPagination(bqPage, { unitLabel: "câu hỏi", compact: true })}
+
+                        <div style="display:flex;justify-content:flex-end;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+                          <span style="font-size:0.8rem;color:var(--text-muted);">
+                            Các câu hỏi mới sẽ được <strong>thêm tiếp vào cuối ngân hàng</strong> — giữ nguyên 100% câu hỏi cũ.
+                          </span>
+                          <button type="button" class="btn btn-primary" id="btn-commit-bulk-q" ${bulkQDraft.saving || selectedCount === 0 ? "disabled" : ""}>
+                            ${bulkQDraft.saving ? "Đang lưu vào ngân hàng..." : `✓ Lưu ${selectedCount} câu hỏi đã chọn vào ngân hàng`}
+                          </button>
+                        </div>
+                      </div>
+                    `
+                    : ""
+                  }
+                `
+              : `
+                <!-- CHẾ ĐỘ 2: THÊM TỪNG CÂU THỦ CÔNG (GIỮ NGUYÊN 100%) -->
                 <form id="admin-add-question-form">
                   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;">
                     <div class="form-group">
@@ -1525,8 +1800,11 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
 
                   <button type="submit" class="btn btn-primary">Lưu câu hỏi vào ngân hàng</button>
                 </form>
+                `
+                }
               </div>
-            `
+            `;
+        })()
         : contentSubMode === "edit_lesson"
           ? `
               <div class="card">
@@ -4877,6 +5155,248 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
           onSubRouteChange?.({ subtab, contentSubMode, examMixerMode });
           render();
         });
+      });
+
+      container.querySelectorAll("[data-addq-mode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          addQuestionMode = btn.dataset.addqMode === "manual" ? "manual" : "file";
+          render();
+        });
+      });
+
+      container.querySelector("#bq-default-lesson")?.addEventListener("change", (e) => {
+        bulkQDraft.lessonId = e.target.value;
+        if (bulkQDraft.parsed?.questions) {
+          const lsObj = (activeTopic.lessons || []).find((l) => l.id === bulkQDraft.lessonId);
+          const lnum = lsObj ? lsObj.number : "";
+          getBulkQFlatItems().forEach(({ q }) => {
+            q.lesson_id = bulkQDraft.lessonId;
+            q.lesson = lnum;
+          });
+        }
+        render();
+      });
+
+      container.querySelector("#bq-default-level")?.addEventListener("change", (e) => {
+        bulkQDraft.defaultLevel = e.target.value || "thong_hieu";
+        render();
+      });
+
+      container.querySelector("#bulk-q-file-input")?.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        bulkQDraft.file = file;
+        bulkQDraft.loading = true;
+        bulkQDraft.parsed = null;
+        bulkQDraft.pdfReport = null;
+        bulkQDraft.filter = "all";
+        bulkQDraft.selectedIds = new Set();
+        render();
+        try {
+          const txtEl = container.querySelector("#bulk-q-upload-text");
+          const barEl = container.querySelector("#bulk-q-upload-bar");
+          let uploadFile = file;
+          if (/\.docx$/i.test(file.name)) {
+            const slimRes = await slimDocxFile(file, (msg) => {
+              if (txtEl) txtEl.textContent = msg;
+              if (barEl) barEl.style.width = "12%";
+            });
+            uploadFile = slimRes.file || file;
+          }
+          const res = await api.parseReviewQuestionsFile(activeTopic.id, uploadFile, {
+            lesson_id: bulkQDraft.lessonId,
+            cognitive_level: bulkQDraft.defaultLevel,
+            onProgress: (p) => {
+              if (p.phase === "uploading") {
+                if (txtEl) txtEl.textContent = `Đang tải file lên: ${p.percent}%...`;
+                if (barEl) barEl.style.width = `${Math.max(12, p.percent)}%`;
+              } else {
+                if (txtEl) txtEl.textContent = "Đã tải lên 100% — Đang nhận diện câu hỏi, đáp án & gợi ý lời giải...";
+                if (barEl) barEl.style.width = "100%";
+              }
+            },
+          });
+          bulkQDraft.parsed = res;
+          const allItems = getBulkQFlatItems();
+          bulkQDraft.selectedIds = new Set(allItems.map((it) => it.q.id));
+          pgStore.resetPage("bulk_q_preview");
+          const tot = res.stats?.total_questions || allItems.length;
+          if (tot > 0) {
+            showToast(
+              `Đã nhận diện ${tot} câu hỏi từ "${file.name}" (${res.stats?.total_keyed || 0} câu đã có sẵn đáp án). Vui lòng xem trước & bấm Lưu!`,
+              "success"
+            );
+          } else {
+            showToast("Chưa nhận diện được câu hỏi nào trong file. Vui lòng kiểm tra định dạng Câu 1., A. B. C. D.", "error");
+          }
+        } catch (err) {
+          bulkQDraft.file = null;
+          showToast(err.message || "Không thể đọc file câu hỏi.", "error");
+        } finally {
+          e.target.value = "";
+          bulkQDraft.loading = false;
+          render();
+        }
+      });
+
+      container.querySelector("#bulk-q-answer-pdf-input")?.addEventListener("change", async (e) => {
+        const pdfFile = e.target.files?.[0];
+        if (!pdfFile || !bulkQDraft.parsed?.questions) return;
+        bulkQDraft.applyingPdf = true;
+        render();
+        try {
+          const b64 = await fileToBase64(pdfFile);
+          const res = await api.applyAnswerPdfToDraftTopic({
+            topic: {
+              id: activeTopic.id,
+              title: activeTopic.title,
+              lessons: activeTopic.lessons || [],
+              review: bulkQDraft.parsed.questions,
+            },
+            pdf_filename: pdfFile.name,
+            pdf_base64: b64,
+          });
+          if (res?.topic?.review) {
+            bulkQDraft.parsed.questions = res.topic.review;
+          }
+          bulkQDraft.pdfReport = res.report || null;
+          showToast(res.message || "Đã đối chiếu đáp án từ file PDF!", "success");
+        } catch (err) {
+          showToast(err.message || "Không thể đối chiếu PDF Đáp án.", "error");
+        } finally {
+          e.target.value = "";
+          bulkQDraft.applyingPdf = false;
+          render();
+        }
+      });
+
+      container.querySelector("#btn-reset-bulk-q")?.addEventListener("click", () => {
+        bulkQDraft.file = null;
+        bulkQDraft.parsed = null;
+        bulkQDraft.pdfReport = null;
+        bulkQDraft.filter = "all";
+        bulkQDraft.selectedIds = new Set();
+        render();
+      });
+
+      container.querySelectorAll("[data-bq-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          bulkQDraft.filter = btn.dataset.bqFilter || "all";
+          pgStore.resetPage("bulk_q_preview");
+          render();
+        });
+      });
+
+      container.querySelector("#chk-bq-select-all")?.addEventListener("change", (e) => {
+        const checked = Boolean(e.target.checked);
+        bulkQDraft.selectedIds = checked ? new Set(getBulkQFlatItems().map((it) => it.q.id)) : new Set();
+        render();
+      });
+
+      container.querySelectorAll("[data-bq-check]").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const qid = chk.dataset.bqCheck;
+          if (e.target.checked) bulkQDraft.selectedIds.add(qid);
+          else bulkQDraft.selectedIds.delete(qid);
+          render();
+        });
+      });
+
+      const findBulkQById = (qid) => getBulkQFlatItems().find((it) => it.q.id === qid) || null;
+
+      container.querySelectorAll("[data-bq-lesson]").forEach((sel) => {
+        sel.addEventListener("change", () => {
+          const hit = findBulkQById(sel.dataset.bqLesson);
+          if (!hit) return;
+          const lsObj = (activeTopic.lessons || []).find((l) => l.id === sel.value);
+          hit.q.lesson_id = sel.value;
+          hit.q.lesson = lsObj ? lsObj.number : "";
+        });
+      });
+
+      container.querySelectorAll("[data-bq-level]").forEach((sel) => {
+        sel.addEventListener("change", () => {
+          const hit = findBulkQById(sel.dataset.bqLevel);
+          if (hit) hit.q.cognitive_level = sel.value || "thong_hieu";
+        });
+      });
+
+      container.querySelectorAll("[data-bq-mcq-ans]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const hit = findBulkQById(btn.dataset.bqMcqAns);
+          if (!hit) return;
+          hit.q.correct_index = Number(btn.dataset.bqOpt);
+          hit.q.answer_key_ready = true;
+          render();
+        });
+      });
+
+      container.querySelectorAll("[data-bq-tf-ans]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const hit = findBulkQById(btn.dataset.bqTfAns);
+          if (!hit) return;
+          const si = Number(btn.dataset.bqSi);
+          const val = btn.dataset.bqVal === "true";
+          if (hit.q.statements && hit.q.statements[si]) {
+            hit.q.statements[si].answer = val;
+            hit.q.answer_key_ready = hit.q.statements.every((s) => s.answer !== null && s.answer !== undefined);
+          }
+          render();
+        });
+      });
+
+      container.querySelectorAll("[data-bq-sa-ans]").forEach((inp) => {
+        inp.addEventListener("input", () => {
+          const hit = findBulkQById(inp.dataset.bqSaAns);
+          if (!hit) return;
+          const val = String(inp.value || "").trim().replace(/\./g, ",").slice(0, 6);
+          hit.q.accepted_answers = val ? [val] : [];
+          hit.q.answer_key_ready = Boolean(val);
+        });
+      });
+
+      container.querySelectorAll("[data-bq-exp]").forEach((inp) => {
+        inp.addEventListener("input", () => {
+          const hit = findBulkQById(inp.dataset.bqExp);
+          if (hit) hit.q.explanation = inp.value;
+        });
+      });
+
+      container.querySelector("#btn-commit-bulk-q")?.addEventListener("click", async () => {
+        if (!bulkQDraft.parsed?.questions || bulkQDraft.saving) return;
+        const qs = bulkQDraft.parsed.questions;
+        const bundle = {
+          mcq: (qs.mcq || []).filter((q) => bulkQDraft.selectedIds.has(q.id)),
+          true_false: (qs.true_false || []).filter((q) => bulkQDraft.selectedIds.has(q.id)),
+          short_answer: (qs.short_answer || []).filter((q) => bulkQDraft.selectedIds.has(q.id)),
+        };
+        const totalSel = bundle.mcq.length + bundle.true_false.length + bundle.short_answer.length;
+        if (totalSel === 0) {
+          showToast("Vui lòng chọn ít nhất 1 câu hỏi để lưu vào ngân hàng.", "error");
+          return;
+        }
+        bulkQDraft.saving = true;
+        render();
+        try {
+          const res = await api.bulkAddReviewQuestions(activeTopic.id, {
+            questions: bundle,
+            lesson_id: bulkQDraft.lessonId,
+          });
+          activeTopic = res.topic;
+          onTopicUpdated(res.topic);
+          examPool = null;
+          clientCache.setTeacherData({ examPool: null });
+          bulkQDraft.file = null;
+          bulkQDraft.parsed = null;
+          bulkQDraft.pdfReport = null;
+          bulkQDraft.selectedIds = new Set();
+          showToast(res.message || `Đã thêm ${totalSel} câu hỏi mới vào ngân hàng!`, "success");
+        } catch (err) {
+          showToast(err.message || "Không thể lưu danh sách câu hỏi.", "error");
+        } finally {
+          bulkQDraft.saving = false;
+          render();
+        }
       });
 
       container.querySelector("#admin-new-qtype")?.addEventListener("change", (e) => {

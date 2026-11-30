@@ -1938,6 +1938,11 @@ class Bio12Handler(BaseHTTPRequestHandler):
             meta, file_bytes = self._parse_upload_request(qs)
             return self._handle_upload_review_question_image(m_qimg.group(1), meta, file_bytes, qs)
 
+        m_qparse = re.match(r"^/api/topics/([a-zA-Z0-9_-]+)/review-questions/parse-file$", path)
+        if m_qparse:
+            meta, file_bytes = self._parse_upload_request(qs)
+            return self._handle_parse_review_questions_file(m_qparse.group(1), meta, file_bytes, qs)
+
         body = self.read_json_body()
 
         with DB_LOCK:
@@ -2034,6 +2039,186 @@ class Bio12Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": f"Lỗi khi phân tích đề thi: {e}"})
 
         return self.send_json(200, {"ok": True, **parsed})
+
+    def _handle_parse_review_questions_file(self, tid: str, body, file_bytes: bytes, qs):
+        """
+        Admin & Teacher: Phân tích file Word (.docx) hoặc PDF (.pdf) thành danh sách câu hỏi ôn tập 3 phần
+        áp dụng ĐÚNG quy tắc nhận diện câu hỏi, gạch chân / A. / Giải chi tiết / bảng đáp án & chuẩn hoá SGK hiện tại.
+        """
+        filename = (body.get("filename") or "").strip()
+        if not filename or not file_bytes:
+            return self.send_json(400, {"error": "Vui lòng chọn tệp Word (.docx) hoặc PDF (.pdf) chứa câu hỏi."})
+        ext = os.path.splitext(filename)[1].lower()
+        if ext not in (".docx", ".pdf"):
+            return self.send_json(400, {"error": "Chỉ hỗ trợ định dạng file Word (.docx) hoặc PDF (.pdf)."})
+
+        req_lesson_id = (body.get("lesson_id") or qs.get("lesson_id", [""])[0] or "").strip()
+        req_level = (body.get("cognitive_level") or qs.get("cognitive_level", ["thong_hieu"])[0] or "thong_hieu").strip().lower()
+        if req_level not in ("nhan_biet", "thong_hieu", "van_dung"):
+            req_level = "thong_hieu"
+
+        conn = get_conn()
+        try:
+            staff = self.require_teacher(conn, qs, body)
+            if not staff:
+                return
+            row = conn.execute("SELECT id, title, content_json FROM topics WHERE id = ?", (tid,)).fetchone()
+            if not row:
+                return self.send_json(404, {"error": "Không tìm thấy chủ đề."})
+            topic_obj = json.loads(row["content_json"] or "{}")
+            lessons = topic_obj.get("lessons") or []
+        finally:
+            conn.close()
+
+        ls_obj = next((l for l in lessons if l.get("id") == req_lesson_id), None) if req_lesson_id else (lessons[0] if lessons else None)
+        lesson_id = ls_obj.get("id", "") if ls_obj else ""
+        lesson_num = ls_obj.get("number", "") if ls_obj else ""
+
+        try:
+            parsed = parse_mock_exam_document(file_bytes, filename, next_order_number=1)
+        except Exception as e:
+            return self.send_json(400, {"error": f"Không thể đọc & phân tích file câu hỏi: {e}"})
+
+        def _detect_level(text: str, fallback: str) -> str:
+            t = str(text or "")
+            if re.search(r"(?:\[\s*NB\s*\]|\(\s*Nhận\s+biết\s*\)|Mức\s+độ\s*:\s*Nhận\s+biết)", t, re.IGNORECASE):
+                return "nhan_biet"
+            if re.search(r"(?:\[\s*VDC?\s*\]|\(\s*Vận\s+dụng(?:\s+cao)?\s*\)|Mức\s+độ\s*:\s*Vận\s+dụng)", t, re.IGNORECASE):
+                return "van_dung"
+            if re.search(r"(?:\[\s*TH\s*\]|\(\s*(?:Thông\s+)?hiểu\s*\)|Mức\s+độ\s*:\s*(?:Thông\s+)?hiểu)", t, re.IGNORECASE):
+                return "thong_hieu"
+            return fallback
+
+        raw_content = (parsed.get("draft") or {}).get("content") or {}
+        batch_tag = secrets.token_hex(3)
+
+        mcq_out = []
+        for idx, q in enumerate(raw_content.get("mcq") or [], 1):
+            opts = [str(o or "").strip() for o in (q.get("options") or [])]
+            if len(opts) < 2:
+                continue
+            corr = q.get("correct_index")
+            if corr is not None:
+                try:
+                    corr = int(corr)
+                    if corr < 0 or corr >= len(opts):
+                        corr = None
+                except Exception:
+                    corr = None
+            q_txt = str(q.get("question") or "").strip()
+            exp_txt = str(q.get("explanation") or "").strip()
+            mcq_out.append(
+                {
+                    "id": f"{tid}-mcq-{batch_tag}-{idx}",
+                    "orig_num": int(q.get("orig_num") or idx),
+                    "lesson_id": lesson_id,
+                    "lesson": lesson_num,
+                    "cognitive_level": _detect_level(f"{q_txt}\n{exp_txt}", req_level),
+                    "question": q_txt,
+                    "images": q.get("images") or [],
+                    "tables": q.get("tables") or [],
+                    "options": opts[:4],
+                    "correct_index": corr,
+                    "answer_key_ready": corr is not None,
+                    "explanation": exp_txt,
+                }
+            )
+
+        tf_out = []
+        for idx, q in enumerate(raw_content.get("true_false") or [], 1):
+            raw_stmts = q.get("statements") or []
+            stmts = []
+            for si, st in enumerate(raw_stmts[:4]):
+                if not isinstance(st, dict):
+                    continue
+                ans_v = st.get("answer")
+                if ans_v is not None:
+                    ans_v = bool(ans_v)
+                stmts.append(
+                    {
+                        "key": str(st.get("key") or chr(97 + si)).strip().lower()[:1] or chr(97 + si),
+                        "text": str(st.get("text") or "").strip(),
+                        "answer": ans_v,
+                        "explanation": str(st.get("explanation") or "").strip(),
+                    }
+                )
+            if not stmts:
+                continue
+            stem_txt = str(q.get("stem") or q.get("question") or "").strip()
+            exp_txt = str(q.get("explanation") or "").strip()
+            tf_out.append(
+                {
+                    "id": f"{tid}-tf-{batch_tag}-{idx}",
+                    "orig_num": int(q.get("orig_num") or idx),
+                    "lesson_id": lesson_id,
+                    "lesson": lesson_num,
+                    "cognitive_level": _detect_level(f"{stem_txt}\n{exp_txt}", req_level),
+                    "stem": stem_txt,
+                    "images": q.get("images") or [],
+                    "tables": q.get("tables") or [],
+                    "statements": stmts,
+                    "answer_key_ready": all(s["answer"] is not None for s in stmts),
+                    "explanation": exp_txt,
+                }
+            )
+
+        sa_out = []
+        for idx, q in enumerate(raw_content.get("short_answer") or [], 1):
+            acc = [str(x).strip() for x in (q.get("accepted_answers") or []) if str(x).strip()]
+            q_txt = str(q.get("question") or "").strip()
+            exp_txt = str(q.get("explanation") or "").strip()
+            if not q_txt:
+                continue
+            sa_out.append(
+                {
+                    "id": f"{tid}-sa-{batch_tag}-{idx}",
+                    "orig_num": int(q.get("orig_num") or idx),
+                    "lesson_id": lesson_id,
+                    "lesson": lesson_num,
+                    "cognitive_level": _detect_level(f"{q_txt}\n{exp_txt}", req_level),
+                    "question": q_txt,
+                    "images": q.get("images") or [],
+                    "tables": q.get("tables") or [],
+                    "accepted_answers": acc,
+                    "answer_key_ready": len(acc) > 0,
+                    "explanation": exp_txt,
+                }
+            )
+
+        mcq_keyed = sum(1 for q in mcq_out if q["answer_key_ready"])
+        tf_keyed = sum(1 for q in tf_out if q["answer_key_ready"])
+        sa_keyed = sum(1 for q in sa_out if q["answer_key_ready"])
+        total_q = len(mcq_out) + len(tf_out) + len(sa_out)
+        total_imgs = sum(len(q.get("images") or []) for q in (mcq_out + tf_out + sa_out))
+        total_tbls = sum(len(q.get("tables") or []) for q in (mcq_out + tf_out + sa_out))
+
+        return self.send_json(
+            200,
+            {
+                "ok": True,
+                "filename": filename,
+                "topic_id": tid,
+                "questions": {
+                    "mcq": mcq_out,
+                    "true_false": tf_out,
+                    "short_answer": sa_out,
+                },
+                "stats": {
+                    "total_questions": total_q,
+                    "mcq_count": len(mcq_out),
+                    "tf_count": len(tf_out),
+                    "sa_count": len(sa_out),
+                    "mcq_keyed": mcq_keyed,
+                    "tf_keyed": tf_keyed,
+                    "sa_keyed": sa_keyed,
+                    "total_keyed": mcq_keyed + tf_keyed + sa_keyed,
+                    "images_count": total_imgs,
+                    "tables_count": total_tbls,
+                },
+                "spelling_report": parsed.get("spelling_report") or {},
+                "warnings": parsed.get("warnings") or [],
+            },
+        )
 
     def _handle_parse_word_exam_for_mixer(self, body, file_bytes: bytes, qs):
         """Phân tích file Word (.docx) đề kiểm tra để Quản trị viên / Giáo viên trộn đề (nhận diện gạch chân, A., Giải chi tiết)."""
@@ -4054,6 +4239,192 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         "ok": True,
                         "deleted_id": exam_id,
                         "message": f"Đã xoá Đề số {row['order_number']} khỏi Phòng luyện tập.",
+                    },
+                )
+
+            # Admin & Teacher: Thêm hàng loạt câu hỏi ôn tập (từ file Word/PDF sau khi xem trước) mà KHÔNG thay đổi câu hỏi cũ
+            m_rev_bulk = re.match(r"^/api/topics/([a-zA-Z0-9_-]+)/review-questions/bulk-add$", path)
+            if m_rev_bulk:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                tid = m_rev_bulk.group(1)
+                q_bundle = body.get("questions")
+                if not isinstance(q_bundle, dict):
+                    return self.send_json(400, {"error": "Danh sách câu hỏi cần thêm không hợp lệ."})
+
+                row = conn.execute("SELECT * FROM topics WHERE id = ?", (tid,)).fetchone()
+                if not row:
+                    return self.send_json(404, {"error": "Không tìm thấy chủ đề."})
+
+                try:
+                    content = json.loads(row["content_json"]) or {}
+                except Exception:
+                    return self.send_json(500, {"error": "Dữ liệu chủ đề trong CSDL bị lỗi."})
+
+                lessons = content.get("lessons") or []
+                lesson_map = {str(l.get("id") or ""): l for l in lessons if isinstance(l, dict)}
+                def_lesson_id = str(body.get("lesson_id") or "").strip()
+                def_ls = lesson_map.get(def_lesson_id) or (lessons[0] if lessons else None)
+
+                review = content.setdefault("review", {"mcq": [], "true_false": [], "short_answer": []})
+                review.setdefault("mcq", [])
+                review.setdefault("true_false", [])
+                review.setdefault("short_answer", [])
+
+                def _norm_lvl(v: str) -> str:
+                    s = str(v or "").strip().lower()
+                    return s if s in ("nhan_biet", "thong_hieu", "van_dung") else "thong_hieu"
+
+                def _resolve_lesson(q_dict: dict):
+                    lid = str(q_dict.get("lesson_id") or "").strip()
+                    lobj = lesson_map.get(lid) or def_ls
+                    return (
+                        str(lobj.get("id") or "") if lobj else lid,
+                        str(lobj.get("number") or "") if lobj else str(q_dict.get("lesson") or ""),
+                    )
+
+                batch_id = secrets.token_hex(4)
+                added_mcq = 0
+                added_tf = 0
+                added_sa = 0
+
+                for idx, raw_q in enumerate(q_bundle.get("mcq") or [], 1):
+                    if not isinstance(raw_q, dict):
+                        continue
+                    q_txt = str(raw_q.get("question") or "").strip()
+                    opts = [str(o or "").strip() for o in (raw_q.get("options") or []) if str(o or "").strip()]
+                    if not q_txt or len(opts) < 2:
+                        continue
+                    corr = raw_q.get("correct_index")
+                    if corr is not None and str(corr) != "":
+                        try:
+                            corr = int(corr)
+                            if corr < 0 or corr >= len(opts):
+                                corr = None
+                        except Exception:
+                            corr = None
+                    else:
+                        corr = None
+                    lid, lnum = _resolve_lesson(raw_q)
+                    review["mcq"].append(
+                        {
+                            "id": f"{tid}-mcq-{batch_id}-{idx}",
+                            "lesson_id": lid,
+                            "lesson": lnum,
+                            "cognitive_level": _norm_lvl(raw_q.get("cognitive_level")),
+                            "question": q_txt,
+                            "images": raw_q.get("images") if isinstance(raw_q.get("images"), list) else [],
+                            "tables": raw_q.get("tables") if isinstance(raw_q.get("tables"), list) else [],
+                            "options": opts[:4],
+                            "correct_index": corr,
+                            "answer_key_ready": corr is not None,
+                            "explanation": str(raw_q.get("explanation") or "").strip(),
+                        }
+                    )
+                    added_mcq += 1
+
+                for idx, raw_q in enumerate(q_bundle.get("true_false") or [], 1):
+                    if not isinstance(raw_q, dict):
+                        continue
+                    stem_txt = str(raw_q.get("stem") or raw_q.get("question") or "").strip()
+                    raw_stmts = raw_q.get("statements") or []
+                    stmts = []
+                    for si, st in enumerate(raw_stmts[:4]):
+                        if not isinstance(st, dict):
+                            continue
+                        st_txt = str(st.get("text") or "").strip()
+                        if not st_txt:
+                            continue
+                        ans_v = st.get("answer")
+                        if isinstance(ans_v, str):
+                            ans_v = True if ans_v.lower() in ("true", "1", "đ", "đúng") else (False if ans_v.lower() in ("false", "0", "s", "sai") else None)
+                        elif ans_v is not None:
+                            ans_v = bool(ans_v)
+                        stmts.append(
+                            {
+                                "key": str(st.get("key") or chr(97 + si)).strip().lower()[:1] or chr(97 + si),
+                                "text": st_txt,
+                                "answer": ans_v,
+                                "explanation": str(st.get("explanation") or "").strip(),
+                            }
+                        )
+                    if not stem_txt or not stmts:
+                        continue
+                    lid, lnum = _resolve_lesson(raw_q)
+                    review["true_false"].append(
+                        {
+                            "id": f"{tid}-tf-{batch_id}-{idx}",
+                            "lesson_id": lid,
+                            "lesson": lnum,
+                            "cognitive_level": _norm_lvl(raw_q.get("cognitive_level")),
+                            "stem": stem_txt,
+                            "images": raw_q.get("images") if isinstance(raw_q.get("images"), list) else [],
+                            "tables": raw_q.get("tables") if isinstance(raw_q.get("tables"), list) else [],
+                            "statements": stmts,
+                            "answer_key_ready": all(s["answer"] is not None for s in stmts),
+                            "explanation": str(raw_q.get("explanation") or "").strip(),
+                        }
+                    )
+                    added_tf += 1
+
+                for idx, raw_q in enumerate(q_bundle.get("short_answer") or [], 1):
+                    if not isinstance(raw_q, dict):
+                        continue
+                    q_txt = str(raw_q.get("question") or "").strip()
+                    if not q_txt:
+                        continue
+                    raw_acc = raw_q.get("accepted_answers") or []
+                    if isinstance(raw_acc, str):
+                        raw_acc = [x.strip() for x in raw_acc.split("|") if x.strip()]
+                    acc = [str(x).strip().replace(".", ",")[:6] for x in raw_acc if str(x).strip()]
+                    lid, lnum = _resolve_lesson(raw_q)
+                    review["short_answer"].append(
+                        {
+                            "id": f"{tid}-sa-{batch_id}-{idx}",
+                            "lesson_id": lid,
+                            "lesson": lnum,
+                            "cognitive_level": _norm_lvl(raw_q.get("cognitive_level")),
+                            "question": q_txt,
+                            "images": raw_q.get("images") if isinstance(raw_q.get("images"), list) else [],
+                            "tables": raw_q.get("tables") if isinstance(raw_q.get("tables"), list) else [],
+                            "accepted_answers": acc,
+                            "answer_key_ready": len(acc) > 0,
+                            "explanation": str(raw_q.get("explanation") or "").strip(),
+                        }
+                    )
+                    added_sa += 1
+
+                total_added = added_mcq + added_tf + added_sa
+                if total_added == 0:
+                    return self.send_json(400, {"error": "Không có câu hỏi hợp lệ nào được chọn để thêm vào ngân hàng."})
+
+                ts = now_iso()
+                conn.execute(
+                    """
+                    UPDATE topics
+                    SET content_json = ?, updated_by = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (json.dumps(content, ensure_ascii=False), staff["id"], ts, tid),
+                )
+                conn.commit()
+                app_cache.invalidate_topics(tid)
+                content["updated_at"] = ts
+                content["can_view_review_keys"] = True
+                return self.send_json(
+                    201,
+                    {
+                        "ok": True,
+                        "added_counts": {
+                            "mcq": added_mcq,
+                            "true_false": added_tf,
+                            "short_answer": added_sa,
+                            "total": total_added,
+                        },
+                        "topic": content,
+                        "updated_at": ts,
+                        "message": f"Đã thêm {total_added} câu hỏi mới (TN: {added_mcq} · Đ/S: {added_tf} · TLN: {added_sa}) vào ngân hàng ôn tập!",
                     },
                 )
 
