@@ -20,6 +20,7 @@ const ADMIN_NAV_ICONS = {
   exam_mixer: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>`,
   content: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>`,
   scores: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`,
+  proctoring: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
   pw_alerts: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
 };
 
@@ -240,6 +241,73 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   let studentExcelResult = null;
   let studentExcelLoading = false;
 
+  // Trạng thái Chế độ Kiểm tra lấy điểm & Giám sát chống gian lận 4 tầng
+  let proctorExams = null;
+  let proctorReport = null;
+  let proctorLoading = false;
+  let proctorCreating = false;
+  let proctorExamFilter = "";
+  let proctorClassFilter = "";
+  let proctorIntegrityFilter = "";
+  let proctorTimelineModal = null; // null | { loading, error, data }
+  let proctorDraftTopicId = activeTopic?.id || topicsList[0]?.id || "chu-de-1";
+  let proctorDraftQuizType = "mcq";
+  let proctorDraftMcqCount = 20;
+  let proctorTopicLessonsCache = {}; // { [topicId]: lessons[] }
+
+  async function ensureProctorTopicLessons(tid) {
+    if (!tid) return;
+    if (proctorTopicLessonsCache[tid]) return;
+    if (activeTopic && activeTopic.id === tid && Array.isArray(activeTopic.lessons)) {
+      proctorTopicLessonsCache[tid] = activeTopic.lessons;
+      return;
+    }
+    try {
+      const res = await api.getTopic(tid);
+      proctorTopicLessonsCache[tid] = res?.topic?.lessons || [];
+    } catch {
+      proctorTopicLessonsCache[tid] = [];
+    }
+  }
+
+  async function ensureProctoringLoaded(force = false) {
+    if (proctorLoading) return;
+    if (!force && proctorExams !== null && proctorReport !== null) return;
+    proctorLoading = true;
+    render();
+    try {
+      const [exRes, repRes] = await Promise.all([
+        api.getGradedExams("", false),
+        api.staffProctorReport({
+          exam_id: proctorExamFilter,
+          class_name: proctorClassFilter,
+          integrity: proctorIntegrityFilter,
+        }),
+        ensureProctorTopicLessons(proctorDraftTopicId),
+      ]);
+      proctorExams = exRes?.exams || [];
+      proctorReport = repRes || { summary: {}, sessions: [] };
+    } catch (err) {
+      showToast(err.message || "Không thể tải dữ liệu Giám sát chống gian lận.", "error");
+    } finally {
+      proctorLoading = false;
+      render();
+    }
+  }
+
+  async function openProctorTimelineModal(sessionUid) {
+    if (!sessionUid) return;
+    proctorTimelineModal = { loading: true, error: "", data: null };
+    render();
+    try {
+      const data = await api.staffProctorSessionTimeline(sessionUid);
+      proctorTimelineModal = { loading: false, error: "", data };
+    } catch (err) {
+      proctorTimelineModal = { loading: false, error: err.message || "Không thể tải nhật ký vi phạm.", data: null };
+    }
+    render();
+  }
+
   // Kho lưu trạng thái phân trang chuẩn Ant Design cho toàn bộ bảng Quản trị viên & Giáo viên
   const pgStore = createPaginationStore({
     members_all_users: { pageSize: 10 },
@@ -252,6 +320,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
     scores_students: { pageSize: 10 },
     scores_attempts: { pageSize: 10 },
     scores_high_error: { pageSize: 10 },
+    proctor_sessions: { pageSize: 10 },
     pw_alerts: { pageSize: 10 },
     content_topics: { pageSize: 10 },
     word_mixer_preview: { pageSize: 10 },
@@ -536,6 +605,13 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
             <span class="admin-nav-sub">Tỉ lệ % &amp; Đợt ôn tập</span>
           </span>
         </button>
+        <button type="button" class="admin-nav-tab ${subtab === "proctoring" ? "active" : ""}" data-tsub="proctoring">
+          <span class="admin-nav-icon">${ADMIN_NAV_ICONS.proctoring}</span>
+          <span class="admin-nav-text">
+            <span class="admin-nav-title">Kiểm tra &amp; Chống gian lận</span>
+            <span class="admin-nav-sub">Phòng lấy điểm &amp; Nhật ký 4 tầng</span>
+          </span>
+        </button>
         ${isAdmin
         ? `<button type="button" class="admin-nav-tab ${unreadPw > 0 ? "has-alert" : ""} ${subtab === "pw_alerts" ? "active" : ""}" data-tsub="pw_alerts">
                  <span class="admin-nav-icon">${ADMIN_NAV_ICONS.pw_alerts}</span>
@@ -558,12 +634,15 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
             ? renderContentStudio()
             : subtab === "scores"
               ? renderScoresView(classes)
-              : subtab === "pw_alerts" && isAdmin
-                ? renderPasswordAlertsView()
-                : renderMembersView()
+              : subtab === "proctoring"
+                ? renderProctoringView(classes)
+                : subtab === "pw_alerts" && isAdmin
+                  ? renderPasswordAlertsView()
+                  : renderMembersView()
       }
       </div>
       ${renderAnalyticsModal()}
+      ${renderProctorTimelineModal()}
     `;
 
     container.querySelectorAll("[data-tsub]").forEach((btn) => {
@@ -577,6 +656,9 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         } else if (subtab === "exam_mixer" && examMixerMode === "word" && wordMixer.sampleFiles === null) {
           render();
           ensureSampleExamsLoaded();
+        } else if (subtab === "proctoring") {
+          render();
+          ensureProctoringLoaded(false);
         } else {
           render();
         }
@@ -588,6 +670,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       clientCache.invalidateTeacherData();
       loadOverview(true);
       if (subtab === "exam_mixer") ensureExamPoolLoaded();
+      if (subtab === "proctoring") ensureProctoringLoaded(true);
       showToast("Đã làm mới dữ liệu.", "success");
     });
 
@@ -2102,7 +2185,22 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                 </div>
                               </td>
                               <td class="rt-nowrap">
-                                <span class="rt-num-badge is-slate" title="${escapeHtml(typeLabel[a.quiz_type] || a.quiz_type)}">${escapeHtml(shortTypeLabel[a.quiz_type] || a.quiz_type)}</span>
+                                <div class="rt-stack">
+                                  <span class="rt-num-badge is-slate" title="${escapeHtml(typeLabel[a.quiz_type] || a.quiz_type)}">${escapeHtml(shortTypeLabel[a.quiz_type] || a.quiz_type)}</span>
+                                  ${a.proctoring && a.proctoring.exam_mode === "graded"
+                                    ? (() => {
+                                      const ist = a.proctoring.integrity_status || "valid";
+                                      const pCls = ist === "valid" ? "is-teal" : ist === "warning" ? "is-amber" : "is-red";
+                                      const pTxt =
+                                        ist === "valid"
+                                          ? "🟢 Lấy điểm · Hợp lệ"
+                                          : ist === "warning"
+                                          ? `🟡 ${a.proctoring.violation_count || 0} vi phạm`
+                                          : `🔴 ${a.proctoring.violation_count || 0} vi phạm · ${a.proctoring.total_away_seconds || 0}s`;
+                                      return `<button type="button" class="rt-num-badge ${pCls}" data-open-proctor-tl="${escapeHtml(a.proctoring.session_uid || "")}" style="cursor:pointer;border:none;margin-top:3px;" title="Xem nhật ký giám sát chống gian lận">${pTxt}</button>`;
+                                    })()
+                                    : ""}
+                                </div>
                               </td>
                               <td class="rt-nowrap">
                                 <div class="rt-stack">
@@ -3341,6 +3439,454 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
             </table>
           </div>
           ${renderAntdPagination(studentsPage, { unitLabel: "học sinh" })}
+        </div>
+      </div>
+    `;
+  }
+
+  // ================== 5B. CHẾ ĐỘ KIỂM TRA LẤY ĐIỂM & GIÁM SÁT CHỐNG GIAN LẬN 4 TẦNG ==================
+  function renderProctoringView(classes) {
+    const exams = proctorExams || [];
+    const rep = proctorReport || { summary: {}, sessions: [] };
+    const sm = rep.summary || {};
+    const sessions = rep.sessions || [];
+    const sessPage = pgStore.paginate("proctor_sessions", sessions, 10);
+    const curLessons = proctorTopicLessonsCache[proctorDraftTopicId] || [];
+    const typeLabel = {
+      mcq: "Trắc nghiệm 4 đáp án",
+      true_false: "Trắc nghiệm Đúng / Sai",
+      short_answer: "Trả lời ngắn",
+      combined: "Đề tổng hợp 3 phần",
+    };
+    const defaultMins =
+      proctorDraftQuizType === "mcq"
+        ? proctorDraftMcqCount === 40
+          ? 30
+          : 15
+        : proctorDraftQuizType === "combined"
+        ? 50
+        : 20;
+
+    return `
+      <div style="display:flex;flex-direction:column;gap:18px;">
+        <!-- CARD 1: TẠO & MỞ PHÒNG KIỂM TRA LẤY ĐIỂM 4 TẦNG -->
+        <div class="card" style="border:1.5px solid var(--primary-border);background:linear-gradient(135deg,#f0fdfa 0%,#ffffff 100%);">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+            <div>
+              <h3 class="card-title" style="margin:0 0 4px;color:#0f4c46;">🛡 Mở Phòng Kiểm tra lấy điểm (Chống gian lận 4 tầng)</h3>
+              <p style="margin:0;font-size:0.83rem;color:var(--text-secondary);line-height:1.5;">
+                Học sinh ôn tập tự do như bình thường; chỉ khi vào <strong>Phòng Kiểm tra lấy điểm</strong> mới kích hoạt đủ 4 tầng:
+                <em>(1) Giám sát chuyển tab / ứng dụng / toàn màn hình · (2) Khóa 1 thiết bị &amp; khóa Lý thuyết · (3) Mã PIN + Chấm kín + Watermark SBD · (4) Nhật ký giám sát độ tin cậy</em>.
+              </p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-proctor-reload" ${proctorLoading ? "disabled" : ""}>
+              ${proctorLoading ? "Đang tải..." : "↻ Làm mới giám sát"}
+            </button>
+          </div>
+
+          <form id="staff-create-graded-exam-form" style="padding:14px;border-radius:12px;background:#ffffff;border:1px solid var(--border);display:flex;flex-direction:column;gap:12px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+              <div class="form-group" style="margin:0;">
+                <label>Chủ đề kiểm tra *</label>
+                <select class="form-control form-control-sm" name="topic_id" id="ge-topic-select" required>
+                  ${(topicsList.length ? topicsList : activeTopic ? [activeTopic] : [])
+                    .map(
+                      (t) =>
+                        `<option value="${escapeHtml(t.id)}" ${proctorDraftTopicId === t.id ? "selected" : ""}>${escapeHtml(t.title)}</option>`
+                    )
+                    .join("")}
+                </select>
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Dạng đề ôn tập *</label>
+                <select class="form-control form-control-sm" name="quiz_type" id="ge-quiz-type">
+                  <option value="mcq" ${proctorDraftQuizType === "mcq" ? "selected" : ""}>3.1 Trắc nghiệm 4 đáp án</option>
+                  <option value="true_false" ${proctorDraftQuizType === "true_false" ? "selected" : ""}>3.2 Trắc nghiệm Đúng / Sai (4 câu)</option>
+                  <option value="short_answer" ${proctorDraftQuizType === "short_answer" ? "selected" : ""}>3.3 Trả lời ngắn (10 câu)</option>
+                  <option value="combined" ${proctorDraftQuizType === "combined" ? "selected" : ""}>3.4 Đề tổng hợp 3 phần (28 câu)</option>
+                </select>
+              </div>
+              ${
+                proctorDraftQuizType === "mcq"
+                  ? `
+                <div class="form-group" style="margin:0;">
+                  <label>Phạm vi bài học (MCQ)</label>
+                  <select class="form-control form-control-sm" name="lesson_id">
+                    <option value="">Toàn chủ đề</option>
+                    ${curLessons
+                      .map((l) => `<option value="${escapeHtml(l.id)}">${escapeHtml(l.number)}: ${escapeHtml(l.title)}</option>`)
+                      .join("")}
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label>Số câu MCQ</label>
+                  <select class="form-control form-control-sm" name="mcq_count" id="ge-mcq-count">
+                    <option value="20" ${proctorDraftMcqCount === 20 ? "selected" : ""}>20 câu (15 phút)</option>
+                    <option value="40" ${proctorDraftMcqCount === 40 ? "selected" : ""}>40 câu (30 phút)</option>
+                  </select>
+                </div>
+              `
+                  : ""
+              }
+              <div class="form-group" style="margin:0;">
+                <label>Tên phòng kiểm tra (để trống = tự đặt)</label>
+                <input class="form-control form-control-sm" name="title" placeholder="VD: Kiểm tra 15 phút - Chủ đề 1 (Tiết 2)" />
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+              <div class="form-group" style="margin:0;">
+                <label>Thời gian làm bài (phút)</label>
+                <input type="number" min="3" max="180" class="form-control form-control-sm" name="duration_minutes" value="${defaultMins}" />
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Mã PIN 6 số (trống = tự sinh)</label>
+                <input type="text" maxlength="10" class="form-control form-control-sm" name="access_pin" placeholder="Tự sinh 6 số ngẫu nhiên" />
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Tự động đóng phòng sau</label>
+                <select class="form-control form-control-sm" name="window_minutes">
+                  <option value="0">Mở cho đến khi GV đóng tay</option>
+                  <option value="45">45 phút (1 tiết học)</option>
+                  <option value="60">60 phút</option>
+                  <option value="90">90 phút (2 tiết học)</option>
+                  <option value="120">120 phút</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Số lần vi phạm tối đa</label>
+                <input type="number" min="1" max="10" class="form-control form-control-sm" name="max_violations" value="3" />
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Tổng giây rời màn hình tối đa</label>
+                <input type="number" min="5" max="300" class="form-control form-control-sm" name="max_away_seconds" value="15" />
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);font-size:0.81rem;">
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;">
+                <input type="checkbox" name="require_fullscreen" checked />
+                <span><strong>Tầng 1:</strong> Bắt buộc Toàn màn hình (Desktop)</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;">
+                <input type="checkbox" name="auto_submit_on_limit" checked />
+                <span><strong>Tầng 1:</strong> Tự động thu bài khi vượt ngưỡng</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;">
+                <input type="checkbox" name="lock_single_device" checked />
+                <span><strong>Tầng 2:</strong> Khóa 1 thiết bị / trình duyệt duy nhất</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;">
+                <input type="checkbox" name="lock_study_content" checked />
+                <span><strong>Tầng 2:</strong> Khóa Lý thuyết &amp; HTKT khi đang thi</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;">
+                <input type="checkbox" name="hide_answers_until_released" checked />
+                <span><strong>Tầng 3:</strong> Chấm kín (Ẩn đáp án chờ GV mở)</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;">
+                <input type="checkbox" name="enable_watermark" checked />
+                <span><strong>Tầng 3:</strong> Phủ Watermark SBD &amp; Họ tên HS</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;">
+                <input type="checkbox" name="show_score_immediately" checked />
+                <span><strong>Tầng 3:</strong> Cho HS xem điểm ngay sau khi nộp</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;">
+                <input type="checkbox" name="use_pin" checked />
+                <span><strong>Tầng 3:</strong> Yêu cầu nhập Mã PIN phòng thi</span>
+              </label>
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary" ${proctorCreating ? "disabled" : ""}>
+                ${proctorCreating ? "Đang tạo phòng..." : "🛡 MỞ PHÒNG KIỂM TRA LẤY ĐIỂM"}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- CARD 2: DANH SÁCH PHÒNG KIỂM TRA LẤY ĐIỂM -->
+        <div class="card">
+          <div class="rt-card-head">
+            <div>
+              <h3 class="card-title" style="margin:0 0 2px;">Danh sách Phòng Kiểm tra lấy điểm (${exams.length})</h3>
+              <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                Cung cấp <strong>Mã PIN 6 số</strong> cho lớp vào đúng tiết kiểm tra; bấm <strong>🔓 Công bố đáp án</strong> sau khi cả lớp nộp bài xong.
+              </p>
+            </div>
+          </div>
+
+          <div class="rt-table-wrap">
+            <table class="rt-table">
+              <thead>
+                <tr>
+                  <th>Phòng kiểm tra &amp; Phạm vi</th>
+                  <th>Mã PIN</th>
+                  <th>Quy chế 4 tầng</th>
+                  <th>Tiến độ lớp</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác nhanh</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${exams.length
+                  ? exams
+                      .map((ex) => {
+                        const est = ex.stats || { in_progress: 0, submitted: 0, flagged: 0, warning: 0, valid: 0 };
+                        return `
+                          <tr style="${!ex.is_active ? "opacity:0.75;background:#f8fafc;" : ""}">
+                            <td>
+                              <div class="rt-stack">
+                                <span class="rt-primary">${escapeHtml(ex.title)}</span>
+                                <span class="rt-sub">${escapeHtml(ex.topic_title || ex.topic_id)} · ${escapeHtml(ex.lesson_label)} · ${escapeHtml(typeLabel[ex.quiz_type] || ex.quiz_type)} (${ex.duration_minutes}p)</span>
+                                ${ex.closes_at ? `<span class="rt-sub">Đóng phòng: ${formatDateTimeVN(ex.closes_at)}</span>` : ""}
+                              </div>
+                            </td>
+                            <td class="rt-nowrap">
+                              ${ex.access_pin
+                                ? `<div style="display:flex;align-items:center;gap:6px;">
+                                     <code style="font-size:0.98rem;font-weight:800;letter-spacing:0.12em;padding:4px 8px;border-radius:6px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;">${escapeHtml(ex.access_pin)}</code>
+                                     <button type="button" class="btn btn-ghost btn-sm" data-copy-pin="${escapeHtml(ex.access_pin)}" title="Sao chép mã PIN" style="padding:3px 6px;">📋</button>
+                                     <button type="button" class="btn btn-ghost btn-sm" data-regen-pin="${ex.id}" title="Đổi mã PIN 6 số mới" style="padding:3px 6px;">🔄</button>
+                                   </div>`
+                                : `<span style="color:var(--text-muted);font-size:0.78rem;">Không dùng PIN</span>`
+                              }
+                            </td>
+                            <td style="font-size:0.75rem;line-height:1.5;">
+                              <div>Tối đa <strong>${ex.max_violations}</strong> vi phạm · <strong>${ex.max_away_seconds}s</strong>${ex.auto_submit_on_limit ? " (tự thu bài)" : ""}</div>
+                              <div style="color:var(--text-muted);">
+                                ${[
+                                  ex.require_fullscreen ? "Fullscreen" : "",
+                                  ex.lock_single_device ? "1 thiết bị" : "",
+                                  ex.lock_study_content ? "Khóa LT" : "",
+                                  ex.enable_watermark ? "Watermark" : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </div>
+                            </td>
+                            <td class="rt-nowrap">
+                              <div class="rt-stack">
+                                <span class="rt-primary">Đã nộp: <strong>${est.submitted}</strong>${est.in_progress ? ` · <span style="color:#0369a1;">Đang thi: ${est.in_progress}</span>` : ""}</span>
+                                <span class="rt-sub">🟢 ${est.valid} · 🟡 ${est.warning} · 🔴 ${est.flagged}</span>
+                              </div>
+                            </td>
+                            <td class="rt-nowrap">
+                              <div class="rt-stack" style="gap:4px;">
+                                <span class="rt-num-badge ${ex.is_active ? "is-teal" : "is-slate"}">${ex.is_active ? "● Đang mở phòng" : "⏹ Đã đóng"}</span>
+                                ${ex.hide_answers_until_released
+                                  ? `<span class="rt-num-badge ${ex.answers_released ? "is-blue" : "is-amber"}">${ex.answers_released ? "🔓 Đã công bố đáp án" : "🔒 Đang ẩn đáp án"}</span>`
+                                  : `<span class="rt-sub">Hiện đáp án ngay</span>`
+                                }
+                              </div>
+                            </td>
+                            <td class="rt-nowrap">
+                              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                ${ex.hide_answers_until_released
+                                  ? `<button type="button" class="btn btn-sm ${ex.answers_released ? "btn-secondary" : "btn-primary"}" data-toggle-release="${ex.id}" data-next-release="${ex.answers_released ? "0" : "1"}">
+                                       ${ex.answers_released ? "🔒 Ẩn lại ĐA" : "🔓 Công bố ĐA"}
+                                     </button>`
+                                  : ""
+                                }
+                                <button type="button" class="btn btn-sm btn-secondary" data-toggle-exam-active="${ex.id}" data-next-active="${ex.is_active ? "0" : "1"}">
+                                  ${ex.is_active ? "⏹ Đóng phòng" : "▶ Mở lại"}
+                                </button>
+                                <button type="button" class="btn btn-sm btn-ghost" data-filter-by-exam="${ex.id}" title="Lọc nhật ký giám sát theo phòng này">🔍 Nhật ký</button>
+                                <button type="button" class="btn btn-sm btn-ghost" data-delete-exam="${ex.id}" style="color:var(--red);" title="Xoá / Đóng phòng">🗑</button>
+                              </div>
+                            </td>
+                          </tr>
+                        `;
+                      })
+                      .join("")
+                  : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px;">Chưa có Phòng Kiểm tra lấy điểm nào. Hãy dùng biểu mẫu ở trên để mở phòng kiểm tra đầu tiên!</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- CARD 3 (TẦNG 4): NHẬT KÝ GIÁM SÁT CHỐNG GIAN LẬN & ĐỘ TIN CẬY BÀI LÀM -->
+        <div class="card">
+          <div class="rt-card-head">
+            <div>
+              <h3 class="card-title" style="margin:0 0 2px;">🚨 Tầng 4 — Nhật ký Giám sát Chống gian lận &amp; Độ tin cậy bài làm (${sessions.length})</h3>
+              <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                Theo dõi trực tiếp số lần rời màn hình, chuyển trình duyệt/ứng dụng, tổng thời gian vắng mặt, đăng nhập đa thiết bị và tốc độ làm bài bất thường.
+              </p>
+            </div>
+            <div class="rt-toolbar" style="flex-wrap:wrap;">
+              <select id="proc-exam-filter" class="form-control form-control-sm" style="width:auto;max-width:230px;">
+                <option value="">Tất cả phòng kiểm tra</option>
+                ${exams.map((ex) => `<option value="${ex.id}" ${String(proctorExamFilter) === String(ex.id) ? "selected" : ""}>${escapeHtml(ex.title)}</option>`).join("")}
+              </select>
+              <select id="proc-class-filter" class="form-control form-control-sm" style="width:auto;">
+                <option value="">Tất cả lớp</option>
+                ${classes.map((c) => `<option value="${escapeHtml(c)}" ${proctorClassFilter === c ? "selected" : ""}>Lớp ${escapeHtml(c)}</option>`).join("")}
+              </select>
+              <select id="proc-integrity-filter" class="form-control form-control-sm" style="width:auto;">
+                <option value="" ${proctorIntegrityFilter === "" ? "selected" : ""}>Tất cả mức độ tin cậy</option>
+                <option value="flagged" ${proctorIntegrityFilter === "flagged" ? "selected" : ""}>🔴 Nghi vấn / Tự thu bài</option>
+                <option value="warning" ${proctorIntegrityFilter === "warning" ? "selected" : ""}>🟡 Cần lưu ý</option>
+                <option value="valid" ${proctorIntegrityFilter === "valid" ? "selected" : ""}>🟢 Hợp lệ</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin-bottom:14px;">
+            <div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);text-align:center;">
+              <div style="font-size:0.74rem;color:var(--text-muted);">Tổng lượt giám sát</div>
+              <strong style="font-size:1.15rem;">${sm.total || 0}</strong>
+            </div>
+            <div style="padding:10px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;text-align:center;">
+              <div style="font-size:0.74rem;color:#15803d;">🟢 Hợp lệ</div>
+              <strong style="font-size:1.15rem;color:#15803d;">${sm.valid || 0}</strong>
+            </div>
+            <div style="padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;text-align:center;">
+              <div style="font-size:0.74rem;color:#b45309;">🟡 Cần lưu ý</div>
+              <strong style="font-size:1.15rem;color:#b45309;">${sm.warning || 0}</strong>
+            </div>
+            <div style="padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;text-align:center;">
+              <div style="font-size:0.74rem;color:#b91c1c;">🔴 Nghi vấn / Tự thu bài</div>
+              <strong style="font-size:1.15rem;color:#b91c1c;">${(sm.flagged || 0) + (sm.auto_submitted || 0)}</strong>
+            </div>
+          </div>
+
+          <div class="rt-table-wrap">
+            <table class="rt-table">
+              <thead>
+                <tr>
+                  <th>Học sinh</th>
+                  <th>Phòng kiểm tra</th>
+                  <th>Điểm &amp; Thời gian</th>
+                  <th>Vi phạm</th>
+                  <th>Tổng rời trang</th>
+                  <th>Độ tin cậy</th>
+                  <th>Chi tiết</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${sessPage.items.length
+                  ? sessPage.items
+                      .map((s) => {
+                        const ist = s.integrity_status || "valid";
+                        const badgeCls = ist === "valid" ? "is-teal" : ist === "warning" ? "is-amber" : "is-red";
+                        const badgeIcon = ist === "valid" ? "🟢" : ist === "warning" ? "🟡" : ist === "auto_submitted" ? "⛔" : "🔴";
+                        return `
+                          <tr style="${ist === "flagged" || ist === "auto_submitted" ? "background:#fef2f2;" : ist === "warning" ? "background:#fffbeb;" : ""}">
+                            <td>
+                              <div class="rt-stack">
+                                <span class="rt-primary">${escapeHtml(s.full_name)}</span>
+                                <span class="rt-sub">${escapeHtml(s.class_name || "—")} · @${escapeHtml(s.username)}</span>
+                              </div>
+                            </td>
+                            <td>
+                              <div class="rt-stack">
+                                <span class="rt-truncate" style="max-width:220px;font-weight:600;" title="${escapeHtml(s.exam_title)}">${escapeHtml(s.exam_title)}</span>
+                                <span class="rt-sub">${s.status === "in_progress" ? "⏳ Đang làm bài..." : formatDateTimeVN(s.submitted_at)}</span>
+                              </div>
+                            </td>
+                            <td class="rt-nowrap">
+                              <div class="rt-stack">
+                                <span class="rt-primary">${s.status === "submitted" && s.score !== null && s.score !== undefined ? `${s.score} / ${s.max_score} đ` : "Đang thi"}</span>
+                                <span class="rt-sub">${s.actual_duration_seconds ? formatDuration(s.actual_duration_seconds) : "—"}${s.speed_anomaly ? ` · <strong style="color:#b45309;">⚡ Quá nhanh</strong>` : ""}</span>
+                              </div>
+                            </td>
+                            <td class="rt-nowrap">
+                              <span class="rt-num-badge ${s.violation_count >= s.max_violations ? "is-red" : s.violation_count > 0 ? "is-amber" : "is-slate"}">${s.violation_count} / ${s.max_violations} lần</span>
+                            </td>
+                            <td class="rt-nowrap">
+                              <span class="rt-num-badge ${s.total_away_seconds >= s.max_away_seconds ? "is-red" : s.total_away_seconds > 0 ? "is-amber" : "is-slate"}">${s.total_away_seconds}s / ${s.max_away_seconds}s</span>
+                            </td>
+                            <td class="rt-nowrap">
+                              <span class="rt-num-badge ${badgeCls}">${badgeIcon} ${escapeHtml(s.integrity_label || ist)}</span>
+                              ${s.forced_submit_reason ? `<div class="rt-sub" style="color:#b91c1c;max-width:210px;white-space:normal;">${escapeHtml(s.forced_submit_reason)}</div>` : ""}
+                            </td>
+                            <td class="rt-nowrap">
+                              <button type="button" class="btn btn-secondary btn-sm" data-open-proctor-tl="${escapeHtml(s.session_uid)}">🔍 Nhật ký</button>
+                            </td>
+                          </tr>
+                        `;
+                      })
+                      .join("")
+                  : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px;">Chưa có dữ liệu giám sát cho bộ lọc hiện tại.</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+          ${renderAntdPagination(sessPage, { unitLabel: "bài kiểm tra" })}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderProctorTimelineModal() {
+    if (!proctorTimelineModal) return "";
+    const d = proctorTimelineModal.data;
+    const evs = d?.events || [];
+    const ist = d?.integrity_status || "valid";
+    const badgeCls = ist === "valid" ? "pill-green" : ist === "warning" ? "pill-amber" : "pill-red";
+    return `
+      <div class="analytics-modal-backdrop" id="proctor-tl-backdrop">
+        <div class="analytics-modal-box" style="max-width:820px;" role="dialog" aria-modal="true">
+          <div class="analytics-modal-head">
+            <div>
+              <h3 style="margin:0 0 3px;font-size:1.08rem;">🛡 Nhật ký Giám sát Chống gian lận${d ? ` — ${escapeHtml(d.full_name)}` : ""}</h3>
+              ${d ? `<div style="font-size:0.82rem;color:var(--text-muted);">@${escapeHtml(d.username)} · Lớp ${escapeHtml(d.class_name || "—")} · ${escapeHtml(d.exam_title)}</div>` : ""}
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-close-proctor-tl">✕ Đóng</button>
+          </div>
+          <div class="analytics-modal-body">
+            ${proctorTimelineModal.loading
+              ? `<div style="text-align:center;padding:36px;"><div class="spinner" style="margin:0 auto 10px;"></div>Đang tải nhật ký sự kiện...</div>`
+              : proctorTimelineModal.error
+              ? `<div class="card" style="border-color:#fecaca;color:var(--red);">${escapeHtml(proctorTimelineModal.error)}</div>`
+              : `
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);margin-bottom:14px;">
+                  <span class="pill ${badgeCls}">${escapeHtml(d.integrity_label)}</span>
+                  <span class="pill pill-primary">Điểm: ${d.score !== null && d.score !== undefined ? `${d.score}/${d.max_score}` : "Đang làm"}</span>
+                  <span class="pill pill-muted">Vi phạm: ${d.violation_count}/${d.max_violations} lần</span>
+                  <span class="pill pill-muted">Tổng rời trang: ${d.total_away_seconds}s/${d.max_away_seconds}s</span>
+                  <span class="pill pill-muted">Bắt đầu: ${formatDateTimeVN(d.started_at)}</span>
+                  ${d.submitted_at ? `<span class="pill pill-muted">Nộp lúc: ${formatDateTimeVN(d.submitted_at)}</span>` : ""}
+                </div>
+                ${d.forced_submit_reason
+                  ? `<div style="padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:0.84rem;margin-bottom:14px;">
+                       <strong>⛔ Lý do hệ thống tự động thu bài:</strong> ${escapeHtml(d.forced_submit_reason)}
+                     </div>`
+                  : ""
+                }
+                ${evs.length
+                  ? `
+                    <div class="rt-table-wrap">
+                      <table class="rt-table">
+                        <thead>
+                          <tr><th>STT</th><th>Mốc thời gian</th><th>Loại hành vi phát hiện</th><th>Rời trang</th><th>Chi tiết</th></tr>
+                        </thead>
+                        <tbody>
+                          ${evs
+                            .map(
+                              (ev, i) => `
+                              <tr>
+                                <td class="rt-nowrap"><strong>#${i + 1}</strong></td>
+                                <td class="rt-nowrap">${formatDateTimeVN(ev.created_at)}</td>
+                                <td><span class="rt-num-badge ${ev.event_type === "multi_device" || ev.event_type === "auto_submitted" ? "is-red" : "is-amber"}">${escapeHtml(ev.event_label || ev.event_type)}</span></td>
+                                <td class="rt-nowrap">${ev.away_seconds ? `<strong>${ev.away_seconds}s</strong>` : "—"}</td>
+                                <td style="font-size:0.82rem;">${escapeHtml(ev.detail || "")}</td>
+                              </tr>
+                            `
+                            )
+                            .join("")}
+                        </tbody>
+                      </table>
+                    </div>
+                  `
+                  : `<div style="padding:24px;text-align:center;color:#15803d;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;font-weight:600;">🟢 Không ghi nhận bất kỳ hành vi rời màn hình hay vi phạm nào trong suốt phiên làm bài này.</div>`
+                }
+              `
+            }
+          </div>
         </div>
       </div>
     `;
@@ -4946,11 +5492,189 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         container.querySelector("#btn-apply-doc-import")?.addEventListener("click", applyDocImport);
       }
     }
+
+    // ---- PROCTORING / GRADED EXAMS EVENTS (4-LAYER ANTI-CHEAT) ----
+    container.querySelectorAll("[data-open-proctor-tl]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openProctorTimelineModal(btn.dataset.openProctorTl);
+      });
+    });
+    container.querySelector("#btn-close-proctor-tl")?.addEventListener("click", () => {
+      proctorTimelineModal = null;
+      render();
+    });
+    container.querySelector("#proctor-tl-backdrop")?.addEventListener("click", (e) => {
+      if (e.target.id === "proctor-tl-backdrop") {
+        proctorTimelineModal = null;
+        render();
+      }
+    });
+
+    if (subtab === "proctoring") {
+      container.querySelector("#btn-proctor-reload")?.addEventListener("click", () => {
+        ensureProctoringLoaded(true);
+      });
+
+      container.querySelector("#ge-topic-select")?.addEventListener("change", async (e) => {
+        proctorDraftTopicId = e.target.value;
+        await ensureProctorTopicLessons(proctorDraftTopicId);
+        render();
+      });
+
+      container.querySelector("#ge-quiz-type")?.addEventListener("change", (e) => {
+        proctorDraftQuizType = e.target.value;
+        render();
+      });
+
+      container.querySelector("#ge-mcq-count")?.addEventListener("change", (e) => {
+        proctorDraftMcqCount = Number(e.target.value) || 20;
+        render();
+      });
+
+      container.querySelector("#staff-create-graded-exam-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (proctorCreating) return;
+        const fd = new FormData(e.target);
+        proctorCreating = true;
+        render();
+        try {
+          const payload = {
+            topic_id: String(fd.get("topic_id") || proctorDraftTopicId),
+            quiz_type: String(fd.get("quiz_type") || "mcq"),
+            lesson_id: String(fd.get("lesson_id") || ""),
+            mcq_count: Number(fd.get("mcq_count") || 20),
+            title: String(fd.get("title") || "").trim(),
+            duration_minutes: Number(fd.get("duration_minutes") || 15),
+            access_pin: String(fd.get("access_pin") || "").trim(),
+            window_minutes: Number(fd.get("window_minutes") || 0),
+            max_violations: Number(fd.get("max_violations") || 3),
+            max_away_seconds: Number(fd.get("max_away_seconds") || 15),
+            require_fullscreen: fd.get("require_fullscreen") !== null,
+            auto_submit_on_limit: fd.get("auto_submit_on_limit") !== null,
+            lock_single_device: fd.get("lock_single_device") !== null,
+            lock_study_content: fd.get("lock_study_content") !== null,
+            hide_answers_until_released: fd.get("hide_answers_until_released") !== null,
+            show_score_immediately: fd.get("show_score_immediately") !== null,
+            enable_watermark: fd.get("enable_watermark") !== null,
+            use_pin: fd.get("use_pin") !== null,
+          };
+          const res = await api.staffCreateGradedExam(payload);
+          showToast(res.message || "Đã mở Phòng Kiểm tra lấy điểm!", "success");
+          await ensureProctoringLoaded(true);
+        } catch (err) {
+          showToast(err.message || "Không thể tạo phòng kiểm tra.", "error");
+        } finally {
+          proctorCreating = false;
+          render();
+        }
+      });
+
+      container.querySelectorAll("[data-copy-pin]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const pin = btn.dataset.copyPin || "";
+          try {
+            await navigator.clipboard.writeText(pin);
+            showToast(`Đã sao chép Mã PIN: ${pin}`, "success");
+          } catch {
+            showToast(`Mã PIN phòng thi: ${pin}`, "info");
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-regen-pin]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const eid = btn.dataset.regenPin;
+          try {
+            const res = await api.staffUpdateGradedExam(eid, { regenerate_pin: true });
+            showToast(`Đã đổi sang Mã PIN mới: ${res?.exam?.access_pin || ""}`, "success");
+            await ensureProctoringLoaded(true);
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-toggle-release]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const eid = btn.dataset.toggleRelease;
+          const nextRel = btn.dataset.nextRelease === "1";
+          try {
+            await api.staffUpdateGradedExam(eid, { answers_released: nextRel });
+            showToast(
+              nextRel
+                ? "🔓 Đã công bố đáp án & lời giải cho học sinh!"
+                : "🔒 Đã ẩn lại đáp án của phòng kiểm tra.",
+              "success"
+            );
+            await ensureProctoringLoaded(true);
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-toggle-exam-active]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const eid = btn.dataset.toggleExamActive;
+          const nextAct = btn.dataset.nextActive === "1";
+          try {
+            await api.staffUpdateGradedExam(eid, { is_active: nextAct });
+            showToast(nextAct ? "▶ Đã mở lại phòng kiểm tra." : "⏹ Đã đóng phòng kiểm tra.", "success");
+            await ensureProctoringLoaded(true);
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-filter-by-exam]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          proctorExamFilter = btn.dataset.filterByExam || "";
+          pgStore.resetPage("proctor_sessions");
+          ensureProctoringLoaded(true);
+        });
+      });
+
+      container.querySelectorAll("[data-delete-exam]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const eid = btn.dataset.deleteExam;
+          if (!window.confirm("Xác nhận xoá/đóng phòng kiểm tra này?\n(Nếu đã có bài làm học sinh, hệ thống sẽ chỉ đóng phòng và bảo toàn 100% điểm & nhật ký).")) {
+            return;
+          }
+          try {
+            const res = await api.staffDeleteGradedExam(eid);
+            showToast(res.message || "Đã xoá phòng kiểm tra.", "success");
+            await ensureProctoringLoaded(true);
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+      });
+
+      container.querySelector("#proc-exam-filter")?.addEventListener("change", (e) => {
+        proctorExamFilter = e.target.value;
+        pgStore.resetPage("proctor_sessions");
+        ensureProctoringLoaded(true);
+      });
+      container.querySelector("#proc-class-filter")?.addEventListener("change", (e) => {
+        proctorClassFilter = e.target.value;
+        pgStore.resetPage("proctor_sessions");
+        ensureProctoringLoaded(true);
+      });
+      container.querySelector("#proc-integrity-filter")?.addEventListener("change", (e) => {
+        proctorIntegrityFilter = e.target.value;
+        pgStore.resetPage("proctor_sessions");
+        ensureProctoringLoaded(true);
+      });
+    }
   }
 
   render();
   loadOverview();
   if (subtab === "exam_mixer" && examMixerMode === "word") {
     ensureSampleExamsLoaded();
+  }
+  if (subtab === "proctoring") {
+    ensureProctoringLoaded(false);
   }
 }

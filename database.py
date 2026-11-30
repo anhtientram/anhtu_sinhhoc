@@ -1113,6 +1113,8 @@ def init_db():
                 cur.executescript(SCHEMA_SQL)
                 conn.commit()
                 ensure_user_rbac_columns(conn)
+                from proctoring import ensure_proctor_schema
+                ensure_proctor_schema(conn)
                 seed_initial_data(conn)
             finally:
                 conn.close()
@@ -1136,6 +1138,8 @@ def init_db():
                 if created_any:
                     conn.commit()
                 ensure_user_rbac_columns(conn)
+                from proctoring import ensure_proctor_schema
+                ensure_proctor_schema(conn)
                 seed_initial_data(conn)
                 return
             except Exception as exc:
@@ -1774,6 +1778,7 @@ def parse_quiz_attempt_enriched(row_dict: dict, topic_title_map: dict, round_num
         "submitted_at": row_dict.get("submitted_at") or "",
         "parts": meta.get("parts") or None,
         "by_lesson": meta.get("by_lesson") or [],
+        "proctoring": meta.get("proctoring") or None,
         "has_item_details": bool(meta.get("items")),
         "items_count": len(meta.get("items") or []),
     }

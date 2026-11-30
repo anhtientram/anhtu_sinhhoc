@@ -7,6 +7,7 @@ export const VALID_TEACHER_SUBTABS = new Set([
   "exam_mixer",
   "content",
   "scores",
+  "proctoring",
   "pw_alerts",
 ]);
 export const VALID_CONTENT_SUBMODES = new Set([
@@ -26,6 +27,8 @@ const ADMIN_SLUG_TO_SUBTAB = {
   content: "content",
   scores: "scores",
   reports: "scores",
+  proctoring: "proctoring",
+  "anti-cheat": "proctoring",
   "pw-alerts": "pw_alerts",
   pw_alerts: "pw_alerts",
 };
@@ -36,6 +39,7 @@ const SUBTAB_TO_ADMIN_SLUG = {
   exam_mixer: "exam-mixer",
   content: "content",
   scores: "scores",
+  proctoring: "proctoring",
   pw_alerts: "pw-alerts",
 };
 

@@ -9817,3 +9817,105 @@ body.sh12-protected img {
     padding: 14px 15px;
   }
 }
+
+
+/* ================== CHẾ ĐỘ KIỂM TRA LẤY ĐIỂM — CHỐNG GIAN LẬN 4 TẦNG (v33) ================== */
+.rev-graded-banner-wrap {
+  border: 1.5px solid #fca5a5 !important;
+  background: linear-gradient(135deg, #fff5f5 0%, #ffffff 70%, #fef2f2 100%) !important;
+}
+
+.rev-graded-exam-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #fecaca;
+  box-shadow: 0 2px 10px rgba(185, 28, 28, 0.05);
+}
+
+.rev-anti-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+  font-weight: 600;
+}
+
+.rev-sticky-bar.is-graded-active {
+  border-color: #fca5a5 !important;
+  box-shadow: 0 8px 24px rgba(185, 28, 28, 0.12) !important;
+}
+
+.rev-proctor-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.rev-proctor-pill.is-ok {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.rev-proctor-pill.is-warn {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.rev-proctor-pill.is-danger {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.rev-proctor-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.rev-proctor-modal {
+  width: 100%;
+  max-width: 480px;
+  background: #ffffff;
+  border-radius: 16px;
+  padding: 26px 24px;
+  text-align: center;
+  border: 2px solid #fca5a5;
+  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.35);
+}
+
+.rev-exam-proctored-wrap.is-graded-sheet {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+}
+
+.rev-watermark-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background-repeat: repeat;
+  background-size: 320px 190px;
+}

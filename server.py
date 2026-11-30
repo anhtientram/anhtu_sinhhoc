@@ -91,6 +91,7 @@ from progress_control import (
     build_high_error_lessons_stats,
     build_my_progress_dashboard,
     get_active_review_session,
+    get_review_session_by_uid,
     get_user_exercise_drafts,
     get_user_theory_section_states,
     save_exercise_draft,
@@ -98,6 +99,18 @@ from progress_control import (
     start_review_session,
     submit_review_session,
     toggle_theory_section_status,
+)
+from proctoring import (
+    create_graded_exam,
+    delete_graded_exam,
+    get_graded_exam_by_id,
+    get_proctor_report,
+    get_session_proctor_timeline,
+    get_student_active_graded_lock,
+    handle_student_login_during_graded_exam,
+    list_graded_exams,
+    record_proctor_event,
+    update_graded_exam,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -679,10 +692,11 @@ class Bio12Handler(BaseHTTPRequestHandler):
         if m_topic:
             tid = m_topic.group(1)
 
-            # Kiểm soát quyền xem đáp án Ôn tập ở phía máy chủ:
+            # Kiểm soát quyền xem đáp án Ôn tập & Tầng 2 khóa nội dung Lý thuyết khi HS đang làm bài Kiểm tra lấy điểm:
             # CHỈ ADMIN & GIÁO VIÊN được nhận đáp án đúng trong topic.review; Học sinh bị ẩn hoàn toàn ở API!
             token = self.get_auth_token(qs)
             can_view_keys = False
+            active_study_lock = None
             if token:
                 c_auth = get_conn()
                 try:
@@ -693,6 +707,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         and not bool(u_auth.get("is_locked"))
                     ):
                         can_view_keys = True
+                    elif u_auth and u_auth.get("role") == "student" and not bool(u_auth.get("is_locked")):
+                        lock_info = get_student_active_graded_lock(c_auth, int(u_auth["id"]))
+                        if lock_info and lock_info.get("lock_study_content"):
+                            active_study_lock = lock_info
                 finally:
                     c_auth.close()
 
@@ -760,6 +778,38 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     return {"topic": _strip_review_keys_for_student(content)}
                 finally:
                     c.close()
+
+            if active_study_lock is not None:
+                c_lk = get_conn()
+                try:
+                    row = c_lk.execute("SELECT * FROM topics WHERE id = ?", (tid,)).fetchone()
+                    if not row:
+                        return self.send_json(404, {"error": "Không tìm thấy chủ đề."})
+                    content = json.loads(row["content_json"])
+                    content["updated_at"] = row["updated_at"]
+                    stripped = _strip_review_keys_for_student(content)
+                    # Tầng 2: Khóa nội dung Lý thuyết & Hệ thống kiến thức khi HS đang làm bài Kiểm tra lấy điểm
+                    stripped["lessons"] = [
+                        {
+                            "id": ls.get("id", ""),
+                            "number": ls.get("number", ""),
+                            "title": ls.get("title", ""),
+                            "sections": [],
+                        }
+                        for ls in (stripped.get("lessons") or [])
+                        if isinstance(ls, dict)
+                    ]
+                    stripped["knowledge_system"] = {
+                        "mindmap": {"title": "", "branches": []},
+                        "comparison_tables": [],
+                        "flashcards": [],
+                        "units": [],
+                    }
+                    stripped["study_locked_during_exam"] = True
+                    stripped["locked_exam_title"] = active_study_lock.get("exam_title") or ""
+                    return self.send_json(200, {"topic": stripped})
+                finally:
+                    c_lk.close()
 
             cache_key = f"topic:{tid}" if can_view_keys else f"topic_student:{tid}"
             found = self.send_cached_json(cache_key, _load_topic_detail, ttl=900)
@@ -914,8 +964,66 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 if not user:
                     return
                 topic_id = (qs.get("topic_id", [""])[0] or "").strip()
-                active_sess = get_active_review_session(conn, int(user["id"]), topic_id)
+                active_sess = get_active_review_session(
+                    conn, int(user["id"]), topic_id, is_staff=(user["role"] != "student")
+                )
                 return self.send_json(200, {"session": active_sess})
+
+            m_rev_one = re.match(r"^/api/review/sessions/([a-zA-Z0-9_-]+)$", path)
+            if m_rev_one:
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                sess = get_review_session_by_uid(
+                    conn, int(user["id"]), m_rev_one.group(1), is_staff=(user["role"] != "student")
+                )
+                if not sess:
+                    return self.send_json(404, {"error": "Không tìm thấy phiên làm bài ôn tập."})
+                return self.send_json(200, {"session": sess})
+
+            # Chế độ Kiểm tra lấy điểm (4 tầng chống gian lận): danh sách phòng kiểm tra
+            if path == "/api/review/graded-exams":
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                topic_id = (qs.get("topic_id", [""])[0] or "").strip()
+                is_staff_req = user["role"] in ("admin", "teacher")
+                active_only = (qs.get("active_only", [""])[0] == "1") or (not is_staff_req)
+                exams = list_graded_exams(
+                    conn,
+                    topic_id=topic_id,
+                    active_only=active_only,
+                    include_pin=is_staff_req,
+                    student_user_id=int(user["id"]) if user["role"] == "student" else None,
+                )
+                return self.send_json(200, {"exams": exams})
+
+            # Tầng 4: Báo cáo giám sát chống gian lận & Nhật ký vi phạm cho Giáo viên / Quản trị viên
+            if path == "/api/staff/proctor-report":
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                exam_id_raw = (qs.get("exam_id", [""])[0] or "").strip()
+                exam_id = int(exam_id_raw) if exam_id_raw.isdigit() else None
+                class_filter = (qs.get("class_name", [""])[0] or "").strip()
+                integrity_filter = (qs.get("integrity", [""])[0] or "").strip()
+                rep = get_proctor_report(
+                    conn,
+                    exam_id=exam_id,
+                    class_name=class_filter,
+                    integrity_filter=integrity_filter,
+                )
+                return self.send_json(200, rep)
+
+            m_proc_sess = re.match(r"^/api/staff/proctor-sessions/([a-zA-Z0-9_-]+)$", path)
+            if m_proc_sess:
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                tl = get_session_proctor_timeline(conn, m_proc_sess.group(1))
+                if not tl:
+                    return self.send_json(404, {"error": "Không tìm thấy nhật ký giám sát của phiên làm bài này."})
+                return self.send_json(200, tl)
 
             # Admin ONLY: Sao lưu toàn bộ dữ liệu hệ thống dạng JSON (không gồm mật khẩu băm)
             if path == "/api/admin/backup":
@@ -1457,12 +1565,23 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 except Exception:
                     raw_ans = {}
                 meta = raw_ans.get("meta") if isinstance(raw_ans, dict) and isinstance(raw_ans.get("meta"), dict) else {}
+                items_out = meta.get("items") or []
+                answers_hidden = False
+                if user["role"] == "student":
+                    proc = meta.get("proctoring") if isinstance(meta.get("proctoring"), dict) else {}
+                    gid = proc.get("graded_exam_id")
+                    if gid:
+                        gex = get_graded_exam_by_id(conn, gid)
+                        if gex and bool(gex.get("hide_answers_until_released", 1)) and not bool(gex.get("answers_released", 0)):
+                            items_out = []
+                            answers_hidden = True
                 return self.send_json(
                     200,
                     {
                         "attempt": enriched,
-                        "meta": meta,
-                        "items": meta.get("items") or [],
+                        "meta": meta if not answers_hidden else {"proctoring": meta.get("proctoring") or {}},
+                        "items": items_out,
+                        "answers_hidden": answers_hidden,
                     },
                 )
 
@@ -2180,7 +2299,34 @@ class Bio12Handler(BaseHTTPRequestHandler):
 
                 token = create_token(conn, user_row["id"])
                 record_login(conn, user_row["id"], self.client_address[0], self.headers.get("User-Agent", ""))
-                return self.send_json(200, {"token": token, "user": sanitize_user(user_row)})
+                multi_device_warning = None
+                if user_row["role"] == "student":
+                    md = handle_student_login_during_graded_exam(
+                        conn,
+                        int(user_row["id"]),
+                        token,
+                        ip_addr=self.client_address[0],
+                        ua=self.headers.get("User-Agent", ""),
+                    )
+                    if md:
+                        multi_device_warning = "Phát hiện đăng nhập từ thiết bị/trình duyệt thứ 2 khi đang kiểm tra lấy điểm. Phiên cũ đã bị đăng xuất và hệ thống đã ghi nhận vi phạm!"
+                        if md.get("event", {}).get("should_auto_submit"):
+                            submit_review_session(
+                                conn,
+                                user_id=int(user_row["id"]),
+                                session_uid=md["session_uid"],
+                                answers_override=None,
+                                auto_timeout=True,
+                                forced_reason=md["event"].get("forced_reason") or "Đăng nhập đa thiết bị khi đang kiểm tra",
+                            )
+                return self.send_json(
+                    200,
+                    {
+                        "token": token,
+                        "user": sanitize_user(user_row),
+                        "multi_device_warning": multi_device_warning,
+                    },
+                )
 
             if path == "/api/auth/first-login-setup":
                 user = self.require_user(conn, qs, body)
@@ -2557,6 +2703,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
+                if user["role"] == "student":
+                    lock_st = get_student_active_graded_lock(conn, int(user["id"]))
+                    if lock_st and lock_st.get("lock_study_content"):
+                        return self.send_json(423, {"error": "Nội dung Lý thuyết đang tạm khóa trong suốt thời gian làm bài kiểm tra lấy điểm."})
                 topic_id = str(body.get("topic_id") or "").strip()
                 lesson_id = str(body.get("lesson_id") or "").strip()
                 section_key = str(body.get("section_key") or "").strip()
@@ -2601,11 +2751,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 res_sec["honor_checkin"] = honor_chk
                 return self.send_json(200, res_sec)
 
-            # Phân hệ 3 (Hệ thống ôn tập): Bắt đầu lượt làm bài kiểm soát chặt (CHẶN Giáo viên 403)
+            # Phân hệ 3 (Hệ thống ôn tập): Bắt đầu lượt làm bài kiểm soát chặt (hỗ trợ Chế độ Kiểm tra lấy điểm 4 tầng)
             if path == "/api/review/sessions/start":
                 user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
+                gid_raw = body.get("graded_exam_id")
+                graded_exam_id = int(gid_raw) if (gid_raw is not None and str(gid_raw).strip().isdigit()) else None
                 code, res_start = start_review_session(
                     conn,
                     user_id=int(user["id"]),
@@ -2613,8 +2765,48 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     quiz_type=str(body.get("quiz_type") or "mcq").strip(),
                     lesson_id=str(body.get("lesson_id") or "").strip(),
                     mcq_count=int(body.get("mcq_count") or 20),
+                    graded_exam_id=graded_exam_id,
+                    access_pin=str(body.get("access_pin") or "").strip(),
+                    device_lock_token=self.get_auth_token(qs, body) or "",
+                    is_staff=(user["role"] != "student"),
                 )
                 return self.send_json(code, res_start)
+
+            # Tầng 1 & 2: Ghi nhận sự kiện giám sát chống gian lận trong lúc làm bài kiểm tra (tự thu bài khi vượt ngưỡng)
+            m_rev_proc = re.match(r"^/api/review/sessions/([a-zA-Z0-9_-]+)/proctor-event$", path)
+            if m_rev_proc:
+                user = self.require_learner_or_admin_test(conn, qs, body)
+                if not user:
+                    return
+                suid = m_rev_proc.group(1)
+                if user["role"] != "student":
+                    return self.send_json(200, {"ok": True, "admin_test_mode": True, "should_auto_submit": False})
+                code, res_ev = record_proctor_event(
+                    conn,
+                    user_id=int(user["id"]),
+                    session_uid=suid,
+                    event_type=str(body.get("event_type") or "").strip(),
+                    away_seconds=int(body.get("away_seconds") or 0),
+                    detail=str(body.get("detail") or "").strip(),
+                    client_ts=str(body.get("client_ts") or "").strip(),
+                )
+                if code != 200:
+                    return self.send_json(code, res_ev)
+                if res_ev.get("should_auto_submit"):
+                    sub = submit_review_session(
+                        conn,
+                        user_id=int(user["id"]),
+                        session_uid=suid,
+                        answers_override=body.get("answers") if isinstance(body.get("answers"), dict) else None,
+                        auto_timeout=True,
+                        forced_reason=res_ev.get("forced_reason") or "Vượt ngưỡng vi phạm chống gian lận",
+                    )
+                    res_ev["auto_submitted"] = True
+                    res_ev["session"] = sub.get("session")
+                    res_ev["attempt_id"] = sub.get("attempt_id")
+                else:
+                    res_ev["auto_submitted"] = False
+                return self.send_json(200, res_ev)
 
             # Phân hệ 3 (Hệ thống ôn tập): Nộp bài & chấm điểm máy chủ (CHẶN Giáo viên 403)
             m_rev_sub = re.match(r"^/api/review/sessions/([a-zA-Z0-9_-]+)/submit$", path)
@@ -2628,15 +2820,37 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     session_uid=m_rev_sub.group(1),
                     answers_override=body.get("answers") if isinstance(body.get("answers"), dict) else None,
                     auto_timeout=bool(body.get("auto_timeout")),
+                    forced_reason=str(body.get("forced_reason") or "").strip(),
+                    is_staff=(user["role"] != "student"),
                 )
                 status_code = res_sub.pop("status_code", 200)
                 return self.send_json(status_code, res_sub)
+
+            # Giáo viên & Quản trị viên: Tạo phòng Kiểm tra lấy điểm (4 tầng chống gian lận)
+            if path == "/api/staff/graded-exams":
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_ge = create_graded_exam(conn, staff, body)
+                return self.send_json(code, res_ge)
+
+            m_ge_del = re.match(r"^/api/staff/graded-exams/(\d+)/delete$", path)
+            if m_ge_del:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_gd = delete_graded_exam(conn, int(m_ge_del.group(1)))
+                return self.send_json(code, res_gd)
 
             # Ghi nhận tự động các mục Lý thuyết học sinh đã đọc trong phiên học (CHẶN Giáo viên 403)
             if path == "/api/analytics/theory-read":
                 user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
+                if user["role"] == "student":
+                    lock_st = get_student_active_graded_lock(conn, int(user["id"]))
+                    if lock_st and lock_st.get("lock_study_content"):
+                        return self.send_json(423, {"error": "Nội dung Lý thuyết đang tạm khóa trong suốt thời gian làm bài kiểm tra lấy điểm."})
                 if user["role"] != "student":
                     return self.send_json(200, {"ok": True, "saved": 0, "admin_test_mode": True})
                 topic_id = (body.get("topic_id") or "").strip()
@@ -3929,11 +4143,24 @@ class Bio12Handler(BaseHTTPRequestHandler):
 
     def _dispatch_put(self, conn, path, qs, body):
         if True:
+            # Giáo viên & Quản trị viên: Cập nhật phòng Kiểm tra lấy điểm (Mở/Đóng, Công bố/Ẩn đáp án, Đổi PIN...)
+            m_ge_put = re.match(r"^/api/staff/graded-exams/(\d+)$", path)
+            if m_ge_put:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_gu = update_graded_exam(conn, int(m_ge_put.group(1)), body)
+                return self.send_json(code, res_gu)
+
             # Lưu nháp bài tập Lý thuyết / Hệ thống kiến thức (CHẶN Giáo viên 403)
             if path == "/api/progress/exercise-draft":
                 user = self.require_learner_or_admin_test(conn, qs, body)
                 if not user:
                     return
+                if user["role"] == "student":
+                    lock_st = get_student_active_graded_lock(conn, int(user["id"]))
+                    if lock_st and lock_st.get("lock_study_content"):
+                        return self.send_json(423, {"error": "Nội dung Lý thuyết & Hệ thống kiến thức đang tạm khóa trong suốt thời gian làm bài kiểm tra lấy điểm."})
                 if user["role"] != "student":
                     return self.send_json(200, {"ok": True, "admin_test_mode": True})
                 topic_id = str(body.get("topic_id") or "").strip()

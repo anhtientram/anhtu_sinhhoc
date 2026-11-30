@@ -38,6 +38,12 @@ from honor_board import (
     award_badge_for_quiz_attempt,
     record_daily_learning_activity,
 )
+from proctoring import (
+    compute_integrity_status,
+    enforce_single_device_for_session,
+    get_graded_exam_by_id,
+    verify_graded_exam_entry,
+)
 
 LEVEL_KEYS = ("nhan_biet", "thong_hieu", "van_dung")
 LEVEL_LABELS = {
@@ -409,21 +415,48 @@ def _load_topic_content(conn, topic_id: str) -> Optional[Dict]:
         return None
 
 
-def _build_session_client_view(sess_row: Dict, topic_content: Optional[Dict]) -> Dict:
+def _build_session_client_view(
+    sess_row: Dict,
+    topic_content: Optional[Dict],
+    conn=None,
+    is_staff: bool = False,
+) -> Dict:
     """
     Chuyển bản ghi `student_review_sessions` thành payload trả cho trình duyệt.
-    CHỐNG GIAN LẬN: Khi `status == 'in_progress'`, tuyệt đối KHÔNG gửi đáp án đúng / lời giải về trình duyệt!
+    CHỐNG GIAN LẬN:
+    - Khi `status == 'in_progress'`, tuyệt đối KHÔNG gửi đáp án đúng / lời giải về trình duyệt!
+    - Khi ở Chế độ Kiểm tra lấy điểm (`exam_mode == 'graded'`) có bật `hide_answers_until_released`
+      và Giáo viên chưa mở công bố (`answers_released == 0`), tiếp tục ẨN đáp án & lời giải sau khi nộp!
     """
     q_spec = json.loads(sess_row["questions_json"] or "{}")
     answers = json.loads(sess_row["answers_json"] or "{}")
     result = json.loads(sess_row["result_json"] or "{}") if sess_row["status"] == "submitted" else None
+
+    exam_mode = str(sess_row.get("exam_mode") or "practice")
+    graded_exam_id = sess_row.get("graded_exam_id")
+    graded_exam = get_graded_exam_by_id(conn, graded_exam_id) if (conn is not None and graded_exam_id) else None
+
+    hide_answers = bool(
+        exam_mode == "graded"
+        and graded_exam
+        and bool(graded_exam.get("hide_answers_until_released", 1))
+        and not bool(graded_exam.get("answers_released", 0))
+        and not is_staff
+    )
+    hide_score = bool(
+        exam_mode == "graded"
+        and graded_exam
+        and not bool(graded_exam.get("show_score_immediately", 1))
+        and not bool(graded_exam.get("answers_released", 0))
+        and not is_staff
+    )
 
     review = (topic_content or {}).get("review") or {}
     mcq_map = {str(q.get("id")): q for q in (review.get("mcq") or []) if isinstance(q, dict)}
     tf_map = {str(q.get("id")): q for q in (review.get("true_false") or []) if isinstance(q, dict)}
     sa_map = {str(q.get("id")): q for q in (review.get("short_answer") or []) if isinstance(q, dict)}
 
-    reveal_keys = sess_row["status"] == "submitted"
+    reveal_keys = (sess_row["status"] == "submitted") and (not hide_answers)
 
     mcq_out = []
     for item in (q_spec.get("mcq") or []):
@@ -511,6 +544,33 @@ def _build_session_client_view(sess_row: Dict, topic_content: Optional[Dict]) ->
     exp_dt = parse_vn_datetime(sess_row["expires_at"]) or now_dt
     remaining_sec = max(0, int((exp_dt - now_dt).total_seconds())) if sess_row["status"] == "in_progress" else 0
 
+    client_result = result
+    if isinstance(result, dict) and hide_score:
+        client_result = {
+            "score_hidden": True,
+            "duration_seconds": result.get("duration_seconds", 0),
+            "auto_timeout": bool(result.get("auto_timeout")),
+            "forced_submit_reason": sess_row.get("forced_submit_reason") or result.get("forced_submit_reason") or "",
+            "proctoring": result.get("proctoring") or {},
+        }
+
+    proctor_policy = None
+    if exam_mode == "graded" and graded_exam:
+        proctor_policy = {
+            "exam_id": int(graded_exam["id"]),
+            "exam_title": graded_exam["title"],
+            "require_fullscreen": bool(graded_exam.get("require_fullscreen", 1)),
+            "max_violations": int(graded_exam.get("max_violations") or 3),
+            "max_away_seconds": int(graded_exam.get("max_away_seconds") or 15),
+            "auto_submit_on_limit": bool(graded_exam.get("auto_submit_on_limit", 1)),
+            "lock_single_device": bool(graded_exam.get("lock_single_device", 1)),
+            "lock_study_content": bool(graded_exam.get("lock_study_content", 1)),
+            "hide_answers_until_released": bool(graded_exam.get("hide_answers_until_released", 1)),
+            "show_score_immediately": bool(graded_exam.get("show_score_immediately", 1)),
+            "enable_watermark": bool(graded_exam.get("enable_watermark", 1)),
+            "answers_released": bool(graded_exam.get("answers_released", 0)),
+        }
+
     return {
         "session_uid": sess_row["session_uid"],
         "topic_id": sess_row["topic_id"],
@@ -522,6 +582,15 @@ def _build_session_client_view(sess_row: Dict, topic_content: Optional[Dict]) ->
         "remaining_seconds": remaining_sec,
         "max_score": float(sess_row["max_score"] or 10.0),
         "status": sess_row["status"],
+        "exam_mode": exam_mode,
+        "graded_exam_id": int(graded_exam_id) if graded_exam_id else None,
+        "violation_count": int(sess_row.get("violation_count") or 0),
+        "total_away_seconds": int(sess_row.get("total_away_seconds") or 0),
+        "integrity_status": str(sess_row.get("integrity_status") or "valid"),
+        "forced_submit_reason": str(sess_row.get("forced_submit_reason") or ""),
+        "answers_hidden": hide_answers,
+        "score_hidden": hide_score,
+        "proctor_policy": proctor_policy,
         "level_distribution": q_spec.get("level_distribution") or {},
         "questions": {
             "mcq": mcq_out,
@@ -537,7 +606,7 @@ def _build_session_client_view(sess_row: Dict, topic_content: Optional[Dict]) ->
         "expires_at": sess_row["expires_at"],
         "submitted_at": sess_row["submitted_at"],
         "attempt_id": sess_row["attempt_id"],
-        "result": result,
+        "result": client_result,
     }
 
 
@@ -565,7 +634,7 @@ def _extract_prev_question_ids(conn, user_id: int, topic_id: str, quiz_type: str
     return ids
 
 
-def get_active_review_session(conn, user_id: int, topic_id: str = "") -> Optional[Dict]:
+def get_active_review_session(conn, user_id: int, topic_id: str = "", is_staff: bool = False) -> Optional[Dict]:
     """
     Tìm phiên ôn tập đang mở (`status = 'in_progress'`) của học sinh để tự động khôi phục khi quay lại.
     Nếu phiên đã quá thời gian quy định (`now >= expires_at`), tự động chấm & nộp bài ngay lập tức!
@@ -594,11 +663,31 @@ def get_active_review_session(conn, user_id: int, topic_id: str = "") -> Optiona
     exp_dt = parse_vn_datetime(row["expires_at"])
     if exp_dt and now_vn() >= exp_dt:
         # Hết giờ khi học sinh thoát app -> tự động nộp bài và trả trạng thái đã nộp
-        sub = submit_review_session(conn, user_id, row["session_uid"], answers_override=None, auto_timeout=True)
+        sub = submit_review_session(
+            conn, user_id, row["session_uid"], answers_override=None, auto_timeout=True, is_staff=is_staff
+        )
         return sub.get("session")
 
     tp_content = _load_topic_content(conn, row["topic_id"])
-    return _build_session_client_view(dict(row), tp_content)
+    return _build_session_client_view(dict(row), tp_content, conn=conn, is_staff=is_staff)
+
+
+def get_review_session_by_uid(conn, user_id: int, session_uid: str, is_staff: bool = False) -> Optional[Dict]:
+    """Lấy lại một phiên làm bài cụ thể (cho phép HS xem lại kết quả / đáp án sau khi GV công bố)."""
+    if is_staff:
+        row = conn.execute(
+            "SELECT * FROM student_review_sessions WHERE session_uid = ?",
+            (session_uid,),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT * FROM student_review_sessions WHERE session_uid = ? AND user_id = ?",
+            (session_uid, user_id),
+        ).fetchone()
+    if not row:
+        return None
+    tp_content = _load_topic_content(conn, row["topic_id"])
+    return _build_session_client_view(dict(row), tp_content, conn=conn, is_staff=is_staff)
 
 
 def start_review_session(
@@ -608,12 +697,47 @@ def start_review_session(
     quiz_type: str,
     lesson_id: str = "",
     mcq_count: int = 20,
+    graded_exam_id: Optional[int] = None,
+    access_pin: str = "",
+    device_lock_token: str = "",
+    is_staff: bool = False,
 ) -> Tuple[int, Dict]:
     """
     Tạo phiên làm bài ôn tập mới theo đúng quy định 4 dạng & cơ cấu 5 : 3 : 2.
+    Hỗ trợ Chế độ Kiểm tra lấy điểm (`graded_exam_id`) tích hợp Chống gian lận 4 tầng:
     - BẮT BUỘC: Nếu học sinh đang có lượt làm bài chưa nộp (`in_progress`) cho hệ thống,
       KHÔNG cho phép mở lượt làm mới (trả mã 409 kèm `active_session` để khôi phục làm tiếp!).
     """
+    graded_exam = None
+    exam_mode = "practice"
+    override_duration_sec = None
+
+    if graded_exam_id:
+        graded_exam, err_msg, err_code = verify_graded_exam_entry(conn, int(graded_exam_id), access_pin)
+        if not graded_exam:
+            return err_code, {"error": err_msg}
+        # Mỗi học sinh chỉ làm 1 lần cho mỗi Phòng kiểm tra lấy điểm
+        if not is_staff:
+            prev_sub = conn.execute(
+                """
+                SELECT session_uid FROM student_review_sessions
+                WHERE user_id = ? AND graded_exam_id = ? AND status = 'submitted'
+                ORDER BY id DESC LIMIT 1
+                """,
+                (user_id, int(graded_exam["id"])),
+            ).fetchone()
+            if prev_sub:
+                return 409, {
+                    "error": "Bạn đã hoàn thành bài kiểm tra lấy điểm này rồi. Bạn có thể bấm 'Xem lại bài đã nộp' để kiểm tra kết quả.",
+                    "submitted_session_uid": prev_sub["session_uid"],
+                }
+        exam_mode = "graded"
+        topic_id = graded_exam["topic_id"]
+        quiz_type = graded_exam["quiz_type"]
+        lesson_id = graded_exam.get("lesson_id") or ""
+        mcq_count = int(graded_exam.get("mcq_count") or 20)
+        override_duration_sec = max(180, int(graded_exam.get("duration_minutes") or 15) * 60)
+
     qtype = str(quiz_type or "mcq").strip().lower()
     if qtype not in ("mcq", "true_false", "short_answer", "combined"):
         return 400, {"error": "Dạng đề ôn tập không hợp lệ."}
@@ -630,12 +754,14 @@ def start_review_session(
     if existing:
         exp_dt = parse_vn_datetime(existing["expires_at"])
         if exp_dt and now_vn() >= exp_dt:
-            submit_review_session(conn, user_id, existing["session_uid"], answers_override=None, auto_timeout=True)
+            submit_review_session(
+                conn, user_id, existing["session_uid"], answers_override=None, auto_timeout=True, is_staff=is_staff
+            )
         else:
             tp_ex = _load_topic_content(conn, existing["topic_id"])
             return 409, {
                 "error": "Bạn đang có một bài ôn tập chưa nộp. Vui lòng hoàn thành và nộp bài hiện tại trước khi tạo đề mới.",
-                "active_session": _build_session_client_view(dict(existing), tp_ex),
+                "active_session": _build_session_client_view(dict(existing), tp_ex, conn=conn, is_staff=is_staff),
             }
 
     tp_content = _load_topic_content(conn, topic_id)
@@ -784,6 +910,9 @@ def start_review_session(
     for s in sa_specs:
         lv_dist[s["cognitive_level"]] += 1
 
+    if override_duration_sec is not None:
+        duration_sec = override_duration_sec
+
     total_q_count = len(mcq_specs) + len(tf_specs) + len(sa_specs)
     session_uid = f"rev_{secrets.token_hex(10)}"
     now_dt = now_vn()
@@ -798,13 +927,18 @@ def start_review_session(
     }
     init_answers = {"mcq": {}, "true_false": {}, "short_answer": {}}
 
+    # Tầng 2: Nếu bật khóa đơn thiết bị -> thu hồi ngay tất cả phiên đăng nhập ở trình duyệt/máy khác
+    if exam_mode == "graded" and graded_exam and bool(graded_exam.get("lock_single_device", 1)) and device_lock_token and not is_staff:
+        enforce_single_device_for_session(conn, user_id, device_lock_token)
+
     conn.execute(
         """
         INSERT INTO student_review_sessions
         (session_uid, user_id, topic_id, lesson_id, lesson_label, quiz_type,
          question_count, duration_seconds, max_score, status,
-         questions_json, answers_json, result_json, started_at, expires_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_progress', ?, ?, '{}', ?, ?, ?)
+         questions_json, answers_json, result_json, started_at, expires_at, updated_at,
+         exam_mode, graded_exam_id, device_lock_token, violation_count, total_away_seconds, integrity_status, forced_submit_reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_progress', ?, ?, '{}', ?, ?, ?, ?, ?, ?, 0, 0, 'valid', '')
         """,
         (
             session_uid,
@@ -821,13 +955,16 @@ def start_review_session(
             started_at,
             expires_at,
             started_at,
+            exam_mode,
+            int(graded_exam["id"]) if graded_exam else None,
+            str(device_lock_token or ""),
         ),
     )
     conn.commit()
     row = conn.execute("SELECT * FROM student_review_sessions WHERE session_uid = ?", (session_uid,)).fetchone()
     return 201, {
         "ok": True,
-        "session": _build_session_client_view(dict(row), tp_content),
+        "session": _build_session_client_view(dict(row), tp_content, conn=conn, is_staff=is_staff),
     }
 
 
@@ -862,12 +999,14 @@ def submit_review_session(
     session_uid: str,
     answers_override: Optional[Dict] = None,
     auto_timeout: bool = False,
+    forced_reason: str = "",
+    is_staff: bool = False,
 ) -> Dict:
     """
     Nộp & chấm điểm lượt làm bài Ôn tập hoàn toàn phía máy chủ:
     - Chống nộp trùng (nếu đã nộp rồi -> trả kết quả cũ, KHÔNG tạo attempt hay badge mới!).
-    - Nếu `auto_timeout == False` và còn bất kỳ câu/ý bắt buộc nào chưa trả lời -> TỪ CHỐI nộp (400).
-    - Nếu `auto_timeout == True` (hoặc đồng hồ máy chủ đã hết giờ) -> tự nộp & ghi nhận câu bỏ trống.
+    - Nếu `auto_timeout == False` và không bị thu bài bắt buộc (`forced_reason == ""`) và còn bất kỳ câu/ý bắt buộc nào chưa trả lời -> TỪ CHỐI nộp (400).
+    - Nếu `auto_timeout == True` (hoặc đồng hồ máy chủ đã hết giờ hoặc bị hệ thống chống gian lận thu bài) -> tự nộp & ghi nhận câu bỏ trống.
     - Chấm điểm chính xác thang 10, phân tích theo 3 mức độ Nhận biết / Thông hiểu / Vận dụng,
       lưu vào `quiz_attempts`, cập nhật chuỗi ngày học & xét danh hiệu Bảng Vinh Danh!
     """
@@ -887,7 +1026,7 @@ def submit_review_session(
             "ok": True,
             "already_submitted": True,
             "awarded_badge": None,
-            "session": _build_session_client_view(dict(row), tp_content),
+            "session": _build_session_client_view(dict(row), tp_content, conn=conn, is_staff=is_staff),
         }
 
     saved_ans = json.loads(row["answers_json"] or "{}")
@@ -913,7 +1052,7 @@ def submit_review_session(
     now_dt = now_vn()
     exp_dt = parse_vn_datetime(row["expires_at"]) or now_dt
     is_expired = now_dt >= exp_dt
-    allow_unanswered = bool(auto_timeout or is_expired)
+    allow_unanswered = bool(auto_timeout or is_expired or str(forced_reason or "").strip())
 
     # Kiểm tra các câu hỏi bắt buộc trước khi nộp thủ công
     missing_labels = []
@@ -1174,6 +1313,31 @@ def submit_review_session(
     dur_sec = max(1, min(int(row["duration_seconds"] or 3600), int((now_dt - started_dt).total_seconds())))
     ts = now_iso()
 
+    row_dict = dict(row)
+    exam_mode = str(row_dict.get("exam_mode") or "practice")
+    graded_exam_id = row_dict.get("graded_exam_id")
+    graded_exam = get_graded_exam_by_id(conn, graded_exam_id) if graded_exam_id else None
+    v_cnt = int(row_dict.get("violation_count") or 0)
+    away_sec = int(row_dict.get("total_away_seconds") or 0)
+    final_forced_reason = str(forced_reason or row_dict.get("forced_submit_reason") or "").strip()
+    final_integrity = compute_integrity_status(
+        v_cnt,
+        away_sec,
+        int(graded_exam["max_violations"]) if graded_exam else 3,
+        int(graded_exam["max_away_seconds"]) if graded_exam else 15,
+        final_forced_reason,
+    )
+    proctoring_summary = {
+        "session_uid": session_uid,
+        "exam_mode": exam_mode,
+        "graded_exam_id": int(graded_exam_id) if graded_exam_id else None,
+        "exam_title": graded_exam["title"] if graded_exam else "",
+        "violation_count": v_cnt,
+        "total_away_seconds": away_sec,
+        "integrity_status": final_integrity,
+        "forced_submit_reason": final_forced_reason,
+    }
+
     attempt_answers_payload = {
         "session_uid": session_uid,
         "raw_answers": answers,
@@ -1188,6 +1352,8 @@ def submit_review_session(
             "unanswered_count": unanswered_units,
             "total_questions": total_units,
             "auto_timeout": bool(auto_timeout or is_expired),
+            "forced_submit_reason": final_forced_reason,
+            "proctoring": proctoring_summary,
             "by_level": by_level,
             "parts": parts_summary,
             "by_lesson": by_lesson_arr,
@@ -1254,6 +1420,8 @@ def submit_review_session(
         "accuracy_pct": accuracy_pct,
         "duration_seconds": dur_sec,
         "auto_timeout": bool(auto_timeout or is_expired),
+        "forced_submit_reason": final_forced_reason,
+        "proctoring": proctoring_summary,
         "by_level": by_level,
         "by_lesson": by_lesson_arr,
         "parts": parts_summary,
@@ -1265,7 +1433,7 @@ def submit_review_session(
         """
         UPDATE student_review_sessions
         SET status = 'submitted', answers_json = ?, result_json = ?,
-            submitted_at = ?, attempt_id = ?, updated_at = ?
+            submitted_at = ?, attempt_id = ?, integrity_status = ?, forced_submit_reason = ?, updated_at = ?
         WHERE session_uid = ? AND user_id = ?
         """,
         (
@@ -1273,6 +1441,8 @@ def submit_review_session(
             json.dumps(result_obj, ensure_ascii=False),
             ts,
             attempt_id,
+            final_integrity,
+            final_forced_reason,
             ts,
             session_uid,
             user_id,
@@ -1287,7 +1457,7 @@ def submit_review_session(
         "attempt_id": attempt_id,
         "awarded_badge": awarded_badge,
         "honor_checkin": honor_checkin,
-        "session": _build_session_client_view(dict(updated_row), tp_content),
+        "session": _build_session_client_view(dict(updated_row), tp_content, conn=conn, is_staff=is_staff),
     }
 
 

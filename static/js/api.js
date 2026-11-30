@@ -704,6 +704,9 @@ export const api = {
         : "/api/review/sessions/active"
     ),
 
+  getReviewSessionByUid: (sessionUid) =>
+    apiRequest(`/api/review/sessions/${encodeURIComponent(sessionUid)}`),
+
   startReviewSession: (payload) =>
     apiRequest("/api/review/sessions/start", {
       method: "POST",
@@ -721,6 +724,50 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  reportReviewProctorEvent: (sessionUid, payload = {}) =>
+    apiRequest(`/api/review/sessions/${encodeURIComponent(sessionUid)}/proctor-event`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getGradedExams: (topicId = "", activeOnly = false) => {
+    const q = new URLSearchParams();
+    if (topicId) q.set("topic_id", topicId);
+    if (activeOnly) q.set("active_only", "1");
+    const qs = q.toString();
+    return apiRequest(`/api/review/graded-exams${qs ? `?${qs}` : ""}`);
+  },
+
+  staffCreateGradedExam: (payload) =>
+    apiRequest("/api/staff/graded-exams", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  staffUpdateGradedExam: (examId, payload) =>
+    apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  staffDeleteGradedExam: (examId) =>
+    apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/delete`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  staffProctorReport: (opts = {}) => {
+    const q = new URLSearchParams();
+    if (opts.exam_id) q.set("exam_id", String(opts.exam_id));
+    if (opts.class_name) q.set("class_name", opts.class_name);
+    if (opts.integrity) q.set("integrity", opts.integrity);
+    const qs = q.toString();
+    return apiRequest(`/api/staff/proctor-report${qs ? `?${qs}` : ""}`);
+  },
+
+  staffProctorSessionTimeline: (sessionUid) =>
+    apiRequest(`/api/staff/proctor-sessions/${encodeURIComponent(sessionUid)}`),
 };
 
 /**

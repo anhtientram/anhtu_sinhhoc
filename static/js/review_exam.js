@@ -11,12 +11,55 @@ import { escapeHtml, formatBioHtml } from "./format.js";
 import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v29";
 
 let _activeReviewTimer = null;
+let _proctorCleanupFn = null;
 
 export function stopControlledReviewTimer() {
   if (_activeReviewTimer) {
     clearInterval(_activeReviewTimer);
     _activeReviewTimer = null;
   }
+  if (typeof _proctorCleanupFn === "function") {
+    try {
+      _proctorCleanupFn();
+    } catch {}
+    _proctorCleanupFn = null;
+  }
+}
+
+function isMobileOrTouchDevice() {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  const ua = String(navigator.userAgent || "");
+  if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet/i.test(ua)) return true;
+  if (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1) return true;
+  return false;
+}
+
+function buildWatermarkDataUri(labelText) {
+  const safe = String(labelText || "SINH HOC 12")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="190" viewBox="0 0 320 190"><g transform="rotate(-24 160 95)"><text x="160" y="88" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="13" font-weight="700" fill="rgba(15,118,110,0.095)">${safe}</text><text x="160" y="108" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="10.5" font-weight="600" fill="rgba(15,23,42,0.075)">KIEM TRA LAY DIEM · SINH HOC 12</text></g></svg>`;
+  return `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`;
+}
+
+function requestExamFullscreenSafe() {
+  try {
+    if (typeof document === "undefined" || isMobileOrTouchDevice()) return;
+    if (!document.fullscreenEnabled || document.fullscreenElement) return;
+    const p = document.documentElement.requestFullscreen?.();
+    if (p && typeof p.catch === "function") p.catch(() => {});
+  } catch {}
+}
+
+function exitExamFullscreenSafe() {
+  try {
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      const p = document.exitFullscreen?.();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }
+  } catch {}
 }
 
 const LEVEL_META = {
@@ -132,9 +175,301 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     foreignActiveSession: null, // nếu học sinh đang có bài dở ở chủ đề khác
     remainingSeconds: 0,
     recentAttempts: [],
+    gradedExams: [], // danh sách Phòng Kiểm tra lấy điểm đang mở cho chủ đề này
+    pinDrafts: {}, // { [examId]: pinString }
+    proctorOverlay: null, // { title, message, needFullscreen }
+    proctorState: {
+      violationCount: 0,
+      totalAwaySeconds: 0,
+      maxViolations: 3,
+      maxAwaySeconds: 15,
+      integrityStatus: "valid",
+    },
   };
 
   let saveTimer = null;
+  let _awayStartMs = null;
+  let _awayPendingType = "";
+  let _lastCopyWarnMs = 0;
+  let _lastSplitWarnMs = 0;
+  let _isReportingViolation = false;
+  const _tabUniqueId = `tab_${Math.random().toString(36).slice(2, 10)}`;
+
+  function syncProctorStateFromSession(sess) {
+    if (!sess) return;
+    const pol = sess.proctor_policy || {};
+    st.proctorState = {
+      violationCount: Number(sess.violation_count || 0),
+      totalAwaySeconds: Number(sess.total_away_seconds || 0),
+      maxViolations: Number(pol.max_violations || 3),
+      maxAwaySeconds: Number(pol.max_away_seconds || 15),
+      integrityStatus: String(sess.integrity_status || "valid"),
+    };
+  }
+
+  function updateProctorPillDom() {
+    const pill = container.querySelector("#rev-proctor-live-pill");
+    if (!pill) return;
+    const p = st.proctorState;
+    const isDanger = p.violationCount >= Math.max(1, p.maxViolations - 1) || p.totalAwaySeconds >= Math.max(3, p.maxAwaySeconds - 5);
+    const isWarn = p.violationCount > 0 || p.totalAwaySeconds > 0;
+    pill.className = `rev-proctor-pill ${isDanger ? "is-danger" : isWarn ? "is-warn" : "is-ok"}`;
+    pill.innerHTML = `🛡 Giám sát: <strong>${p.violationCount}/${p.maxViolations}</strong> vi phạm · <strong>${p.totalAwaySeconds}s/${p.maxAwaySeconds}s</strong> rời trang`;
+  }
+
+  function stopProctoringWatchdog() {
+    if (typeof _proctorCleanupFn === "function") {
+      try {
+        _proctorCleanupFn();
+      } catch {}
+      _proctorCleanupFn = null;
+    }
+    _awayStartMs = null;
+    _awayPendingType = "";
+    st.proctorOverlay = null;
+    opts.onGradedLockChange?.(null);
+  }
+
+  async function reportProctorViolation(eventType, awaySeconds = 0, detail = "", showWarningOverlay = false) {
+    const sess = st.session;
+    if (!sess || sess.status !== "in_progress" || sess.exam_mode !== "graded" || user?.role !== "student") return;
+    if (_isReportingViolation && eventType !== "auto_submitted") return;
+    _isReportingViolation = true;
+    try {
+      const res = await api.reportReviewProctorEvent(sess.session_uid, {
+        event_type: eventType,
+        away_seconds: Math.max(0, Math.round(awaySeconds || 0)),
+        detail,
+        client_ts: new Date().toISOString(),
+        answers: sess.answers,
+      });
+      if (res) {
+        st.proctorState.violationCount = Number(res.violation_count ?? st.proctorState.violationCount);
+        st.proctorState.totalAwaySeconds = Number(res.total_away_seconds ?? st.proctorState.totalAwaySeconds);
+        st.proctorState.integrityStatus = String(res.integrity_status || st.proctorState.integrityStatus);
+        if (st.session) {
+          st.session.violation_count = st.proctorState.violationCount;
+          st.session.total_away_seconds = st.proctorState.totalAwaySeconds;
+          st.session.integrity_status = st.proctorState.integrityStatus;
+        }
+        updateProctorPillDom();
+
+        if (res.auto_submitted && res.session) {
+          stopControlledReviewTimer();
+          exitExamFullscreenSafe();
+          st.session = res.session;
+          st.proctorOverlay = null;
+          clientCache.invalidateAttempts(topic.id);
+          clientCache.invalidateTeacherData();
+          showToast(
+            `⛔ Hệ thống đã tự động thu bài do vi phạm quy chế kiểm tra (${res.forced_reason || "vượt ngưỡng cho phép"}).`,
+            "error"
+          );
+          render();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+
+        if (showWarningOverlay) {
+          const pol = sess.proctor_policy || {};
+          st.proctorOverlay = {
+            title: "⚠️ CẢNH BÁO RỜI KHỎI MÀN HÌNH KIỂM TRA",
+            message: `${detail || "Hệ thống phát hiện bạn vừa rời khỏi màn hình làm bài."} Vi phạm hiện tại: ${st.proctorState.violationCount}/${st.proctorState.maxViolations} lần · Tổng thời gian vắng mặt: ${st.proctorState.totalAwaySeconds}s/${st.proctorState.maxAwaySeconds}s.${
+              pol.auto_submit_on_limit ? " Nếu vượt ngưỡng cho phép, hệ thống sẽ TỰ ĐỘNG THU BÀI ngay lập tức!" : ""
+            }`,
+            needFullscreen: Boolean(pol.require_fullscreen && !isMobileOrTouchDevice() && document.fullscreenEnabled),
+          };
+          render();
+        } else if (detail) {
+          showToast(`⚠️ ${detail} (${st.proctorState.violationCount}/${st.proctorState.maxViolations} vi phạm)`, "error");
+        }
+      }
+    } catch {
+      // Bỏ qua lỗi mạng thoáng qua
+    } finally {
+      _isReportingViolation = false;
+    }
+  }
+
+  function startProctoringWatchdog() {
+    stopProctoringWatchdog();
+    const sess = st.session;
+    if (!sess || sess.status !== "in_progress" || sess.exam_mode !== "graded" || user?.role !== "student") {
+      return;
+    }
+    syncProctorStateFromSession(sess);
+    const pol = sess.proctor_policy || {};
+
+    // Thông báo cho app.js khoá chuyển tab sang Lý thuyết / Hệ thống kiến thức / Chủ đề khác
+    opts.onGradedLockChange?.({
+      session_uid: sess.session_uid,
+      exam_title: pol.exam_title || sess.lesson_label,
+      lock_study_content: Boolean(pol.lock_study_content),
+      onBlockedAttempt: (targetTab) => {
+        reportProctorViolation(
+          "study_blocked",
+          0,
+          `Cố chuyển sang mục '${targetTab}' khi đang làm bài kiểm tra lấy điểm`,
+          false
+        );
+      },
+    });
+
+    const flushAwayReturn = (fallbackType = "tab_hidden") => {
+      if (!_awayStartMs) return;
+      const elapsedSec = Math.max(1, Math.round((Date.now() - _awayStartMs) / 1000));
+      const evType = _awayPendingType || fallbackType;
+      _awayStartMs = null;
+      _awayPendingType = "";
+      const desc =
+        evType === "window_blur"
+          ? `Rời sang trình duyệt / ứng dụng khác trong ${elapsedSec} giây`
+          : `Chuyển sang tab khác / ẩn màn hình trong ${elapsedSec} giây`;
+      reportProctorViolation(evType, elapsedSec, desc, true);
+    };
+
+    const onVisibilityChange = () => {
+      if (!st.session || st.session.status !== "in_progress") return;
+      if (document.hidden) {
+        if (!_awayStartMs) _awayStartMs = Date.now();
+        _awayPendingType = "tab_hidden";
+      } else if (_awayStartMs) {
+        flushAwayReturn("tab_hidden");
+      }
+    };
+
+    let blurTimer = null;
+    const onWindowBlur = () => {
+      if (!st.session || st.session.status !== "in_progress") return;
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        if (!st.session || st.session.status !== "in_progress") return;
+        if (!document.hasFocus() && !_awayStartMs) {
+          _awayStartMs = Date.now();
+          _awayPendingType = document.hidden ? "tab_hidden" : "window_blur";
+        }
+      }, 450);
+    };
+
+    const onWindowFocus = () => {
+      if (blurTimer) {
+        clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+      if (_awayStartMs) {
+        flushAwayReturn("window_blur");
+      }
+    };
+
+    const onFullscreenChange = () => {
+      if (!st.session || st.session.status !== "in_progress") return;
+      if (!pol.require_fullscreen || isMobileOrTouchDevice() || !document.fullscreenEnabled) return;
+      if (!document.fullscreenElement) {
+        reportProctorViolation(
+          "fullscreen_exit",
+          0,
+          "Thoát khỏi chế độ Toàn màn hình trong khi đang làm bài kiểm tra",
+          true
+        );
+      }
+    };
+
+    const onResize = () => {
+      if (!st.session || st.session.status !== "in_progress") return;
+      if (isMobileOrTouchDevice()) return;
+      const availW = window.screen?.availWidth || 0;
+      const curW = window.innerWidth || 0;
+      if (availW >= 1000 && curW > 0 && curW < availW * 0.68) {
+        const nowMs = Date.now();
+        if (nowMs - _lastSplitWarnMs > 6000) {
+          _lastSplitWarnMs = nowMs;
+          reportProctorViolation(
+            "split_screen",
+            0,
+            `Thu nhỏ / chia đôi cửa sổ trình duyệt (${curW}px / ${availW}px)`,
+            true
+          );
+        }
+      }
+    };
+
+    const onKeyDown = (e) => {
+      if (!st.session || st.session.status !== "in_progress") return;
+      const k = String(e.key || "").toLowerCase();
+      const isDevKey =
+        k === "f12" ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === "i" || k === "j" || k === "c"));
+      const isCopyKey = (e.ctrlKey || e.metaKey) && (k === "c" || k === "x" || k === "p");
+      if (isDevKey || isCopyKey || k === "printscreen") {
+        e.preventDefault();
+        const nowMs = Date.now();
+        if (nowMs - _lastCopyWarnMs > 5000) {
+          _lastCopyWarnMs = nowMs;
+          reportProctorViolation(
+            isDevKey ? "devtools_open" : "copy_attempt",
+            0,
+            isDevKey ? "Nhấn phím mở DevTools (F12 / Inspect) khi đang kiểm tra" : "Cố sao chép / chụp in nội dung đề kiểm tra",
+            false
+          );
+        }
+      }
+    };
+
+    // Ticker kiểm tra nếu học sinh rời màn hình quá lâu mà chưa quay lại -> thu bài ngay lập tức
+    const awayTicker = setInterval(() => {
+      if (!st.session || st.session.status !== "in_progress" || !_awayStartMs) return;
+      const liveAway = Math.floor((Date.now() - _awayStartMs) / 1000);
+      if (st.proctorState.totalAwaySeconds + liveAway >= st.proctorState.maxAwaySeconds) {
+        flushAwayReturn(_awayPendingType || "window_blur");
+      }
+    }, 1500);
+
+    // Tầng 2: Phát hiện mở thêm tab thứ 2 cùng ứng dụng trên cùng trình duyệt (BroadcastChannel)
+    let bc = null;
+    if (typeof BroadcastChannel !== "undefined" && pol.lock_single_device) {
+      try {
+        bc = new BroadcastChannel("sh12_graded_exam_lock");
+        bc.postMessage({ type: "EXAM_STARTED", session_uid: sess.session_uid, tab_id: _tabUniqueId });
+        bc.onmessage = (ev) => {
+          const msg = ev.data || {};
+          if (msg.tab_id === _tabUniqueId) return;
+          if (msg.type === "PING_TAB" || msg.type === "EXAM_STARTED") {
+            bc.postMessage({ type: "EXAM_ACTIVE_ACK", session_uid: sess.session_uid, tab_id: _tabUniqueId });
+            reportProctorViolation(
+              "multi_device",
+              0,
+              "Phát hiện mở song song tab trình duyệt thứ 2 của ứng dụng trong lúc làm bài kiểm tra",
+              true
+            );
+          }
+        };
+      } catch {}
+    }
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("keydown", onKeyDown, true);
+
+    _proctorCleanupFn = () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      clearInterval(awayTicker);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("keydown", onKeyDown, true);
+      if (bc) {
+        try {
+          bc.close();
+        } catch {}
+      }
+      opts.onGradedLockChange?.(null);
+    };
+  }
 
   function scheduleSaveAnswers(immediate = false) {
     if (!st.session || st.session.status !== "in_progress") return;
@@ -246,19 +581,28 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     st.loading = true;
     render();
     try {
-      const [activeRes, attemptsRes] = await Promise.all([
+      const [activeRes, attemptsRes, gradedRes] = await Promise.all([
         api.getActiveReviewSession().catch(() => ({ session: null })),
         api.myQuizAttempts(topic.id).catch(() => ({ attempts: [] })),
+        api.getGradedExams(topic.id, true).catch(() => ({ exams: [] })),
       ]);
       st.recentAttempts = attemptsRes.attempts || [];
+      st.gradedExams = gradedRes.exams || [];
       const activeSess = activeRes?.session || null;
       if (activeSess) {
         if (activeSess.topic_id === topic.id) {
           st.session = activeSess;
           st.selectedMode = activeSess.quiz_type || "mcq";
+          syncProctorStateFromSession(activeSess);
           if (activeSess.status === "in_progress") {
             startCountdown();
-            showToast("Đã khôi phục lượt làm bài ôn tập đang dang dở của bạn!", "info");
+            startProctoringWatchdog();
+            showToast(
+              activeSess.exam_mode === "graded"
+                ? "🛡 Đã khôi phục phiên Kiểm tra lấy điểm đang mở của bạn!"
+                : "Đã khôi phục lượt làm bài ôn tập đang dang dở của bạn!",
+              "info"
+            );
           }
         } else if (activeSess.status === "in_progress") {
           st.foreignActiveSession = activeSess;
@@ -267,6 +611,68 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     } finally {
       st.loading = false;
       render();
+    }
+  }
+
+  async function handleStartGradedExam(examObj) {
+    if (!examObj || st.starting) return;
+    if (st.session && st.session.status === "in_progress") {
+      showToast("Bạn cần nộp bài hiện tại trước khi bắt đầu bài kiểm tra mới!", "error");
+      return;
+    }
+    const pinVal = String(st.pinDrafts[examObj.id] || "").trim();
+    if (examObj.has_pin && !pinVal) {
+      showToast("Vui lòng nhập Mã phòng kiểm tra (PIN 6 số) do Giáo viên cung cấp.", "error");
+      const inp = container.querySelector(`[data-graded-pin="${examObj.id}"]`);
+      if (inp) inp.focus();
+      return;
+    }
+    if (examObj.require_fullscreen && user?.role === "student") {
+      requestExamFullscreenSafe();
+    }
+    st.starting = true;
+    render();
+    try {
+      const res = await api.startReviewSession({
+        topic_id: examObj.topic_id,
+        quiz_type: examObj.quiz_type,
+        lesson_id: examObj.lesson_id || "",
+        mcq_count: examObj.mcq_count || 20,
+        graded_exam_id: examObj.id,
+        access_pin: pinVal,
+      });
+      st.session = res.session;
+      st.foreignActiveSession = null;
+      st.starting = false;
+      syncProctorStateFromSession(res.session);
+      render();
+      startCountdown();
+      startProctoringWatchdog();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err) {
+      st.starting = false;
+      exitExamFullscreenSafe();
+      showToast(err.message || "Không thể vào phòng kiểm tra lấy điểm.", "error");
+      render();
+    }
+  }
+
+  async function handleOpenSubmittedGradedSession(sessionUid) {
+    if (!sessionUid) return;
+    st.loading = true;
+    render();
+    try {
+      const res = await api.getReviewSessionByUid(sessionUid);
+      if (res?.session) {
+        st.session = res.session;
+        syncProctorStateFromSession(res.session);
+      }
+    } catch (err) {
+      showToast(err.message || "Không thể tải lại bài kiểm tra đã nộp.", "error");
+    } finally {
+      st.loading = false;
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
     }
   }
 
@@ -324,6 +730,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
 
     st.submitting = true;
     stopControlledReviewTimer();
+    exitExamFullscreenSafe();
     render();
     try {
       const res = await api.submitReviewSession(st.session.session_uid, {
@@ -331,13 +738,20 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
         auto_timeout: autoTimeout,
       });
       st.session = res.session;
+      syncProctorStateFromSession(res.session);
       clientCache.invalidateAttempts(topic.id);
       clientCache.invalidateTeacherData();
-      const attRes = await api.myQuizAttempts(topic.id).catch(() => ({ attempts: st.recentAttempts }));
+      const [attRes, gradedRes] = await Promise.all([
+        api.myQuizAttempts(topic.id).catch(() => ({ attempts: st.recentAttempts })),
+        api.getGradedExams(topic.id, true).catch(() => ({ exams: st.gradedExams })),
+      ]);
       st.recentAttempts = attRes.attempts || st.recentAttempts;
+      st.gradedExams = gradedRes.exams || st.gradedExams;
 
       const r = st.session?.result;
-      if (r) {
+      if (st.session?.score_hidden) {
+        showToast("Đã nộp bài kiểm tra lấy điểm thành công! Điểm & đáp án sẽ hiển thị khi Giáo viên công bố.", "success");
+      } else if (r) {
         showToast(
           `Đã nộp bài: ${fmtVNScore(r.score)}/10 điểm (Đúng ${r.correct_count}/${r.total_units} — ${r.accuracy_pct}%)`,
           "success"
@@ -491,6 +905,73 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       </div>
 
       ${
+        st.gradedExams.length
+          ? `
+        <div class="card rev-graded-banner-wrap" style="margin-bottom:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+            <div>
+              <span class="pill pill-red" style="font-weight:800;">🛡 PHÒNG KIỂM TRA LẤY ĐIỂM ĐANG MỞ (${st.gradedExams.length})</span>
+              <h2 style="margin:6px 0 2px;font-size:1.1rem;color:#7f1d1d;">Chế độ Kiểm tra lấy điểm — Chống gian lận 4 tầng</h2>
+              <p style="margin:0;font-size:0.82rem;color:#7f1d1d;">Giám sát rời tab/ứng dụng &amp; toàn màn hình · Khóa 1 thiết bị &amp; Lý thuyết · Ẩn đáp án chờ công bố · Watermark SBD.</p>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            ${st.gradedExams
+              .map((ex) => {
+                const alreadyDone = ex.my_session_status === "submitted" && ex.my_session_uid;
+                const isOpen = ex.window_state === "open";
+                const pinVal = st.pinDrafts[ex.id] || "";
+                return `
+                  <div class="rev-graded-exam-card">
+                    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+                      <div style="flex:1;min-width:240px;">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+                          <strong style="font-size:0.98rem;color:#0f172a;">${escapeHtml(ex.title)}</strong>
+                          <span class="pill pill-primary">${escapeHtml(MODE_LABELS[ex.quiz_type] || ex.quiz_type)}</span>
+                          <span class="pill pill-muted">⏱ ${ex.duration_minutes} phút</span>
+                        </div>
+                        <div style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:8px;">
+                          Phạm vi: <strong>${escapeHtml(ex.lesson_label)}</strong>${ex.closes_at ? ` · Đóng phòng lúc: <strong>${formatDateTimeVN(ex.closes_at)}</strong>` : ""}
+                        </div>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:0.74rem;">
+                          ${ex.require_fullscreen ? `<span class="rev-anti-tag">⛶ Bắt buộc Toàn màn hình</span>` : ""}
+                          <span class="rev-anti-tag">🛡 Tối đa ${ex.max_violations} vi phạm / ${ex.max_away_seconds}s rời trang${ex.auto_submit_on_limit ? " → Tự thu bài" : ""}</span>
+                          ${ex.lock_single_device ? `<span class="rev-anti-tag">📱 Khóa 1 thiết bị</span>` : ""}
+                          ${ex.lock_study_content ? `<span class="rev-anti-tag">📚 Khóa Lý thuyết khi thi</span>` : ""}
+                          ${ex.hide_answers_until_released ? `<span class="rev-anti-tag">${ex.answers_released ? "🔓 Đã công bố đáp án" : "🔒 Chấm kín (ẩn đáp án)"}</span>` : ""}
+                          ${ex.enable_watermark ? `<span class="rev-anti-tag">🏷 Watermark SBD</span>` : ""}
+                        </div>
+                      </div>
+                      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                        ${
+                          alreadyDone
+                            ? `<button type="button" class="btn btn-secondary btn-sm" data-open-submitted-graded="${escapeHtml(ex.my_session_uid)}">✓ Đã nộp bài — Xem kết quả</button>`
+                            : isOpen
+                            ? `
+                              ${
+                                ex.has_pin
+                                  ? `<input type="text" class="form-control form-control-sm" data-graded-pin="${ex.id}" maxlength="10" placeholder="Nhập mã PIN 6 số..." value="${escapeHtml(pinVal)}" style="width:155px;font-weight:700;letter-spacing:0.12em;text-align:center;" />`
+                                  : ""
+                              }
+                              <button type="button" class="btn btn-primary btn-sm" data-start-graded-exam="${ex.id}" ${st.starting || st.foreignActiveSession ? "disabled" : ""}>
+                                ${st.starting ? "Đang vào phòng..." : "🛡 BẮT ĐẦU KIỂM TRA"}
+                              </button>
+                            `
+                            : `<span class="pill pill-amber">${ex.window_state === "upcoming" ? "Chưa đến giờ mở" : "Đã hết giờ vào phòng"}</span>`
+                        }
+                      </div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        </div>
+      `
+          : ""
+      }
+
+      ${
         st.foreignActiveSession
           ? `
         <div class="card" style="margin-bottom:16px;border:1.5px solid #f59e0b;background:#fffbeb;">
@@ -604,18 +1085,30 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
   function renderSessionView() {
     const sess = st.session;
     const isSubmitted = sess.status === "submitted";
+    const isGraded = sess.exam_mode === "graded";
+    const pol = sess.proctor_policy || {};
+    const answersHidden = Boolean(sess.answers_hidden);
+    const scoreHidden = Boolean(sess.score_hidden);
+    const showKeyFeedback = isSubmitted && !answersHidden;
     const qs = sess.questions || { mcq: [], true_false: [], short_answer: [] };
     const ans = sess.answers || { mcq: {}, true_false: {}, short_answer: {} };
     const info = computeAnsweredState();
     const res = sess.result || null;
     const pct = info.total > 0 ? Math.round((info.answered * 100) / info.total) : 0;
+    const pState = st.proctorState;
+    const pDanger = pState.violationCount >= Math.max(1, pState.maxViolations - 1) || pState.totalAwaySeconds >= Math.max(3, pState.maxAwaySeconds - 5);
+    const pWarn = pState.violationCount > 0 || pState.totalAwaySeconds > 0;
+    const watermarkBg =
+      isGraded && pol.enable_watermark && !isSubmitted
+        ? buildWatermarkDataUri(`${user?.username || "HS"} · ${user?.full_name || ""}`)
+        : "";
 
     return `
       <!-- THANH ĐỒNG HỒ & ĐIỀU KHIỂN DÍNH -->
-      <div class="mock-sticky-clock-bar rev-sticky-bar">
+      <div class="mock-sticky-clock-bar rev-sticky-bar ${isGraded && !isSubmitted ? "is-graded-active" : ""}">
         <div class="mock-clock-metrics">
           <div class="mock-clock-item highlight">
-            <span class="mock-clock-lbl">${isSubmitted ? "TRẠNG THÁI" : "THỜI GIAN CÒN LẠI"}</span>
+            <span class="mock-clock-lbl">${isSubmitted ? "TRẠNG THÁI" : isGraded ? "KIỂM TRA LẤY ĐIỂM" : "THỜI GIAN CÒN LẠI"}</span>
             <span class="mock-clock-val countdown ${!isSubmitted && st.remainingSeconds <= 60 ? "danger" : !isSubmitted && st.remainingSeconds <= 180 ? "warn" : ""}" id="rev-countdown-val">
               ${isSubmitted ? "ĐÃ NỘP BÀI" : fmtClock(st.remainingSeconds)}
             </span>
@@ -626,46 +1119,111 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
             <div class="mock-prog-track" style="margin-top:4px;"><div class="mock-prog-fill" id="rev-answered-fill" style="width:${pct}%;"></div></div>
           </div>
           <div class="mock-clock-item">
-            <span class="mock-clock-lbl">PHẠM VI</span>
-            <span style="font-size:0.8rem;font-weight:700;color:var(--text);">${escapeHtml(sess.lesson_label)}</span>
+            <span class="mock-clock-lbl">${isGraded ? "PHÒNG KIỂM TRA" : "PHẠM VI"}</span>
+            <span style="font-size:0.8rem;font-weight:700;color:var(--text);">${escapeHtml(isGraded && pol.exam_title ? pol.exam_title : sess.lesson_label)}</span>
             <span class="mock-clock-sub">${escapeHtml(MODE_LABELS[sess.quiz_type] || sess.quiz_type)}</span>
           </div>
         </div>
 
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-new-review-exam" ${!isSubmitted ? "disabled" : ""} title="${!isSubmitted ? "Phải nộp bài hiện tại mới được tạo đề mới" : "Tạo một bộ đề mới không trùng lặp"}">
-            ${!isSubmitted ? "🔒 LÀM ĐỀ MỚI" : "↻ LÀM ĐỀ MỚI"}
-          </button>
+          ${
+            isGraded && !isSubmitted
+              ? `<span id="rev-proctor-live-pill" class="rev-proctor-pill ${pDanger ? "is-danger" : pWarn ? "is-warn" : "is-ok"}">
+                   🛡 Giám sát: <strong>${pState.violationCount}/${pState.maxViolations}</strong> vi phạm · <strong>${pState.totalAwaySeconds}s/${pState.maxAwaySeconds}s</strong> rời trang
+                 </span>`
+              : ""
+          }
+          ${
+            !isGraded
+              ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-new-review-exam" ${!isSubmitted ? "disabled" : ""} title="${!isSubmitted ? "Phải nộp bài hiện tại mới được tạo đề mới" : "Tạo một bộ đề mới không trùng lặp"}">
+                   ${!isSubmitted ? "🔒 LÀM ĐỀ MỚI" : "↻ LÀM ĐỀ MỚI"}
+                 </button>`
+              : ""
+          }
           ${
             !isSubmitted
               ? `<button type="button" class="btn btn-primary btn-sm" id="btn-submit-review-session" ${st.submitting ? "disabled" : ""}>${st.submitting ? "Đang chấm bài..." : "NỘP BÀI & CHẤM ĐIỂM"}</button>`
-              : `<button type="button" class="btn btn-soft btn-sm" id="btn-back-briefing">← Chọn dạng đề khác</button>`
+              : `<button type="button" class="btn btn-soft btn-sm" id="btn-back-briefing">← Quay lại Hệ thống ôn tập</button>`
           }
         </div>
       </div>
 
       ${
+        st.proctorOverlay && !isSubmitted
+          ? `
+        <div class="rev-proctor-overlay" role="alertdialog" aria-modal="true">
+          <div class="rev-proctor-modal">
+            <div style="font-size:2rem;margin-bottom:6px;">🛡️⚠️</div>
+            <h3 style="margin:0 0 8px;color:#b91c1c;">${escapeHtml(st.proctorOverlay.title)}</h3>
+            <p style="margin:0 0 16px;font-size:0.88rem;line-height:1.55;color:#334155;">${escapeHtml(st.proctorOverlay.message)}</p>
+            <button type="button" class="btn btn-primary" id="btn-resume-proctored-exam">
+              ${st.proctorOverlay.needFullscreen ? "⛶ Quay lại Toàn màn hình & Tiếp tục làm bài" : "✓ Tôi đã hiểu — Tiếp tục làm bài"}
+            </button>
+          </div>
+        </div>
+      `
+          : ""
+      }
+
+      ${
         isSubmitted && res
           ? `
         <div class="card rev-result-card">
+          ${
+            sess.forced_submit_reason || res.forced_submit_reason
+              ? `<div style="padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:0.84rem;margin-bottom:12px;">
+                   <strong>⛔ Tự động thu bài do quy chế chống gian lận:</strong> ${escapeHtml(sess.forced_submit_reason || res.forced_submit_reason)}
+                 </div>`
+              : ""
+          }
           <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:14px;">
             <div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-                <span class="pill pill-green">${res.auto_timeout ? "Hết giờ · Tự động nộp bài" : "Đã nộp bài & Khóa kết quả"}</span>
-                ${res.awarded_badge ? renderBadgePillHtml(res.awarded_badge.code) : `<span class="hb-badge-pill tier-none">Cần ≥ 5,0đ để đạt danh hiệu</span>`}
+                <span class="pill ${sess.forced_submit_reason ? "pill-red" : "pill-green"}">
+                  ${sess.forced_submit_reason ? "Đã tự động thu bài (vi phạm)" : res.auto_timeout ? "Hết giờ · Tự động nộp bài" : isGraded ? "🛡 Đã nộp bài Kiểm tra lấy điểm" : "Đã nộp bài & Khóa kết quả"}
+                </span>
+                ${
+                  !scoreHidden && res.awarded_badge
+                    ? renderBadgePillHtml(res.awarded_badge.code)
+                    : !scoreHidden
+                    ? `<span class="hb-badge-pill tier-none">Cần ≥ 5,0đ để đạt danh hiệu</span>`
+                    : ""
+                }
               </div>
-              <h2 style="margin:0 0 4px;font-size:1.35rem;">Kết quả: <span style="color:var(--primary);">${fmtVNScore(res.score)} / 10 điểm</span></h2>
-              <p style="margin:0;font-size:0.85rem;color:var(--text-secondary);">
-                Đúng <strong>${res.correct_count}</strong> · Sai <strong>${res.wrong_count}</strong>${res.unanswered_count ? ` · Bỏ trống <strong>${res.unanswered_count}</strong>` : ""} / ${res.total_units} đơn vị đánh giá
-                · Tỷ lệ chính xác: <strong>${res.accuracy_pct}%</strong> · Thời gian làm: <strong>${formatDuration(res.duration_seconds)}</strong>
-              </p>
+              ${
+                scoreHidden
+                  ? `<h2 style="margin:0 0 4px;font-size:1.25rem;color:#0f4c46;">🔒 Bài làm đã được ghi nhận thành công</h2>
+                     <p style="margin:0;font-size:0.85rem;color:var(--text-secondary);">Điểm số và đáp án chi tiết đang được Giáo viên tạm ẩn cho đến khi công bố chung cho cả lớp · Thời gian làm: <strong>${formatDuration(res.duration_seconds)}</strong></p>`
+                  : `<h2 style="margin:0 0 4px;font-size:1.35rem;">Kết quả: <span style="color:var(--primary);">${fmtVNScore(res.score)} / 10 điểm</span></h2>
+                     <p style="margin:0;font-size:0.85rem;color:var(--text-secondary);">
+                       Đúng <strong>${res.correct_count}</strong> · Sai <strong>${res.wrong_count}</strong>${res.unanswered_count ? ` · Bỏ trống <strong>${res.unanswered_count}</strong>` : ""} / ${res.total_units} đơn vị đánh giá
+                       · Tỷ lệ chính xác: <strong>${res.accuracy_pct}%</strong> · Thời gian làm: <strong>${formatDuration(res.duration_seconds)}</strong>
+                     </p>`
+              }
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" id="btn-new-exam-from-res">↻ LÀM ĐỀ MỚI</button>
+              ${
+                answersHidden
+                  ? `<button type="button" class="btn btn-primary btn-sm" id="btn-check-answers-released">↻ Kiểm tra công bố đáp án</button>`
+                  : !isGraded
+                  ? `<button type="button" class="btn btn-primary btn-sm" id="btn-new-exam-from-res">↻ LÀM ĐỀ MỚI</button>`
+                  : ""
+              }
               <button type="button" class="btn btn-secondary btn-sm" id="btn-open-honor-from-res">🏆 Bảng Vinh Danh</button>
             </div>
           </div>
 
+          ${
+            answersHidden
+              ? `<div style="padding:10px 14px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-size:0.84rem;margin-bottom:${scoreHidden ? "0" : "12px"};">
+                   🔒 <strong>Chế độ chấm điểm kín:</strong> Đáp án đúng và lời giải chi tiết được tạm ẩn trong thời gian lớp đang kiểm tra để đảm bảo công bằng. Sau khi Giáo viên bấm <em>Công bố đáp án</em>, em hãy bấm <strong>Kiểm tra công bố đáp án</strong> để xem lại đầy đủ lời giải.
+                 </div>`
+              : ""
+          }
+
+          ${
+            !scoreHidden
+              ? `
           <!-- PHÂN TÍCH KẾT QUẢ THEO 3 MỨC ĐỘ NHẬN THỨC -->
           <div class="rev-level-analysis">
             <div style="font-size:0.8rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:8px;">
@@ -690,12 +1248,16 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
                 .join("")}
             </div>
           </div>
+          `
+              : ""
+          }
         </div>
       `
           : ""
       }
 
-      <div class="mock-exam-layout">
+      <div class="mock-exam-layout rev-exam-proctored-wrap ${isGraded ? "is-graded-sheet" : ""}" style="position:relative;">
+        ${watermarkBg ? `<div class="rev-watermark-layer" aria-hidden="true" style="background-image:${watermarkBg};"></div>` : ""}
         <div class="rev-questions-col">
           ${
             qs.mcq.length
@@ -721,7 +1283,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
                     ${(q.options || [])
                       .map((opt, oi) => {
                         let cls = "option-btn";
-                        if (isSubmitted) {
+                        if (showKeyFeedback) {
                           if (oi === corrIdx) cls += " correct";
                           else if (oi === picked) cls += " wrong";
                         } else if (oi === picked) {
@@ -737,7 +1299,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
                       .join("")}
                   </div>
                   ${
-                    isSubmitted && corrIdx !== null && corrIdx !== undefined
+                    showKeyFeedback && corrIdx !== null && corrIdx !== undefined
                       ? `<div class="explanation-box"><strong>Đáp án đúng: ${String.fromCharCode(65 + corrIdx)}.</strong> ${formatBioHtml(q.explanation || "")}</div>`
                       : ""
                   }
@@ -771,13 +1333,13 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
                     .map((s) => {
                       const k = `${q.id}:${s.key}`;
                       const uVal = ans.true_false[k];
-                      const ok = isSubmitted && uVal === s.answer;
+                      const ok = showKeyFeedback && uVal === s.answer;
                       return `
-                      <div class="tf-row" style="${isSubmitted ? `border-color:${ok ? "#16a34a" : "#dc2626"};background:${ok ? "var(--green-soft)" : "var(--red-soft)"};` : ""}">
+                      <div class="tf-row" style="${showKeyFeedback ? `border-color:${ok ? "#16a34a" : "#dc2626"};background:${ok ? "var(--green-soft)" : "var(--red-soft)"};` : ""}">
                         <div>
                           <strong>${escapeHtml(s.key)})</strong> ${formatBioHtml(s.text)}
                           ${
-                            isSubmitted
+                            showKeyFeedback
                               ? `<div style="margin-top:4px;font-size:0.82rem;color:var(--text-secondary);"><strong>Đáp án: ${s.answer ? "Đúng" : "Sai"}</strong>${s.explanation ? ` — ${formatBioHtml(s.explanation)}` : ""}</div>`
                               : ""
                           }
@@ -824,7 +1386,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
                     <span style="font-size:0.78rem;color:var(--text-muted);">Không được để trống khi nộp bài</span>
                   </div>
                   ${
-                    isSubmitted
+                    showKeyFeedback
                       ? `<div class="explanation-box"><strong>Đáp án chuẩn: ${formatBioHtml((q.accepted_answers || [])[0] || "")}</strong>${q.explanation ? `<br/>${formatBioHtml(q.explanation)}` : ""}</div>`
                       : ""
                   }
@@ -898,6 +1460,39 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       });
     });
     container.querySelector("#btn-start-review-session")?.addEventListener("click", handleStartSession);
+    container.querySelectorAll("[data-graded-pin]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        st.pinDrafts[inp.dataset.gradedPin] = inp.value.trim();
+      });
+    });
+    container.querySelectorAll("[data-start-graded-exam]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const gid = Number(btn.dataset.startGradedExam);
+        const ex = st.gradedExams.find((x) => Number(x.id) === gid);
+        if (ex) handleStartGradedExam(ex);
+      });
+    });
+    container.querySelectorAll("[data-open-submitted-graded]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleOpenSubmittedGradedSession(btn.dataset.openSubmittedGraded);
+      });
+    });
+    container.querySelector("#btn-resume-proctored-exam")?.addEventListener("click", () => {
+      if (st.proctorOverlay?.needFullscreen) {
+        requestExamFullscreenSafe();
+      }
+      st.proctorOverlay = null;
+      render();
+    });
+    container.querySelector("#btn-check-answers-released")?.addEventListener("click", async () => {
+      if (!st.session?.session_uid) return;
+      await handleOpenSubmittedGradedSession(st.session.session_uid);
+      if (st.session?.answers_hidden) {
+        showToast("Giáo viên chưa mở công bố đáp án cho phòng kiểm tra này.", "info");
+      } else {
+        showToast("🔓 Giáo viên đã công bố đáp án & lời giải chi tiết!", "success");
+      }
+    });
     container.querySelector("#btn-resume-foreign-session")?.addEventListener("click", () => {
       if (st.foreignActiveSession?.topic_id && typeof opts.onSwitchToTopic === "function") {
         opts.onSwitchToTopic(st.foreignActiveSession.topic_id);

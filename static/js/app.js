@@ -33,9 +33,9 @@ import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_boa
 import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v24";
 import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
 import { mountQuizSection } from "./quiz.js?v=20261130-v31";
-import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261130-v31";
-import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v24";
-import { mountTeacherDashboard } from "./teacher.js?v=20261130-v32";
+import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261130-v33";
+import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261130-v33";
+import { mountTeacherDashboard } from "./teacher.js?v=20261130-v33";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");
@@ -110,9 +110,21 @@ const state = {
   theorySectionsByLesson: {}, // { lesson_id: Set<section_key> }
   reviewStaffMode: "edit", // 'edit' (Admin/GV sửa câu hỏi) | 'exam' (Phòng ôn tập chuẩn 5:3:2)
   mySessions: [],
+  activeGradedExamLock: null, // Tầng 2: Khóa chuyển tab/chủ đề trong lúc HS làm bài Kiểm tra lấy điểm
 
   loginRole: "admin", // 'admin' | 'teacher' | 'student'
 };
+
+function isBlockedByGradedExam(targetLabel = "") {
+  const lk = state.activeGradedExamLock;
+  if (!lk || !lk.lock_study_content || state.user?.role !== "student") return false;
+  showToast(
+    `🔒 Đang trong phòng Kiểm tra lấy điểm (${lk.exam_title || "Hệ thống ôn tập"}). Vui lòng nộp bài trước khi rời sang mục khác!`,
+    "error"
+  );
+  lk.onBlockedAttempt?.(targetLabel || "navigation");
+  return true;
+}
 
 function isStaffRole(role) {
   return role === "admin" || role === "teacher";
@@ -293,6 +305,7 @@ async function handleLeaveClass(shouldLogout = false) {
     state.teacherContentSubMode = "add_topic";
     state.teacherExamMixerMode = "word";
     state.teacherPreviewAsStudent = false;
+    state.activeGradedExamLock = null;
     document.body.classList.remove("presentation-mode");
     resetUrlToHome();
     render();
@@ -322,16 +335,21 @@ async function loadTopicsAndActive(
     "chu-de-1";
   state.activeTopicId = chosenId;
   const topicMeta = state.topicsList.find((t) => t.id === chosenId);
-  const cached = !forceRefresh ? (state.topicCache[chosenId] || clientCache.getTopic(chosenId, topicMeta?.updated_at)) : null;
+  const cached =
+    !forceRefresh && !state.activeGradedExamLock
+      ? state.topicCache[chosenId] || clientCache.getTopic(chosenId, topicMeta?.updated_at)
+      : null;
 
-  if (cached) {
+  if (cached && !cached.study_locked_during_exam) {
     state.activeTopic = cached;
     state.topicCache[chosenId] = cached;
   } else {
     const detailRes = await api.getTopic(chosenId);
     state.activeTopic = detailRes.topic;
-    state.topicCache[chosenId] = detailRes.topic;
-    clientCache.setTopic(chosenId, detailRes.topic);
+    if (!detailRes.topic?.study_locked_during_exam) {
+      state.topicCache[chosenId] = detailRes.topic;
+      clientCache.setTopic(chosenId, detailRes.topic);
+    }
   }
 
   const lessons = state.activeTopic?.lessons || [];
@@ -1398,6 +1416,7 @@ function renderMainShell() {
   document.getElementById("drawer-backdrop")?.addEventListener("click", () => setDrawer(false));
 
   document.getElementById("btn-brand-home")?.addEventListener("click", () => {
+    if (isBlockedByGradedExam("theory")) return;
     stopMockExamTimers();
     stopControlledReviewTimer();
     state.activeTab = "theory";
@@ -1407,6 +1426,7 @@ function renderMainShell() {
 
   document.querySelectorAll("[data-select-topic]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (isBlockedByGradedExam("topic:" + (btn.dataset.selectTopic || ""))) return;
       stopMockExamTimers();
       stopControlledReviewTimer();
       if (
@@ -1424,6 +1444,7 @@ function renderMainShell() {
 
   document.querySelectorAll("[data-drawer-lesson]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (isBlockedByGradedExam("theory_lesson")) return;
       stopMockExamTimers();
       stopControlledReviewTimer();
       state.mobileMenuOpen = false;
@@ -1438,6 +1459,7 @@ function renderMainShell() {
   document.querySelectorAll("[data-tab], [data-drawer-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const nextTab = btn.dataset.tab || btn.dataset.drawerTab;
+      if (nextTab !== "review" && isBlockedByGradedExam(nextTab)) return;
       if (state.activeTab === "mock_exam" && nextTab !== "mock_exam") {
         stopMockExamTimers();
       }
@@ -1456,6 +1478,7 @@ function renderMainShell() {
   });
 
   document.getElementById("btn-open-profile")?.addEventListener("click", () => {
+    if (isBlockedByGradedExam("profile")) return;
     state.mobileMenuOpen = false;
     state.activeTab = "profile";
     syncCurrentUrl(false);
@@ -1609,9 +1632,32 @@ function renderTopicBannerLayer(topic) {
   return `<div class="bio-header-banner-layer" aria-hidden="true"><img src="${escapeHtml(imgUrl)}" alt="" loading="lazy" /></div>`;
 }
 
+function renderStudyLockedCard(container, topic, areaLabel = "Lý thuyết") {
+  container.innerHTML = `
+    <div class="card" style="max-width:640px;margin:28px auto;text-align:center;padding:30px 24px;border:1.5px solid #fca5a5;background:linear-gradient(135deg,#fff5f5 0%,#ffffff 100%);">
+      <div style="font-size:2.2rem;margin-bottom:8px;">🛡️🔒</div>
+      <h2 style="margin:0 0 8px;color:#991b1b;">Nội dung ${escapeHtml(areaLabel)} đang tạm khóa</h2>
+      <p style="margin:0 0 18px;font-size:0.9rem;color:#475569;line-height:1.55;">
+        Em đang có một bài <strong>Kiểm tra lấy điểm</strong> chưa nộp${topic?.locked_exam_title ? ` (<em>${escapeHtml(topic.locked_exam_title)}</em>)` : ""}.
+        Theo quy chế chống gian lận, nội dung Lý thuyết &amp; Hệ thống kiến thức được khóa cho đến khi em hoàn thành và nộp bài kiểm tra.
+      </p>
+      <button type="button" class="btn btn-primary" id="btn-return-locked-exam">🛡 Quay lại Phòng Kiểm tra lấy điểm →</button>
+    </div>
+  `;
+  container.querySelector("#btn-return-locked-exam")?.addEventListener("click", () => {
+    state.activeTab = "review";
+    syncCurrentUrl(false);
+    render();
+  });
+}
+
 // ================== TAB 1: LÝ THUYẾT & THƯ VIỆN VIDEO YOUTUBE ==================
 function renderTheoryTab(container) {
   const topic = state.activeTopic;
+  if (topic?.study_locked_during_exam) {
+    renderStudyLockedCard(container, topic, "Lý thuyết");
+    return;
+  }
   if (!topic || !(topic.lessons || []).length) {
     container.innerHTML = `<div class="empty-state"><div class="empty-state-title">Chủ đề chưa có nội dung bài học</div></div>`;
     return;
@@ -1967,6 +2013,10 @@ function renderTheoryTab(container) {
 // ================== TAB 2: HỆ THỐNG KIẾN THỨC ==================
 function renderKnowledgeTab(container) {
   const topic = state.activeTopic;
+  if (topic?.study_locked_during_exam) {
+    renderStudyLockedCard(container, topic, "Hệ thống kiến thức");
+    return;
+  }
   const ks = topic?.knowledge_system;
   if (!ks || (!(ks.units || []).length && !(ks.mindmap?.branches || []).length)) {
     container.innerHTML = `<div class="empty-state"><div class="empty-state-title">Chưa có dữ liệu Hệ thống kiến thức</div></div>`;
@@ -2288,6 +2338,9 @@ function renderReviewTab(container) {
   mountControlledReviewSection(container, topic, state.user, showToast, {
     onOpenHonorBoard: openHonorBoard,
     onSwitchToTopic: switchToTopic,
+    onGradedLockChange: (lockObj) => {
+      state.activeGradedExamLock = lockObj || null;
+    },
   });
 }
 
