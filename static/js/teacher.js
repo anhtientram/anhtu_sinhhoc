@@ -2622,7 +2622,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       }
       if (
         mq &&
-        !`${u.full_name} ${u.username} ${u.class_name || ""} ${u.school_name || ""}`
+        !`${u.full_name} ${u.username} ${u.class_name || ""} ${u.school_name || ""} ${u.school_year || ""}`
           .toLowerCase()
           .includes(mq)
       ) {
@@ -2651,7 +2651,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       if (memberSchoolFilter && memberSchoolFilter !== "__empty__" && sch !== memberSchoolFilter) return false;
       if (
         mq &&
-        !`${s.full_name} ${s.username} ${s.class_name || ""} ${s.school_name || ""}`
+        !`${s.full_name} ${s.username} ${s.class_name || ""} ${s.school_name || ""} ${s.school_year || ""}`
           .toLowerCase()
           .includes(mq)
       ) {
@@ -2773,7 +2773,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                 <td class="rt-nowrap">${rolePillHtml(u.role)}</td>
                                 <td>
                                   <div class="rt-stack">
-                                    <span class="rt-primary">${escapeHtml(u.class_name || "—")}</span>
+                                    <span class="rt-primary">${escapeHtml(u.class_name || "—")}${u.school_year ? ` · <span style="color:#1d4ed8;">${escapeHtml(u.school_year)}</span>` : ""}</span>
                                     <span class="rt-sub">${escapeHtml(u.school_name || "—")}</span>
                                   </div>
                                 </td>
@@ -2932,16 +2932,16 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
               </div>
             </form>
 
-            <!-- Nhập từ file Excel (4 cột có Trường + hỗ trợ mẫu 3 cột cũ + Xem trước đối chiếu an toàn) -->
+            <!-- Nhập từ file Excel (5 cột có Trường & Năm học + hỗ trợ mẫu 4/3 cột cũ + Xem trước đối chiếu an toàn) -->
             <div style="padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--surface-tint);">
-              <div style="font-weight:700;font-size:0.9rem;margin-bottom:8px;">Cách 2. Nhập / Cập nhật Trường từ File Excel (.xlsx / .csv)</div>
+              <div style="font-weight:700;font-size:0.9rem;margin-bottom:8px;">Cách 2. Nhập / Cập nhật Trường &amp; Năm học từ File Excel (.xlsx / .csv)</div>
               <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 10px;line-height:1.5;">
-                File mẫu mới gồm <strong>4 cột</strong>: <code>SBD</code>, <code>Họ và Tên</code>, <code>Mật khẩu mặc định</code> (để trống để tự sinh) và <code>Trường</code> (hỗ trợ cả file 3 cột cũ).
-                Tài khoản đã tồn tại theo <strong>SBD</strong> sẽ <strong>bảo toàn 100% mật khẩu, lớp, tiến độ &amp; điểm số</strong>, chỉ bổ sung thông tin Trường sau khi xem trước và xác nhận.
+                File mẫu mới gồm <strong>5 cột</strong>: <code>SBD</code>, <code>Họ và Tên</code>, <code>Mật khẩu mặc định</code> (để trống để tự sinh), <code>Trường</code> và <code>Năm học</code> (VD: <code>2026-2027</code>; hỗ trợ cả file 4 cột &amp; 3 cột cũ).
+                Tài khoản đã tồn tại theo <strong>SBD</strong> sẽ <strong>bảo toàn 100% mật khẩu, lớp, tiến độ &amp; điểm số</strong>, chỉ bổ sung thông tin Trường / Năm học sau khi xem trước và xác nhận.
               </p>
               <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
                 <a class="btn btn-secondary btn-sm" href="${api.studentImportTemplateUrl()}" target="_blank" id="btn-dl-student-template">
-                  📥 Tải file Excel mẫu 4 cột (.xlsx)
+                  📥 Tải file Excel mẫu 5 cột (.xlsx)
                 </a>
                 <label class="btn btn-primary btn-sm" style="cursor:pointer;">
                   ${studentExcelLoading ? "Đang phân tích Excel..." : "📤 Chọn file Excel để xem trước (.xlsx/.csv)"}
@@ -2955,7 +2955,13 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         ? (() => {
           const pv = studentExcelPreview;
           const sm = pv.summary || {};
-          const pvItems = (pv.items || []).filter((it) => studentExcelFilter === "all" || it.status === studentExcelFilter);
+          const pvItems = (pv.items || []).filter((it) => {
+            if (studentExcelFilter === "all") return true;
+            if (studentExcelFilter === "update_school_year") {
+              return Boolean(it.needs_school_year_update && it.status === "matched");
+            }
+            return it.status === studentExcelFilter;
+          });
           const statusMeta = {
             new: { cls: "is-teal", lbl: "Tài khoản mới" },
             update_school: { cls: "is-blue", lbl: "Cần bổ sung Trường" },
@@ -2964,23 +2970,44 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
             invalid: { cls: "is-red", lbl: "Không hợp lệ" },
           };
           const conflictItems = (pv.items || []).filter((it) => it.status === "conflict_school");
-          const canApplyUpdate = (sm.update_school_count || 0) > 0 || studentExcelConfirmConflicts.size > 0;
+          const updateSchoolCount = sm.update_school_count || 0;
+          const updateSchoolYearCount = sm.update_school_year_count || 0;
+          const totalUpdateCount = updateSchoolCount + updateSchoolYearCount + studentExcelConfirmConflicts.size;
+          const canApplyUpdate = totalUpdateCount > 0;
           const canApplyCreate = (sm.new_count || 0) > 0;
+          const formatLabel = pv.has_school_year_column
+            ? "5 cột (có Trường & Năm học)"
+            : pv.has_school_column
+            ? "4 cột cũ (có cột Trường, không ghi đè Năm học hiện có)"
+            : "3 cột cũ (không ghi đè Trường & Năm học hiện có)";
+          const updateBtnTitle =
+            updateSchoolCount === 0 && studentExcelConfirmConflicts.size === 0 && updateSchoolYearCount > 0
+              ? `✓ CẬP NHẬT NĂM HỌC (${updateSchoolYearCount} HS)`
+              : updateSchoolYearCount > 0
+              ? `✓ CẬP NHẬT TRƯỜNG & NĂM HỌC (${totalUpdateCount} HS)`
+              : `✓ CẬP NHẬT THÔNG TIN TRƯỜNG (${totalUpdateCount} HS)`;
+          const updateOnlyShortLabel =
+            updateSchoolCount === 0 && studentExcelConfirmConflicts.size === 0 && updateSchoolYearCount > 0
+              ? `Chỉ cập nhật Năm học (${updateSchoolYearCount} HS cũ)`
+              : updateSchoolYearCount > 0
+              ? `Chỉ cập nhật Trường & Năm học (${totalUpdateCount} HS cũ)`
+              : `Chỉ cập nhật Trường (${totalUpdateCount} HS cũ)`;
           return `
                 <div style="margin-top:16px;padding:14px 16px;border-radius:12px;background:#ffffff;border:1.5px solid var(--primary-border);">
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
                     <div>
                       <strong style="font-size:0.94rem;color:#0f4c46;">📋 Xem trước &amp; Đối chiếu file: ${escapeHtml(pv.filename)}</strong>
                       <div style="font-size:0.79rem;color:var(--text-muted);margin-top:2px;">
-                        Định dạng: <strong>${pv.has_school_column ? "4 cột (có cột Trường)" : "3 cột cũ (không ghi đè Trường hiện có)"}</strong>
+                        Định dạng: <strong>${formatLabel}</strong>
                         ${(pv.schools_detected || []).length ? ` · Trường phát hiện: <strong>${escapeHtml(pv.schools_detected.join(", "))}</strong>` : ""}
+                        ${(pv.school_years_detected || []).length ? ` · Năm học phát hiện: <strong>${escapeHtml(pv.school_years_detected.join(", "))}</strong>` : ""}
                       </div>
                     </div>
                     <button type="button" class="btn btn-ghost btn-sm" id="btn-cancel-excel-preview">✕ Huỷ xem trước</button>
                   </div>
 
-                  <!-- Bảng thống kê 6 chỉ số trước khi xác nhận -->
-                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-bottom:12px;">
+                  <!-- Bảng thống kê chỉ số trước khi xác nhận -->
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:12px;">
                     <div style="padding:8px 10px;border-radius:8px;background:#f8fafc;border:1px solid var(--border);text-align:center;">
                       <div style="font-size:0.72rem;color:var(--text-muted);">Tổng số dòng</div>
                       <strong style="font-size:1.05rem;">${sm.total_rows || 0}</strong>
@@ -2994,9 +3021,16 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                       <strong style="font-size:1.05rem;">${sm.existing_count || 0}</strong>
                     </div>
                     <div style="padding:8px 10px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;text-align:center;">
-                      <div style="font-size:0.72rem;color:#1d4ed8;">Cần bổ sung Trường</div>
-                      <strong style="font-size:1.05rem;color:#1d4ed8;">${sm.update_school_count || 0}</strong>
+                      <div style="font-size:0.72rem;color:#1d4ed8;">Bổ sung Trường</div>
+                      <strong style="font-size:1.05rem;color:#1d4ed8;">${updateSchoolCount}</strong>
                     </div>
+                    ${updateSchoolYearCount > 0
+              ? `<div style="padding:8px 10px;border-radius:8px;background:#eef2ff;border:1px solid #c7d2fe;text-align:center;">
+                           <div style="font-size:0.72rem;color:#4338ca;">Cập nhật Năm học</div>
+                           <strong style="font-size:1.05rem;color:#4338ca;">${updateSchoolYearCount}</strong>
+                         </div>`
+              : ""
+            }
                     <div style="padding:8px 10px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;text-align:center;">
                       <div style="font-size:0.72rem;color:#15803d;">Trường trùng khớp</div>
                       <strong style="font-size:1.05rem;color:#15803d;">${sm.matched_count || 0}</strong>
@@ -3012,7 +3046,8 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
                       <button type="button" class="btn btn-sm ${studentExcelFilter === "all" ? "btn-primary" : "btn-secondary"}" data-pv-filter="all">Tất cả (${sm.total_rows || 0})</button>
                       <button type="button" class="btn btn-sm ${studentExcelFilter === "new" ? "btn-primary" : "btn-secondary"}" data-pv-filter="new">Mới (${sm.new_count || 0})</button>
-                      <button type="button" class="btn btn-sm ${studentExcelFilter === "update_school" ? "btn-primary" : "btn-secondary"}" data-pv-filter="update_school">Bổ sung Trường (${sm.update_school_count || 0})</button>
+                      <button type="button" class="btn btn-sm ${studentExcelFilter === "update_school" ? "btn-primary" : "btn-secondary"}" data-pv-filter="update_school">Bổ sung Trường (${updateSchoolCount})</button>
+                      ${updateSchoolYearCount > 0 ? `<button type="button" class="btn btn-sm ${studentExcelFilter === "update_school_year" ? "btn-primary" : "btn-secondary"}" data-pv-filter="update_school_year">Cập nhật Năm học (${updateSchoolYearCount})</button>` : ""}
                       <button type="button" class="btn btn-sm ${studentExcelFilter === "matched" ? "btn-primary" : "btn-secondary"}" data-pv-filter="matched">Trùng khớp (${sm.matched_count || 0})</button>
                       ${(sm.conflict_school_count || 0) > 0 ? `<button type="button" class="btn btn-sm ${studentExcelFilter === "conflict_school" ? "btn-primary" : "btn-secondary"}" data-pv-filter="conflict_school">Khác Trường (${sm.conflict_school_count})</button>` : ""}
                       ${(sm.invalid_count || 0) > 0 ? `<button type="button" class="btn btn-sm ${studentExcelFilter === "invalid" ? "btn-primary" : "btn-secondary"}" data-pv-filter="invalid">Lỗi (${sm.invalid_count})</button>` : ""}
@@ -3037,15 +3072,26 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                           <th>Họ và Tên</th>
                           <th>Mật khẩu mặc định</th>
                           <th>Trường</th>
+                          <th>Năm học</th>
                           <th>Trạng thái trên hệ thống</th>
                         </tr>
                       </thead>
                       <tbody>
                         ${pvPage.items.length
                       ? pvPage.items.map((it) => {
-                        const meta = statusMeta[it.status] || statusMeta.invalid;
+                        const baseMeta = statusMeta[it.status] || statusMeta.invalid;
+                        const meta = it.status === "matched" && it.needs_school_year_update
+                          ? { cls: "is-blue", lbl: "Bổ sung Năm học" }
+                          : baseMeta;
                         const isConf = it.status === "conflict_school";
                         const isChecked = studentExcelConfirmConflicts.has(String(it.username).toLowerCase());
+                        const syCell = it.needs_school_year_update
+                          ? (it.current_school_year
+                              ? `<div><span style="text-decoration:line-through;color:var(--text-muted);">${escapeHtml(it.current_school_year)}</span> → <strong style="color:#1d4ed8;">${escapeHtml(it.excel_school_year)}</strong></div>`
+                              : `<span class="rt-num-badge is-blue">${escapeHtml(it.excel_school_year)}</span>`)
+                          : it.school_year
+                          ? `<strong>${escapeHtml(it.school_year)}</strong>`
+                          : `<span style="color:var(--text-muted);">— (để trống)</span>`;
                         return `
                             <tr style="${isConf ? "background:#fffbeb;" : it.status === "invalid" ? "background:#fef2f2;" : ""}">
                               <td class="rt-nowrap"><strong>${escapeHtml(it.username)}</strong>${it.class_name ? `<div class="rt-sub">${escapeHtml(it.class_name)}</div>` : ""}</td>
@@ -3060,6 +3106,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                           }
                                 ${it.warning ? `<div style="font-size:0.74rem;color:#b45309;">⚠️ ${escapeHtml(it.warning)}</div>` : ""}
                               </td>
+                              <td class="rt-nowrap">${syCell}</td>
                               <td>
                                 <span class="rt-num-badge ${meta.cls}">${escapeHtml(it.status_label || meta.lbl)}</span>
                                 ${isConf && pv.can_confirm_conflicts
@@ -3073,7 +3120,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                             </tr>
                           `;
                       }).join("")
-                      : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:18px;">Không có dòng nào ở bộ lọc này.</td></tr>`
+                      : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:18px;">Không có dòng nào ở bộ lọc này.</td></tr>`
                     }
                       </tbody>
                     </table>
@@ -3085,16 +3132,16 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:flex-end;">
                     ${canApplyUpdate && !canApplyCreate
               ? `<button type="button" class="btn btn-primary" id="btn-apply-update-school" ${studentExcelLoading ? "disabled" : ""}>
-                           ✓ CẬP NHẬT THÔNG TIN TRƯỜNG (${(sm.update_school_count || 0) + studentExcelConfirmConflicts.size} HS)
+                           ${updateBtnTitle}
                          </button>`
               : ""
             }
                     ${canApplyUpdate && canApplyCreate
               ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-apply-update-school" ${studentExcelLoading ? "disabled" : ""}>
-                           Chỉ cập nhật Trường (${(sm.update_school_count || 0) + studentExcelConfirmConflicts.size} HS cũ)
+                           ${updateOnlyShortLabel}
                          </button>
                          <button type="button" class="btn btn-primary" id="btn-apply-full-import" ${studentExcelLoading ? "disabled" : ""}>
-                           ✓ CẬP NHẬT THÔNG TIN TRƯỜNG &amp; TẠO ${sm.new_count} HS MỚI
+                           ✓ CẬP NHẬT (${totalUpdateCount} HS CŨ) &amp; TẠO ${sm.new_count} HS MỚI
                          </button>`
               : ""
             }
@@ -3129,7 +3176,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                       <div class="rt-table-wrap" style="margin-top:8px;">
                         <table class="rt-table">
                           <thead>
-                            <tr><th>ID (SBD)</th><th>Họ và Tên</th><th>Lớp tự động</th><th>Trường</th><th>Mật khẩu mặc định</th></tr>
+                            <tr><th>ID (SBD)</th><th>Họ và Tên</th><th>Lớp tự động</th><th>Trường</th><th>Năm học</th><th>Mật khẩu mặc định</th></tr>
                           </thead>
                           <tbody>
                             ${createdPage.items
@@ -3140,6 +3187,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                                   <td>${escapeHtml(cs.full_name)}</td>
                                   <td>${cs.class_name ? `<span class="rt-num-badge is-teal">${escapeHtml(cs.class_name)}</span>` : "—"}</td>
                                   <td>${escapeHtml(cs.school_name || "—")}</td>
+                                  <td class="rt-nowrap">${cs.school_year ? `<span class="rt-num-badge is-blue">${escapeHtml(cs.school_year)}</span>` : "—"}</td>
                                   <td><code>${escapeHtml(cs.password)}</code></td>
                                 </tr>
                               `
@@ -3155,6 +3203,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         }
                 ${(studentExcelResult.updated_schools || []).length
           ? `<div style="color:#1d4ed8;margin-top:6px;">✓ Đã bổ sung Trường cho <strong>${studentExcelResult.updated_schools.length}</strong> học sinh đã tồn tại (giữ nguyên 100% mật khẩu, lớp &amp; tiến độ học tập).</div>`
+          : ""
+        }
+                ${(studentExcelResult.updated_school_years || []).length
+          ? `<div style="color:#4338ca;margin-top:6px;">✓ Đã cập nhật Năm học cho <strong>${studentExcelResult.updated_school_years.length}</strong> học sinh đã tồn tại (giữ nguyên 100% mật khẩu, lớp, Trường &amp; tiến độ học tập).</div>`
           : ""
         }
                 ${(studentExcelResult.overwritten_conflicts || []).length
@@ -3198,7 +3250,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                 <option value="">Tất cả lớp</option>
                 ${memberClasses.map((c) => `<option value="${escapeHtml(c)}" ${memberClassFilter === c ? "selected" : ""}>Lớp ${escapeHtml(c)}</option>`).join("")}
               </select>
-              <input id="members-search" class="form-control form-control-sm" style="width:190px;" placeholder="Tìm tên, SBD, Trường..." value="${escapeHtml(memberSearchFilter)}" />
+              <input id="members-search" class="form-control form-control-sm" style="width:210px;" placeholder="Tìm tên, SBD, Trường, Năm học..." value="${escapeHtml(memberSearchFilter)}" />
               <a class="btn btn-secondary btn-sm" href="${api.exportStudentsUrl(memberSchoolFilter, memberClassFilter)}" target="_blank">
                 📥 Xuất Excel
               </a>
@@ -3221,6 +3273,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                   <th>Học sinh</th>
                   <th>Lớp</th>
                   <th>Trường</th>
+                  <th>Năm học</th>
                   <th>SĐT</th>
                   <th>Truy cập</th>
                   <th>Học tập</th>
@@ -3248,6 +3301,9 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                             <td class="rt-nowrap"><span class="rt-num-badge is-teal">${escapeHtml(s.class_name || "—")}</span></td>
                             <td>
                               <span class="rt-truncate" style="max-width:220px;font-weight:500;" title="${escapeHtml(s.school_name || "Chưa cập nhật Trường")}">${escapeHtml(s.school_name || "—")}</span>
+                            </td>
+                            <td class="rt-nowrap">
+                              ${s.school_year ? `<span class="rt-num-badge is-blue">${escapeHtml(s.school_year)}</span>` : `<span style="color:var(--text-muted);">—</span>`}
                             </td>
                             <td class="rt-nowrap">${escapeHtml(s.phone || "—")}</td>
                             <td class="rt-nowrap" title="${escapeHtml(lastLoginFull)}">
@@ -3279,7 +3335,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                         `;
           })
           .join("")
-        : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:22px;">${students.length ? "Không có học sinh phù hợp bộ lọc." : "Chưa có tài khoản Học sinh nào. Hãy thêm bằng thủ công hoặc file Excel ở trên."}</td></tr>`
+        : `<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:22px;">${students.length ? "Không có học sinh phù hợp bộ lọc." : "Chưa có tài khoản Học sinh nào. Hãy thêm bằng thủ công hoặc file Excel ở trên."}</td></tr>`
       }
               </tbody>
             </table>
@@ -3476,9 +3532,13 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                 <input class="form-control" name="school_name" value="${escapeHtml(u.school_name || "")}" />
               </div>
               <div class="form-group" style="margin:0;">
-                <label>Email</label>
-                <input type="email" class="form-control" name="email" value="${escapeHtml(u.email || "")}" />
+                <label>Năm học (VD: 2026-2027)</label>
+                <input class="form-control" name="school_year" placeholder="YYYY-YYYY" value="${escapeHtml(u.school_year || "")}" />
               </div>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label>Email</label>
+              <input type="email" class="form-control" name="email" value="${escapeHtml(u.email || "")}" />
             </div>
             <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
               <button type="button" class="btn btn-secondary btn-sm" id="rbac-edit-cancel">Huỷ</button>
@@ -3504,6 +3564,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
           class_name: fd.get("class_name"),
           phone: fd.get("phone"),
           school_name: fd.get("school_name"),
+          school_year: fd.get("school_year"),
           email: fd.get("email"),
         });
         showToast(res.message || "Đã cập nhật tài khoản.", "success");

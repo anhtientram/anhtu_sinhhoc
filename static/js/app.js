@@ -35,7 +35,7 @@ import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
 import { mountQuizSection } from "./quiz.js?v=20261130-v31";
 import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261130-v31";
 import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v24";
-import { mountTeacherDashboard } from "./teacher.js?v=20261129-v24";
+import { mountTeacherDashboard } from "./teacher.js?v=20261130-v32";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");

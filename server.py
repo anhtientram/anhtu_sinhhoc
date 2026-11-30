@@ -75,6 +75,7 @@ from student_excel import (
     build_students_export_xlsx,
     derive_class_from_sbd,
     generate_student_password_from_name,
+    normalize_school_year_cell,
     parse_students_from_file,
     validate_username,
 )
@@ -3463,6 +3464,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 created = []
                 created_students = []
                 updated_schools = []
+                updated_school_years = []
                 overwritten_conflicts = []
                 skipped_matched = []
                 skipped_conflicts = []
@@ -3597,7 +3599,18 @@ class Bio12Handler(BaseHTTPRequestHandler):
                             (excel_sy, ts, uid_target),
                         )
                         invalidate_token_cache(user_id=uid_target)
-                    skipped_matched.append(uname)
+                        updated_school_years.append(
+                            {
+                                "username": uname,
+                                "full_name": it["full_name"],
+                                "class_name": it["class_name"],
+                                "school_name": it.get("current_school") or "",
+                                "previous_school_year": cur_sy,
+                                "school_year": excel_sy,
+                            }
+                        )
+                    else:
+                        skipped_matched.append(uname)
 
                 conn.commit()
                 parts_msg = []
@@ -3605,6 +3618,8 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     parts_msg.append(f"tạo mới {len(created)} HS")
                 if updated_schools:
                     parts_msg.append(f"bổ sung Trường cho {len(updated_schools)} HS đã tồn tại")
+                if updated_school_years:
+                    parts_msg.append(f"cập nhật Năm học cho {len(updated_school_years)} HS đã tồn tại")
                 if overwritten_conflicts:
                     parts_msg.append(f"cập nhật đổi Trường cho {len(overwritten_conflicts)} HS đã xác nhận")
                 if skipped_matched:
@@ -3619,12 +3634,14 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         "ok": True,
                         "created_count": len(created),
                         "updated_school_count": len(updated_schools),
+                        "updated_school_year_count": len(updated_school_years),
                         "overwritten_conflict_count": len(overwritten_conflicts),
                         "matched_count": len(skipped_matched),
                         "pending_conflict_count": len(skipped_conflicts),
                         "created_usernames": created,
                         "created_students": created_students,
                         "updated_schools": updated_schools,
+                        "updated_school_years": updated_school_years,
                         "overwritten_conflicts": overwritten_conflicts,
                         "skipped": skipped_matched,
                         "skipped_conflicts": skipped_conflicts,
@@ -3971,16 +3988,21 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     return self.send_json(409, {"error": "Email này đã được sử dụng bởi tài khoản khác."})
                 class_name = (body.get("class_name") if "class_name" in body else target["class_name"] or "").strip()
                 school_name = (body.get("school_name") if "school_name" in body else target["school_name"] or "").strip()
+                school_year = (
+                    normalize_school_year_cell(body.get("school_year"))
+                    if "school_year" in body
+                    else (target["school_year"] if "school_year" in target.keys() else "") or ""
+                )
                 phone = (body.get("phone") if "phone" in body else target["phone"] or "").strip()
                 role_changed = new_role != target["role"]
                 ts = now_iso()
                 conn.execute(
                     """
                     UPDATE users
-                    SET full_name = ?, email = ?, role = ?, class_name = ?, school_name = ?, phone = ?, updated_at = ?
+                    SET full_name = ?, email = ?, role = ?, class_name = ?, school_name = ?, school_year = ?, phone = ?, updated_at = ?
                     WHERE id = ?
                     """,
-                    (full_name, email, new_role, class_name, school_name, phone, ts, uid),
+                    (full_name, email, new_role, class_name, school_name, school_year, phone, ts, uid),
                 )
                 if role_changed:
                     # Thu hồi phiên cũ khi đổi vai trò để đảm bảo không còn quyền cũ trong cache/token

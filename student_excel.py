@@ -156,7 +156,7 @@ def build_student_import_template_xlsx() -> bytes:
         ["120103", "Lê Hoàng Nam", "", "Trung tâm GDNN-GDTX Quận 12", "2026-2027"],
     ]
     sheet2_rows = [
-        ["Hướng dẫn nhập danh sách học sinh (Mẫu 4 cột — hỗ trợ bổ sung Trường cho tài khoản cũ)"],
+        ["Hướng dẫn nhập danh sách học sinh (Mẫu 5 cột — hỗ trợ bổ sung Trường & Năm học cho tài khoản cũ)"],
         ["1. Cột A (SBD): nhập Số báo danh làm ID đăng nhập duy nhất gồm 6 chữ số (VD: 120101 = Khối 12, Lớp 01, STT 01 -> tự động tạo lớp 12A01)."],
         ["2. Cột B (Họ và Tên): nhập đầy đủ Họ và Tên học sinh (VD: Nguyễn Văn An)."],
         ["3. Cột C (Mật khẩu mặc định): để trống để hệ thống tự động tạo từ các chữ cái đầu của Họ và Tên (viết thường không dấu) + @123 (VD: Nguyễn Văn An -> nva@123)."],
@@ -501,6 +501,7 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
         "new_count": 0,
         "existing_count": 0,
         "update_school_count": 0,
+        "update_school_year_count": 0,
         "matched_count": 0,
         "conflict_school_count": 0,
         "warning_empty_school_count": 0,
@@ -611,10 +612,13 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
         counts["existing_count"] += 1
         cur_school = str(ex.get("school_name") or "").strip()
         effective_school_year = excel_school_year or cur_school_year
+        needs_school_year_update = bool(excel_school_year and excel_school_year != cur_school_year)
 
         if not excel_school:
-            # Trường hợp 4: Cột Trường trống hoặc file cũ 3 cột -> giữ nguyên Trường đang có
+            # Trường hợp 4: Cột Trường trống hoặc file cũ 3 cột -> giữ nguyên Trường đang có (chỉ cập nhật Năm học nếu file có ghi)
             counts["matched_count"] += 1
+            if needs_school_year_update:
+                counts["update_school_year_count"] += 1
             items.append({
                 "row_num": r.get("row_num"),
                 "user_id": ex["id"],
@@ -628,13 +632,18 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "school_year": effective_school_year,
                 "excel_school_year": excel_school_year,
                 "current_school_year": cur_school_year,
+                "needs_school_year_update": needs_school_year_update,
                 "status": "matched",
-                "status_label": "Đã tồn tại – giữ nguyên",
-                "note": "Cột Trường để trống (hoặc file 3 cột) → giữ nguyên hoàn toàn dữ liệu hiện có.",
+                "status_label": "Đã tồn tại – bổ sung Năm học" if needs_school_year_update else "Đã tồn tại – giữ nguyên",
+                "note": (
+                    f"Giữ nguyên Trường hiện có; sẽ cập nhật Năm học '{excel_school_year}' (bảo toàn 100% mật khẩu, lớp & tiến độ)."
+                    if needs_school_year_update
+                    else "Cột Trường để trống (hoặc file 3 cột) → giữ nguyên hoàn toàn dữ liệu hiện có."
+                ),
                 "warning": "",
             })
         elif not cur_school:
-            # Trường hợp 1: SBD đã tồn tại & chưa có Trường -> bổ sung Trường, bảo toàn 100% dữ liệu còn lại
+            # Trường hợp 1: SBD đã tồn tại & chưa có Trường -> bổ sung Trường (và Năm học nếu có), bảo toàn 100% dữ liệu còn lại
             counts["update_school_count"] += 1
             items.append({
                 "row_num": r.get("row_num"),
@@ -649,14 +658,21 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "school_year": effective_school_year,
                 "excel_school_year": excel_school_year,
                 "current_school_year": cur_school_year,
+                "needs_school_year_update": needs_school_year_update,
                 "status": "update_school",
-                "status_label": "Đã tồn tại – cần bổ sung Trường",
-                "note": f"Chỉ bổ sung Trường '{excel_school}', không thay đổi mật khẩu/họ tên/lớp/tiến độ.",
+                "status_label": "Đã tồn tại – cần bổ sung Trường" + (" & Năm học" if needs_school_year_update else ""),
+                "note": (
+                    f"Chỉ bổ sung Trường '{excel_school}' và Năm học '{excel_school_year}', không thay đổi mật khẩu/họ tên/lớp/tiến độ."
+                    if needs_school_year_update
+                    else f"Chỉ bổ sung Trường '{excel_school}', không thay đổi mật khẩu/họ tên/lớp/tiến độ."
+                ),
                 "warning": "",
             })
         elif cur_school.lower() == excel_school.lower():
-            # Trường hợp 2a: Trùng khớp -> bỏ qua
+            # Trường hợp 2a: Trường trùng khớp -> nếu có Năm học mới thì bổ sung Năm học, ngược lại bỏ qua
             counts["matched_count"] += 1
+            if needs_school_year_update:
+                counts["update_school_year_count"] += 1
             items.append({
                 "row_num": r.get("row_num"),
                 "user_id": ex["id"],
@@ -670,9 +686,14 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "school_year": effective_school_year,
                 "excel_school_year": excel_school_year,
                 "current_school_year": cur_school_year,
+                "needs_school_year_update": needs_school_year_update,
                 "status": "matched",
-                "status_label": "Đã tồn tại – Trường trùng khớp",
-                "note": "Thông tin Trường đã trùng khớp, bỏ qua không thay đổi.",
+                "status_label": "Đã tồn tại – bổ sung Năm học" if needs_school_year_update else "Đã tồn tại – Trường trùng khớp",
+                "note": (
+                    f"Trường trùng khớp; sẽ cập nhật Năm học '{excel_school_year}' (bảo toàn 100% mật khẩu, lớp & tiến độ)."
+                    if needs_school_year_update
+                    else "Thông tin Trường đã trùng khớp, bỏ qua không thay đổi."
+                ),
                 "warning": "",
             })
         else:
@@ -691,6 +712,7 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "school_year": effective_school_year,
                 "excel_school_year": excel_school_year,
                 "current_school_year": cur_school_year,
+                "needs_school_year_update": needs_school_year_update,
                 "status": "conflict_school",
                 "status_label": "Đã tồn tại – Trường khác, cần xác nhận",
                 "note": f"Đang lưu: '{cur_school}' ≠ Excel: '{excel_school}'. Chỉ thay đổi khi Quản trị viên xác nhận.",
