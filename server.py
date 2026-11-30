@@ -3486,12 +3486,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         class_name = it["class_name"]
                         display_name = it["full_name"]
                         school_name = it["school_name"]
+                        school_year = it.get("excel_school_year") or ""
                         avatar_color = colors[sum(ord(c) for c in uname) % len(colors)]
                         conn.execute(
                             """
                             INSERT INTO users
-                            (username, email, password_hash, full_name, role, class_name, school_name, phone, bio, avatar_color, must_change_password, created_by, created_at, updated_at)
-                            VALUES (?, ?, ?, ?, 'student', ?, ?, '', '', ?, 1, ?, ?, ?)
+                            (username, email, password_hash, full_name, role, class_name, school_name, school_year, phone, bio, avatar_color, must_change_password, created_by, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, 'student', ?, ?, ?, '', '', ?, 1, ?, ?, ?)
                             """,
                             (
                                 uname,
@@ -3500,6 +3501,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                                 display_name,
                                 class_name,
                                 school_name,
+                                school_year,
                                 avatar_color,
                                 staff["id"],
                                 ts,
@@ -3513,6 +3515,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                                 "full_name": display_name,
                                 "class_name": class_name,
                                 "school_name": school_name,
+                                "school_year": school_year,
                                 "password": pwd,
                             }
                         )
@@ -3523,10 +3526,17 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     if st_type == "update_school":
                         uid_target = int(it["user_id"])
                         new_school = it["excel_school"]
-                        conn.execute(
-                            "UPDATE users SET school_name = ?, updated_at = ? WHERE id = ? AND role = 'student'",
-                            (new_school, ts, uid_target),
-                        )
+                        new_school_year = it.get("excel_school_year") or ""
+                        if new_school_year:
+                            conn.execute(
+                                "UPDATE users SET school_name = ?, school_year = ?, updated_at = ? WHERE id = ? AND role = 'student'",
+                                (new_school, new_school_year, ts, uid_target),
+                            )
+                        else:
+                            conn.execute(
+                                "UPDATE users SET school_name = ?, updated_at = ? WHERE id = ? AND role = 'student'",
+                                (new_school, ts, uid_target),
+                            )
                         invalidate_token_cache(user_id=uid_target)
                         updated_schools.append(
                             {
@@ -3534,6 +3544,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                                 "full_name": it["full_name"],
                                 "class_name": it["class_name"],
                                 "school_name": new_school,
+                                "school_year": new_school_year or (it.get("current_school_year") or ""),
                                 "previous_school": "",
                             }
                         )
@@ -3543,10 +3554,17 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         if uname in confirmed_overwrites:
                             uid_target = int(it["user_id"])
                             new_school = it["excel_school"]
-                            conn.execute(
-                                "UPDATE users SET school_name = ?, updated_at = ? WHERE id = ? AND role = 'student'",
-                                (new_school, ts, uid_target),
-                            )
+                            new_school_year = it.get("excel_school_year") or ""
+                            if new_school_year:
+                                conn.execute(
+                                    "UPDATE users SET school_name = ?, school_year = ?, updated_at = ? WHERE id = ? AND role = 'student'",
+                                    (new_school, new_school_year, ts, uid_target),
+                                )
+                            else:
+                                conn.execute(
+                                    "UPDATE users SET school_name = ?, updated_at = ? WHERE id = ? AND role = 'student'",
+                                    (new_school, ts, uid_target),
+                                )
                             invalidate_token_cache(user_id=uid_target)
                             overwritten_conflicts.append(
                                 {
@@ -3555,6 +3573,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                                     "class_name": it["class_name"],
                                     "previous_school": it["current_school"],
                                     "school_name": new_school,
+                                    "school_year": new_school_year or (it.get("current_school_year") or ""),
                                 }
                             )
                         else:
@@ -3568,7 +3587,16 @@ class Bio12Handler(BaseHTTPRequestHandler):
                             )
                         continue
 
-                    # status == 'matched'
+                    # status == 'matched': nếu file nhập có cung cấp Năm học mới thì lưu bổ sung riêng trường school_year (không đổi dữ liệu cũ khác)
+                    excel_sy = it.get("excel_school_year") or ""
+                    cur_sy = it.get("current_school_year") or ""
+                    if excel_sy and excel_sy != cur_sy and it.get("user_id"):
+                        uid_target = int(it["user_id"])
+                        conn.execute(
+                            "UPDATE users SET school_year = ?, updated_at = ? WHERE id = ? AND role = 'student'",
+                            (excel_sy, ts, uid_target),
+                        )
+                        invalidate_token_cache(user_id=uid_target)
                     skipped_matched.append(uname)
 
                 conn.commit()

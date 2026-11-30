@@ -40,6 +40,20 @@ def normalize_sbd_cell(raw: str) -> str:
     return s
 
 
+def normalize_school_year_cell(raw: str) -> str:
+    """
+    Chuẩn hoá ô Năm học (VD: '2026 - 2027' hoặc '2026–2027' -> '2026-2027').
+    Nếu ô trống, trả về '' (tuyệt đối không tự ý suy diễn hoặc gán năm học mặc định).
+    """
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    m = re.match(r"^(\d{4})\s*[-–—/]\s*(\d{4})$", s)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}"
+    return s
+
+
 def generate_student_password_from_name(full_name: str, fallback: str = DEFAULT_USER_PASSWORD) -> str:
     """
     Tạo mật khẩu mặc định từ các chữ cái đầu tiên của Họ và Tên (viết thường, không dấu) + '@123'.
@@ -134,12 +148,12 @@ def _build_sheet_xml(rows: List[List[str]], widths: List[int] = None) -> str:
 
 
 def build_student_import_template_xlsx() -> bytes:
-    """Tạo file Excel mẫu (.xlsx) 4 cột nhập danh sách học sinh chuẩn: SBD - Họ và Tên - Mật khẩu mặc định - Trường."""
+    """Tạo file Excel mẫu (.xlsx) 5 cột nhập danh sách học sinh chuẩn: SBD - Họ và Tên - Mật khẩu mặc định - Trường - Năm học."""
     sheet1_rows = [
-        ["SBD", "Họ và Tên", "Mật khẩu mặc định", "Trường"],
-        ["120101", "Nguyễn Văn An", "", "Trung tâm GDNN-GDTX Quận 12"],
-        ["120102", "Trần Thị Bình", "", "Trung tâm GDNN-GDTX Trung Mỹ Tây"],
-        ["120103", "Lê Hoàng Nam", "", "Trung tâm GDNN-GDTX Quận 12"],
+        ["SBD", "Họ và Tên", "Mật khẩu mặc định", "Trường", "Năm học"],
+        ["120101", "Nguyễn Văn An", "", "Trung tâm GDNN-GDTX Quận 12", "2026-2027"],
+        ["120102", "Trần Thị Bình", "", "Trung tâm GDNN-GDTX Trung Mỹ Tây", "2026-2027"],
+        ["120103", "Lê Hoàng Nam", "", "Trung tâm GDNN-GDTX Quận 12", "2026-2027"],
     ]
     sheet2_rows = [
         ["Hướng dẫn nhập danh sách học sinh (Mẫu 4 cột — hỗ trợ bổ sung Trường cho tài khoản cũ)"],
@@ -149,10 +163,11 @@ def build_student_import_template_xlsx() -> bytes:
         ["4. Cột D (Trường): nhập tên trường/trung tâm học sinh đang theo học (VD: TT. GDNN-GDTX Trung Mỹ Tây). Cho phép nhập nhiều trường khác nhau trong cùng một file Excel."],
         ["5. Quy tắc bảo toàn tài khoản đã tồn tại: Nếu SBD đã có trên hệ thống, hệ thống KHÔNG tạo trùng, KHÔNG đổi mật khẩu, KHÔNG xóa tiến độ/điểm số mà chỉ bổ sung thông tin Trường (nếu Trường khác dữ liệu cũ sẽ yêu cầu Quản trị viên xác nhận)."],
         ["6. Xoá 3 dòng ví dụ mẫu trước khi nhập danh sách học sinh thực tế."],
+        ["7. Cột E (Năm học): nhập năm học theo định dạng YYYY-YYYY (VD: 2026-2027)."],
     ]
 
     sheets = [
-        ("Danh sach hoc sinh", sheet1_rows, [16, 32, 22, 38]),
+        ("Danh sach hoc sinh", sheet1_rows, [16, 32, 22, 38, 16]),
         ("Huong dan", sheet2_rows, [118]),
     ]
 
@@ -309,13 +324,14 @@ def _norm_header(cell: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
-def _detect_columns(raw_rows: List[List[str]]) -> Tuple[int, Optional[int], Optional[int], Optional[int], int]:
+def _detect_columns(raw_rows: List[List[str]]) -> Tuple[int, Optional[int], Optional[int], Optional[int], Optional[int], int]:
     """
-    Tự động nhận diện vị trí các cột: (id_col, name_col, pwd_col, school_col, start_row_idx).
-    Tương thích hoàn toàn cả file mới (4 cột có Trường) và file cũ (3 cột / 2 cột):
-      - Mẫu mới 4 cột: SBD | Họ và Tên | Mật khẩu mặc định | Trường
+    Tự động nhận diện vị trí các cột: (id_col, name_col, pwd_col, school_col, school_year_col, start_row_idx).
+    Tương thích hoàn toàn cả file mới (5 cột có Năm học) và các file cũ (4 cột / 3 cột / 2 cột):
+      - Mẫu mới 5 cột: SBD | Họ và Tên | Mật khẩu mặc định | Trường | Năm học
+      - Mẫu cũ 4 cột:  SBD | Họ và Tên | Mật khẩu mặc định | Trường
       - Mẫu cũ 3 cột:  SBD | Họ và Tên | Mật khẩu mặc định
-      - File 5 cột:    STT | SBD | Họ và Tên | Mật khẩu | Trường
+      - File có STT:   STT | SBD | Họ và Tên | Mật khẩu | Trường | (Năm học)
       - File 2 cột:    SBD | Họ và Tên
     """
     first_row = raw_rows[0]
@@ -325,6 +341,7 @@ def _detect_columns(raw_rows: List[List[str]]) -> Tuple[int, Optional[int], Opti
     name_col = None
     pwd_col = None
     school_col = None
+    school_year_col = None
     stt_col = None
     has_header = False
 
@@ -346,6 +363,12 @@ def _detect_columns(raw_rows: List[List[str]]) -> Tuple[int, Optional[int], Opti
         elif any(k in h for k in ("mat khau", "password", "pass")) or h == "mk":
             if pwd_col is None:
                 pwd_col = idx
+            has_header = True
+        elif h in ("nam hoc", "namhoc", "school year", "schoolyear", "academic year", "nien khoa") or any(
+            k in h for k in ("nam hoc", "school year", "academic year", "nien khoa")
+        ):
+            if school_year_col is None:
+                school_year_col = idx
             has_header = True
         elif h in ("truong", "ten truong", "truong thpt", "truong hoc", "don vi", "co so", "school", "school name") or any(
             k in h for k in ("truong", "school", "don vi")
@@ -369,23 +392,25 @@ def _detect_columns(raw_rows: List[List[str]]) -> Tuple[int, Optional[int], Opti
                 id_col = 0
         if name_col is None and pwd_col is None and len(first_row) >= 2:
             pwd_col = 1 if id_col == 0 else (id_col + 1)
-        return id_col, name_col, pwd_col, school_col, 1
+        return id_col, name_col, pwd_col, school_col, school_year_col, 1
 
     # Không có dòng tiêu đề: suy luận theo số cột của dòng đầu tiên
-    if len(first_row) >= 4:
-        return 0, 1, 2, 3, 0
+    if len(first_row) >= 5:
+        return 0, 1, 2, 3, 4, 0
+    if len(first_row) == 4:
+        return 0, 1, 2, 3, None, 0
     if len(first_row) == 3:
-        return 0, 1, 2, None, 0
+        return 0, 1, 2, None, None, 0
     if len(first_row) == 2:
         c1 = first_row[1].strip()
         if " " in c1 and "@" not in c1:
-            return 0, 1, None, None, 0
-        return 0, None, 1, None, 0
-    return 0, None, None, None, 0
+            return 0, 1, None, None, None, 0
+        return 0, None, 1, None, None, 0
+    return 0, None, None, None, None, 0
 
 
 def parse_students_from_file(file_bytes: bytes, filename: str) -> List[Dict]:
-    """Đọc danh sách học sinh từ file Excel .xlsx hoặc .csv (hỗ trợ cả mẫu 3 cột cũ & mẫu 4 cột có Trường)."""
+    """Đọc danh sách học sinh từ file Excel .xlsx hoặc .csv (hỗ trợ cả mẫu 5 cột có Năm học & mẫu 4/3/2 cột cũ)."""
     lower = (filename or "").lower()
     if lower.endswith(".xlsx"):
         raw_rows = _read_xlsx_rows(file_bytes)
@@ -397,7 +422,7 @@ def parse_students_from_file(file_bytes: bytes, filename: str) -> List[Dict]:
     if not raw_rows:
         raise ValueError("File không có dữ liệu.")
 
-    id_col, name_col, pwd_col, school_col, start_idx = _detect_columns(raw_rows)
+    id_col, name_col, pwd_col, school_col, school_year_col, start_idx = _detect_columns(raw_rows)
     results = []
 
     for r_idx in range(start_idx, len(raw_rows)):
@@ -416,6 +441,11 @@ def parse_students_from_file(file_bytes: bytes, filename: str) -> List[Dict]:
         if _norm_header(raw_pwd) in ("de trong", "trong", "empty", "auto", "tu dong"):
             raw_pwd = ""
         school_name = row[school_col].strip() if (school_col is not None and len(row) > school_col) else ""
+        school_year = (
+            normalize_school_year_cell(row[school_year_col])
+            if (school_year_col is not None and len(row) > school_year_col)
+            else ""
+        )
 
         # Tự động hoá mật khẩu từ các chữ cái đầu của Họ và Tên + @123 (nếu cột mật khẩu trống)
         if raw_pwd:
@@ -435,6 +465,8 @@ def parse_students_from_file(file_bytes: bytes, filename: str) -> List[Dict]:
                 "class_name": class_name,
                 "school_name": school_name,
                 "has_school_col": school_col is not None,
+                "school_year": school_year,
+                "has_school_year_col": school_year_col is not None,
             }
         )
     return results
@@ -451,14 +483,18 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
       - 'invalid'        : SBD không hợp lệ, trùng dòng trong file, hoặc trùng tài khoản GV/QTV
     """
     existing_rows = conn.execute(
-        "SELECT id, username, full_name, role, class_name, school_name FROM users"
+        "SELECT id, username, full_name, role, class_name, school_name, school_year FROM users"
     ).fetchall()
     existing_map = {str(r["username"]).lower(): dict(r) for r in existing_rows}
 
     seen_in_file = set()
     items = []
     schools_set = set()
+    school_years_set = set()
     has_school_col = any(bool(r.get("has_school_col")) or bool(str(r.get("school_name") or "").strip()) for r in rows)
+    has_school_year_col = any(
+        bool(r.get("has_school_year_col")) or bool(str(r.get("school_year") or "").strip()) for r in rows
+    )
 
     counts = {
         "total_rows": len(rows),
@@ -478,8 +514,11 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
         excel_pwd = str(r.get("password") or "").strip()
         excel_cls = str(r.get("class_name") or "").strip() or (derive_class_from_sbd(uname) if uname else "")
         excel_school = str(r.get("school_name") or "").strip()
+        excel_school_year = normalize_school_year_cell(r.get("school_year") or "")
         if excel_school:
             schools_set.add(excel_school)
+        if excel_school_year:
+            school_years_set.add(excel_school_year)
 
         if err:
             counts["invalid_count"] += 1
@@ -491,6 +530,9 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "class_name": excel_cls,
                 "school_name": excel_school,
                 "current_school": "",
+                "school_year": excel_school_year,
+                "excel_school_year": excel_school_year,
+                "current_school_year": "",
                 "status": "invalid",
                 "status_label": "Dữ liệu không hợp lệ",
                 "note": err,
@@ -508,6 +550,9 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "class_name": excel_cls,
                 "school_name": excel_school,
                 "current_school": "",
+                "school_year": excel_school_year,
+                "excel_school_year": excel_school_year,
+                "current_school_year": "",
                 "status": "invalid",
                 "status_label": "Trùng SBD trong file",
                 "note": f"SBD '{uname}' xuất hiện lặp lại trong cùng file Excel (bỏ qua dòng trùng).",
@@ -531,12 +576,17 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "class_name": excel_cls,
                 "school_name": excel_school,
                 "current_school": "",
+                "school_year": excel_school_year,
+                "excel_school_year": excel_school_year,
+                "current_school_year": "",
                 "status": "new",
                 "status_label": "Tài khoản mới",
                 "note": "Sẽ tạo tài khoản mới (giữ quy tắc tự động mật khẩu & lớp theo SBD).",
                 "warning": warn,
             })
             continue
+
+        cur_school_year = str(ex.get("school_year") or "").strip()
 
         if ex["role"] != "student":
             counts["invalid_count"] += 1
@@ -548,6 +598,9 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "class_name": ex["class_name"] or "",
                 "school_name": excel_school,
                 "current_school": ex["school_name"] or "",
+                "school_year": excel_school_year,
+                "excel_school_year": excel_school_year,
+                "current_school_year": cur_school_year,
                 "status": "invalid",
                 "status_label": f"Trùng tài khoản {ex['role'].upper()}",
                 "note": "ID này thuộc tài khoản Quản trị/Giáo viên, không được ghi đè.",
@@ -557,6 +610,7 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
 
         counts["existing_count"] += 1
         cur_school = str(ex.get("school_name") or "").strip()
+        effective_school_year = excel_school_year or cur_school_year
 
         if not excel_school:
             # Trường hợp 4: Cột Trường trống hoặc file cũ 3 cột -> giữ nguyên Trường đang có
@@ -571,6 +625,9 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "school_name": cur_school,
                 "excel_school": "",
                 "current_school": cur_school,
+                "school_year": effective_school_year,
+                "excel_school_year": excel_school_year,
+                "current_school_year": cur_school_year,
                 "status": "matched",
                 "status_label": "Đã tồn tại – giữ nguyên",
                 "note": "Cột Trường để trống (hoặc file 3 cột) → giữ nguyên hoàn toàn dữ liệu hiện có.",
@@ -589,6 +646,9 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "school_name": excel_school,
                 "excel_school": excel_school,
                 "current_school": "",
+                "school_year": effective_school_year,
+                "excel_school_year": excel_school_year,
+                "current_school_year": cur_school_year,
                 "status": "update_school",
                 "status_label": "Đã tồn tại – cần bổ sung Trường",
                 "note": f"Chỉ bổ sung Trường '{excel_school}', không thay đổi mật khẩu/họ tên/lớp/tiến độ.",
@@ -607,6 +667,9 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "school_name": cur_school,
                 "excel_school": excel_school,
                 "current_school": cur_school,
+                "school_year": effective_school_year,
+                "excel_school_year": excel_school_year,
+                "current_school_year": cur_school_year,
                 "status": "matched",
                 "status_label": "Đã tồn tại – Trường trùng khớp",
                 "note": "Thông tin Trường đã trùng khớp, bỏ qua không thay đổi.",
@@ -625,6 +688,9 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
                 "school_name": excel_school,
                 "excel_school": excel_school,
                 "current_school": cur_school,
+                "school_year": effective_school_year,
+                "excel_school_year": excel_school_year,
+                "current_school_year": cur_school_year,
                 "status": "conflict_school",
                 "status_label": "Đã tồn tại – Trường khác, cần xác nhận",
                 "note": f"Đang lưu: '{cur_school}' ≠ Excel: '{excel_school}'. Chỉ thay đổi khi Quản trị viên xác nhận.",
@@ -633,8 +699,10 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
 
     return {
         "has_school_column": has_school_col,
+        "has_school_year_column": has_school_year_col,
         "summary": counts,
         "schools_detected": sorted(schools_set),
+        "school_years_detected": sorted(school_years_set),
         "items": items,
     }
 
@@ -642,7 +710,7 @@ def analyze_student_import_rows(conn, rows: List[Dict]) -> Dict:
 def build_students_export_xlsx(students: List[Dict], title_note: str = "") -> bytes:
     """Xuất danh sách học sinh (có lọc theo Trường / Lớp) ra file Excel .xlsx chuẩn."""
     rows = [
-        ["STT", "SBD (ID đăng nhập)", "Họ và Tên", "Lớp", "Trường", "Số điện thoại", "Trạng thái"],
+        ["STT", "SBD (ID đăng nhập)", "Họ và Tên", "Lớp", "Trường", "Năm học", "Số điện thoại", "Trạng thái"],
     ]
     for idx, s in enumerate(students, 1):
         status_lbl = (
@@ -656,12 +724,13 @@ def build_students_export_xlsx(students: List[Dict], title_note: str = "") -> by
             str(s.get("full_name") or ""),
             str(s.get("class_name") or ""),
             str(s.get("school_name") or ""),
+            str(s.get("school_year") or ""),
             str(s.get("phone") or ""),
             status_lbl,
         ])
 
     sheets = [
-        ("Danh sach hoc sinh", rows, [8, 20, 32, 12, 38, 16, 16]),
+        ("Danh sach hoc sinh", rows, [8, 20, 32, 12, 38, 16, 16, 16]),
     ]
     content_types = [
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',

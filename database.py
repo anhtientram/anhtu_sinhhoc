@@ -373,6 +373,7 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL CHECK(role IN ('admin', 'teacher', 'student')),
     class_name TEXT DEFAULT '',
     school_name TEXT DEFAULT '',
+    school_year TEXT DEFAULT '',
     phone TEXT DEFAULT '',
     bio TEXT DEFAULT '',
     avatar_color TEXT DEFAULT '#0f766e',
@@ -660,6 +661,7 @@ MYSQL_SCHEMA_STATEMENTS = [
         role VARCHAR(32) NOT NULL,
         class_name VARCHAR(120) NOT NULL DEFAULT '',
         school_name VARCHAR(255) NOT NULL DEFAULT '',
+        school_year VARCHAR(32) NOT NULL DEFAULT '',
         phone VARCHAR(64) NOT NULL DEFAULT '',
         bio VARCHAR(1000) NOT NULL DEFAULT '',
         avatar_color VARCHAR(32) NOT NULL DEFAULT '#0f766e',
@@ -1069,6 +1071,9 @@ def ensure_user_rbac_columns(conn):
         if "account_status" not in cols:
             cur.execute("ALTER TABLE users ADD COLUMN account_status VARCHAR(24) NOT NULL DEFAULT 'active'")
             changed = True
+        if "school_year" not in cols:
+            cur.execute("ALTER TABLE users ADD COLUMN school_year VARCHAR(32) NOT NULL DEFAULT ''")
+            changed = True
         if changed:
             conn.commit()
     else:
@@ -1080,6 +1085,9 @@ def ensure_user_rbac_columns(conn):
             changed = True
         if "account_status" not in cols:
             cur.execute("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'")
+            changed = True
+        if "school_year" not in cols:
+            cur.execute("ALTER TABLE users ADD COLUMN school_year TEXT NOT NULL DEFAULT ''")
             changed = True
         if changed:
             conn.commit()
@@ -1292,6 +1300,7 @@ def sanitize_user(row):
         "role_code": role_val.upper(),
         "class_name": row["class_name"],
         "school_name": row["school_name"],
+        "school_year": (row["school_year"] if "school_year" in keys else "") or "",
         "phone": row["phone"],
         "bio": row["bio"],
         "avatar_color": row["avatar_color"],
