@@ -308,6 +308,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  uploadReviewQuestionImage: (topicId, file, onProgress) => {
+    const qs = new URLSearchParams({
+      filename: (file && file.name) || "question-image.png",
+    });
+    return apiBinaryUpload(
+      `/api/topics/${encodeURIComponent(topicId)}/review-question/upload-image?${qs.toString()}`,
+      file,
+      onProgress
+    );
+  },
   updateTopicMeta: (id, payload) =>
     apiRequest(`/api/topics/${encodeURIComponent(id)}/meta`, {
       method: "PUT",

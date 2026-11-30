@@ -440,6 +440,7 @@ def _build_session_client_view(sess_row: Dict, topic_content: Optional[Dict]) ->
             "cognitive_level": _normalize_level(src.get("cognitive_level")),
             "question": src.get("question", ""),
             "images": src.get("images") or [],
+            "image_sizes": src.get("image_sizes") or [],
             "tables": src.get("tables") or [],
             "options": disp_opts,
             "points": item.get("points", 0.25),
@@ -476,6 +477,7 @@ def _build_session_client_view(sess_row: Dict, topic_content: Optional[Dict]) ->
             "cognitive_level": _normalize_level(src.get("cognitive_level")),
             "stem": src.get("stem") or src.get("question") or "",
             "images": src.get("images") or [],
+            "image_sizes": src.get("image_sizes") or [],
             "tables": src.get("tables") or [],
             "statements": stmts_out,
             "points": item.get("points", 1.0),
@@ -496,6 +498,7 @@ def _build_session_client_view(sess_row: Dict, topic_content: Optional[Dict]) ->
             "cognitive_level": _normalize_level(src.get("cognitive_level")),
             "question": src.get("question", ""),
             "images": src.get("images") or [],
+            "image_sizes": src.get("image_sizes") or [],
             "tables": src.get("tables") or [],
             "points": item.get("points", 1.0),
         }

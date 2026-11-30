@@ -100,16 +100,36 @@ function prepareMcqForDisplay(q, shuffleOptions = false) {
 function renderQuestionMedia(q) {
   let html = "";
   if (q.images && q.images.length) {
+    const sizes = Array.isArray(q.image_sizes) ? q.image_sizes : [];
+    const hasCustomLayout = sizes.some((s) => s && s.width);
     html += `
-      <div style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0;">
+      <div class="q-media-images${hasCustomLayout ? " has-custom-size" : ""}" style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0;">
         ${q.images
-        .map(
-          (src) => `
+        .map((src, idx) => {
+          const sz = sizes[idx];
+          if (sz && sz.width) {
+            const w = Math.max(120, Math.min(760, Number(sz.width) || 380));
+            const align = sz.align === "center" || sz.align === "right" ? sz.align : "left";
+            const alignStyle =
+              align === "center"
+                ? "margin:0 auto;"
+                : align === "right"
+                ? "margin:0 0 0 auto;"
+                : "margin:0;";
+            return `
+              <div class="q-media-img-row is-align-${align}" style="width:100%;display:flex;">
+                <figure class="lesson-hero-figure q-media-fig" style="${alignStyle}width:${w}px;max-width:100%;">
+                  <img src="${withBase(src)}" alt="Hình minh họa câu hỏi" loading="lazy" style="width:100%;height:auto;max-height:none;" />
+                </figure>
+              </div>
+            `;
+          }
+          return `
             <figure class="lesson-hero-figure" style="margin:0;max-width:440px;">
               <img src="${withBase(src)}" alt="Hình minh họa câu hỏi" loading="lazy" style="max-height:280px;" />
             </figure>
-          `
-        )
+          `;
+        })
         .join("")}
       </div>
     `;
@@ -318,6 +338,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       short_answer: { title: "Trắc nghiệm Trả lời ngắn", badge: "3.3 TLN" },
     }[kind] || { title: "Câu hỏi ôn tập", badge: "Câu hỏi" };
 
+    const origSizes = Array.isArray(q.image_sizes) ? q.image_sizes : [];
     const draft = {
       prompt: kind === "true_false" ? String(q.stem || q.question || "") : String(q.question || ""),
       options: kind === "mcq" ? [...(q.options || ["", "", "", ""])] : [],
@@ -334,6 +355,17 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       acceptedText: kind === "short_answer" ? formatShortAnswersForInput(q.accepted_answers || q.accepted || []) : "",
       explanation: String(q.explanation || ""),
       cognitive_level: q.cognitive_level || "thong_hieu",
+      images: (q.images || []).map((src, idx) => {
+        const sz = origSizes[idx];
+        return {
+          src: String(src || ""),
+          width: sz && sz.width ? Math.max(120, Math.min(760, Number(sz.width) || 380)) : null,
+          align: sz && (sz.align === "center" || sz.align === "right") ? sz.align : "left",
+        };
+      }),
+      tables: (q.tables || [])
+        .filter((t) => Array.isArray(t) && t.length > 0)
+        .map((rows) => rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "")) : []))),
     };
 
     if (kind === "mcq" && draft.options.length < 2) {
@@ -344,13 +376,28 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     }
 
     const BIO_SYMBOLS = ["→", "×", "°C", "5' → 3'", "3' → 5'", "≡", "μm", "Å", "±", "≥", "≤"];
+    const IMG_PRESETS = [
+      { label: "Mặc định", width: null },
+      { label: "Nhỏ (240px)", width: 240 },
+      { label: "Vừa (380px)", width: 380 },
+      { label: "Lớn (520px)", width: 520 },
+      { label: "Rộng (660px)", width: 660 },
+    ];
     let lastFocusedEl = null;
     let saving = false;
+    let uploadingImage = false;
+    let imagesDirty = false;
+    let tablesDirty = false;
+    let showUrlBox = false;
+    let showPasteTableBox = false;
+    let newTblRows = 3;
+    let newTblCols = 3;
 
     const prevBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const closeModal = () => {
       document.removeEventListener("keydown", onEsc);
+      document.removeEventListener("paste", onModalPaste);
       document.body.style.overflow = prevBodyOverflow;
       modalRoot.innerHTML = "";
     };
@@ -359,6 +406,64 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     };
     document.addEventListener("keydown", onEsc);
 
+    const uploadImageFiles = async (fileList) => {
+      const files = Array.from(fileList || []).filter((f) => f && /^image\//i.test(f.type || ""));
+      if (!files.length) {
+        showToast("Vui lòng chọn tệp ảnh hợp lệ (PNG, JPG, WebP, GIF).", "error");
+        return;
+      }
+      if (draft.images.length >= 12) {
+        showToast("Mỗi câu hỏi chỉ hỗ trợ tối đa 12 hình minh họa.", "error");
+        return;
+      }
+      syncDomToDraft();
+      uploadingImage = true;
+      drawModal();
+      let added = 0;
+      try {
+        for (const f of files) {
+          if (draft.images.length >= 12) break;
+          const upRes = await api.uploadReviewQuestionImage(topic.id, f);
+          if (upRes && upRes.image_url) {
+            draft.images.push({ src: upRes.image_url, width: 380, align: "center" });
+            imagesDirty = true;
+            added += 1;
+          }
+        }
+        if (added > 0) {
+          showToast(`Đã chèn ${added} hình minh họa. Kéo thanh kích thước để căn chỉnh phù hợp!`, "success");
+        }
+      } catch (err) {
+        showToast(err.message || "Không thể tải ảnh lên máy chủ.", "error");
+      } finally {
+        uploadingImage = false;
+        drawModal();
+      }
+    };
+
+    const onModalPaste = (e) => {
+      if (saving || uploadingImage) return;
+      const activeEl = document.activeElement;
+      if (activeEl && activeEl.id === "qe-paste-tbl-ta") return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const hasPlainText = Array.from(e.clipboardData?.types || []).includes("text/plain");
+      const isTextField = activeEl && (activeEl.tagName === "TEXTAREA" || activeEl.tagName === "INPUT");
+      if (hasPlainText && isTextField) return;
+      const imgFiles = [];
+      for (const it of items) {
+        if (it.kind === "file" && /^image\//i.test(it.type || "")) {
+          const f = it.getAsFile();
+          if (f) imgFiles.push(f);
+        }
+      }
+      if (imgFiles.length) {
+        e.preventDefault();
+        uploadImageFiles(imgFiles);
+      }
+    };
+    document.addEventListener("paste", onModalPaste);
+
     const syncDomToDraft = () => {
       const promptEl = modalRoot.querySelector("#qe-prompt");
       if (promptEl) draft.prompt = promptEl.value;
@@ -366,6 +471,10 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       if (expEl) draft.explanation = expEl.value;
       const lvlEl = modalRoot.querySelector("#qe-level");
       if (lvlEl) draft.cognitive_level = lvlEl.value;
+      const rSel = modalRoot.querySelector("#qe-new-tbl-rows");
+      if (rSel) newTblRows = Math.max(2, Math.min(12, Number(rSel.value) || 3));
+      const cSel = modalRoot.querySelector("#qe-new-tbl-cols");
+      if (cSel) newTblCols = Math.max(2, Math.min(8, Number(cSel.value) || 3));
 
       if (kind === "mcq") {
         modalRoot.querySelectorAll("[data-qe-opt-idx]").forEach((ta) => {
@@ -384,7 +493,199 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
         const saEl = modalRoot.querySelector("#qe-sa-input");
         if (saEl) draft.acceptedText = saEl.value;
       }
+
+      modalRoot.querySelectorAll("[data-qe-tbl-cell]").forEach((inp) => {
+        const ti = Number(inp.dataset.qeTbl);
+        const ri = Number(inp.dataset.qeR);
+        const ci = Number(inp.dataset.qeC);
+        if (draft.tables[ti] && draft.tables[ti][ri] && ci < draft.tables[ti][ri].length) {
+          if (draft.tables[ti][ri][ci] !== inp.value) {
+            draft.tables[ti][ri][ci] = inp.value;
+            tablesDirty = true;
+          }
+        }
+      });
     };
+
+    const renderMediaEditorsSection = () => `
+      <!-- CHÈN HÌNH MINH HỌA & CHỈNH KÍCH THƯỚC -->
+      <div class="qe-media-box">
+        <div class="qe-media-head">
+          <div>
+            <strong class="qe-media-title">🖼 Hình minh họa câu hỏi (${draft.images.length})</strong>
+            <span class="qe-media-hint">Tải ảnh từ máy, dán trực tiếp bằng <code>Ctrl/Cmd + V</code> hoặc chèn link ảnh</span>
+          </div>
+          <div class="qe-media-actions">
+            <input type="file" id="qe-img-file-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple style="display:none;" />
+            <button type="button" class="btn btn-soft btn-sm" id="qe-img-upload-btn" ${uploadingImage ? "disabled" : ""}>
+              ${uploadingImage ? "Đang tải ảnh..." : "+ Tải ảnh từ máy"}
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="qe-img-url-toggle">
+              ${showUrlBox ? "Đóng nhập URL" : "+ Chèn từ URL"}
+            </button>
+          </div>
+        </div>
+
+        ${showUrlBox
+          ? `
+            <div class="qe-inline-bar">
+              <input type="text" id="qe-img-url-input" class="form-control form-control-sm" placeholder="Dán đường dẫn ảnh (https://... hoặc /uploads/...)" />
+              <button type="button" class="btn btn-primary btn-sm" id="qe-img-url-add">Thêm ảnh</button>
+            </div>
+          `
+          : ""
+        }
+
+        ${draft.images.length
+          ? `
+            <div class="qe-img-list">
+              ${draft.images
+                .map((img, idx) => {
+                  const sliderVal = img.width || 380;
+                  const alignStyle =
+                    img.align === "center"
+                      ? "margin:0 auto;"
+                      : img.align === "right"
+                      ? "margin:0 0 0 auto;"
+                      : "margin:0;";
+                  return `
+                    <div class="qe-img-card" data-qe-img-card="${idx}">
+                      <div class="qe-img-card-top">
+                        <span class="pill pill-muted">Hình ${idx + 1}</span>
+                        <div class="qe-size-presets" role="group" aria-label="Chọn nhanh kích thước ảnh">
+                          ${IMG_PRESETS.map((p) => {
+                            const active = (p.width === null && img.width === null) || (p.width !== null && img.width === p.width);
+                            return `<button type="button" class="qe-preset-btn ${active ? "active" : ""}" data-qe-img-preset="${idx}" data-qe-w="${p.width === null ? "" : p.width}">${p.label}</button>`;
+                          }).join("")}
+                        </div>
+                        <div class="qe-img-card-ops">
+                          ${draft.images.length > 1 && idx > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-qe-img-move="${idx}" data-qe-dir="-1" title="Đưa lên">↑</button>` : ""}
+                          ${draft.images.length > 1 && idx < draft.images.length - 1 ? `<button type="button" class="btn btn-ghost btn-sm" data-qe-img-move="${idx}" data-qe-dir="1" title="Đưa xuống">↓</button>` : ""}
+                          <button type="button" class="q-delete-btn" data-qe-img-del="${idx}" title="Xoá hình này">✕ Xoá ảnh</button>
+                        </div>
+                      </div>
+
+                      <div class="qe-img-controls-row">
+                        <label class="qe-slider-wrap">
+                          <span>Chiều rộng:</span>
+                          <input type="range" min="140" max="720" step="10" value="${sliderVal}" data-qe-img-slider="${idx}" />
+                          <strong data-qe-img-readout="${idx}">${img.width ? `${img.width} px` : "Mặc định"}</strong>
+                        </label>
+                        <div class="qe-align-group" role="group" aria-label="Căn lề hình ảnh">
+                          <button type="button" class="qe-align-btn ${img.align === "left" ? "active" : ""}" data-qe-img-align="${idx}" data-qe-align="left">Căn trái</button>
+                          <button type="button" class="qe-align-btn ${img.align === "center" ? "active" : ""}" data-qe-img-align="${idx}" data-qe-align="center">Căn giữa</button>
+                          <button type="button" class="qe-align-btn ${img.align === "right" ? "active" : ""}" data-qe-img-align="${idx}" data-qe-align="right">Căn phải</button>
+                        </div>
+                      </div>
+
+                      <div class="qe-img-preview-stage">
+                        <figure class="lesson-hero-figure qe-img-preview-fig" data-qe-img-fig="${idx}" style="${alignStyle}${img.width ? `width:${img.width}px;max-width:100%;` : "max-width:440px;"}">
+                          <img src="${withBase(img.src)}" alt="Xem trước hình ${idx + 1}" style="width:100%;height:auto;${img.width ? "max-height:none;" : "max-height:280px;"}" />
+                        </figure>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          `
+          : `<div class="qe-media-empty">Câu hỏi này hiện chưa có hình minh họa. Nhấn <strong>+ Tải ảnh từ máy</strong> hoặc dán ảnh trực tiếp bằng <strong>Ctrl/Cmd + V</strong>.</div>`
+        }
+      </div>
+
+      <!-- CHÈN & CHỈNH SỬA BẢNG (TABLE) -->
+      <div class="qe-media-box">
+        <div class="qe-media-head">
+          <div>
+            <strong class="qe-media-title">⊞ Bảng số liệu / Bảng so sánh (${draft.tables.length})</strong>
+            <span class="qe-media-hint">Hàng đầu tiên là hàng tiêu đề; hỗ trợ dán bảng trực tiếp từ Excel / Word</span>
+          </div>
+          <div class="qe-media-actions">
+            <label class="qe-dim-pick">
+              <span>Dòng</span>
+              <input type="number" id="qe-new-tbl-rows" class="form-control form-control-sm" min="2" max="12" value="${newTblRows}" />
+            </label>
+            <label class="qe-dim-pick">
+              <span>Cột</span>
+              <input type="number" id="qe-new-tbl-cols" class="form-control form-control-sm" min="2" max="8" value="${newTblCols}" />
+            </label>
+            <button type="button" class="btn btn-soft btn-sm" id="qe-add-table-btn">+ Chèn bảng mới</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="qe-paste-tbl-toggle">
+              ${showPasteTableBox ? "Đóng dán bảng" : "📋 Dán từ Excel/Word"}
+            </button>
+          </div>
+        </div>
+
+        ${showPasteTableBox
+          ? `
+            <div class="qe-paste-tbl-box">
+              <textarea id="qe-paste-tbl-ta" class="form-control q-editor-ta" rows="4" placeholder="Copy bảng từ Excel hoặc Word rồi dán (Ctrl/Cmd+V) vào đây — mỗi dòng là 1 hàng, các cột cách nhau bằng Tab hoặc dấu | ..."></textarea>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+                <button type="button" class="btn btn-secondary btn-sm" id="qe-paste-tbl-cancel">Huỷ</button>
+                <button type="button" class="btn btn-primary btn-sm" id="qe-paste-tbl-apply">Tạo bảng từ dữ liệu dán</button>
+              </div>
+            </div>
+          `
+          : ""
+        }
+
+        ${draft.tables.length
+          ? `
+            <div class="qe-tbl-list">
+              ${draft.tables
+                .map((rows, tIdx) => {
+                  const colCount = Math.max(1, ...rows.map((r) => r.length));
+                  return `
+                    <div class="qe-tbl-card">
+                      <div class="qe-tbl-card-head">
+                        <span class="pill pill-primary">Bảng ${tIdx + 1} · ${rows.length} dòng × ${colCount} cột</span>
+                        <div class="qe-tbl-ops">
+                          <button type="button" class="btn btn-secondary btn-sm" data-qe-tbl-act="add-row" data-qe-tbl="${tIdx}">+ Dòng</button>
+                          <button type="button" class="btn btn-secondary btn-sm" data-qe-tbl-act="add-col" data-qe-tbl="${tIdx}">+ Cột</button>
+                          ${rows.length > 2 ? `<button type="button" class="btn btn-ghost btn-sm" data-qe-tbl-act="del-row" data-qe-tbl="${tIdx}">− Dòng</button>` : ""}
+                          ${colCount > 2 ? `<button type="button" class="btn btn-ghost btn-sm" data-qe-tbl-act="del-col" data-qe-tbl="${tIdx}">− Cột</button>` : ""}
+                          <button type="button" class="q-delete-btn" data-qe-tbl-act="del-tbl" data-qe-tbl="${tIdx}">✕ Xoá bảng</button>
+                        </div>
+                      </div>
+                      <div class="qe-tbl-scroll">
+                        <table class="qe-tbl-grid">
+                          <tbody>
+                            ${rows
+                              .map(
+                                (r, rIdx) => `
+                                  <tr class="${rIdx === 0 ? "is-header-row" : ""}">
+                                    ${Array.from({ length: colCount }, (_, cIdx) => {
+                                      const val = r[cIdx] ?? "";
+                                      return `
+                                        <td>
+                                          <input type="text"
+                                                 class="qe-tbl-cell-inp ${rIdx === 0 ? "is-hdr" : ""}"
+                                                 data-qe-tbl-cell="1"
+                                                 data-qe-tbl="${tIdx}"
+                                                 data-qe-r="${rIdx}"
+                                                 data-qe-c="${cIdx}"
+                                                 value="${escapeHtml(val)}"
+                                                 placeholder="${rIdx === 0 ? `Tiêu đề ${cIdx + 1}` : "..."}" />
+                                        </td>
+                                      `;
+                                    }).join("")}
+                                  </tr>
+                                `
+                              )
+                              .join("")}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          `
+          : `<div class="qe-media-empty">Câu hỏi này hiện chưa có bảng dữ liệu. Chọn số dòng × cột rồi nhấn <strong>+ Chèn bảng mới</strong>.</div>`
+        }
+      </div>
+    `;
 
     const renderAnswerSection = () => {
       if (kind === "mcq") {
@@ -502,6 +803,8 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
                 </div>
               </div>
 
+              ${renderMediaEditorsSection()}
+
               ${renderAnswerSection()}
 
               <div style="display:grid;grid-template-columns:minmax(180px, 240px) 1fr;gap:12px;align-items:start;" class="q-editor-meta-grid">
@@ -565,6 +868,219 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       modalRoot.querySelector("#qe-cancel-btn")?.addEventListener("click", () => !saving && closeModal());
       modalRoot.querySelector("#qe-backdrop")?.addEventListener("click", (e) => {
         if (e.target.id === "qe-backdrop" && !saving) closeModal();
+      });
+
+      // --- Sự kiện chèn hình & chỉnh kích thước ---
+      modalRoot.querySelector("#qe-img-upload-btn")?.addEventListener("click", () => {
+        modalRoot.querySelector("#qe-img-file-input")?.click();
+      });
+      modalRoot.querySelector("#qe-img-file-input")?.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files.length) {
+          uploadImageFiles(e.target.files);
+        }
+      });
+      modalRoot.querySelector("#qe-img-url-toggle")?.addEventListener("click", () => {
+        syncDomToDraft();
+        showUrlBox = !showUrlBox;
+        drawModal();
+        if (showUrlBox) modalRoot.querySelector("#qe-img-url-input")?.focus();
+      });
+      modalRoot.querySelector("#qe-img-url-add")?.addEventListener("click", () => {
+        const urlInp = modalRoot.querySelector("#qe-img-url-input");
+        const val = String(urlInp?.value || "").trim();
+        if (!val) {
+          showToast("Vui lòng nhập đường dẫn hình ảnh.", "error");
+          return;
+        }
+        if (!/^(https?:\/\/|\/uploads\/|uploads\/|\/assets\/|assets\/|\/brand\/|brand\/|data:image\/)/i.test(val)) {
+          showToast("Đường dẫn ảnh phải bắt đầu bằng https://, http:// hoặc /uploads/...", "error");
+          return;
+        }
+        if (draft.images.length >= 12) {
+          showToast("Mỗi câu hỏi chỉ hỗ trợ tối đa 12 hình minh họa.", "error");
+          return;
+        }
+        syncDomToDraft();
+        draft.images.push({ src: val, width: 380, align: "center" });
+        imagesDirty = true;
+        showUrlBox = false;
+        drawModal();
+        showToast("Đã thêm hình từ URL!", "success");
+      });
+
+      modalRoot.querySelectorAll("[data-qe-img-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          syncDomToDraft();
+          const idx = Number(btn.dataset.qeImgPreset);
+          const rawW = btn.dataset.qeW;
+          if (!draft.images[idx]) return;
+          draft.images[idx].width = rawW === "" ? null : Math.max(120, Math.min(760, Number(rawW) || 380));
+          imagesDirty = true;
+          drawModal();
+        });
+      });
+
+      modalRoot.querySelectorAll("[data-qe-img-slider]").forEach((slider) => {
+        slider.addEventListener("input", () => {
+          const idx = Number(slider.dataset.qeImgSlider);
+          const w = Math.max(120, Math.min(760, Number(slider.value) || 380));
+          if (!draft.images[idx]) return;
+          draft.images[idx].width = w;
+          imagesDirty = true;
+          const readout = modalRoot.querySelector(`[data-qe-img-readout="${idx}"]`);
+          if (readout) readout.textContent = `${w} px`;
+          const fig = modalRoot.querySelector(`[data-qe-img-fig="${idx}"]`);
+          if (fig) {
+            fig.style.width = `${w}px`;
+            fig.style.maxWidth = "100%";
+            const im = fig.querySelector("img");
+            if (im) im.style.maxHeight = "none";
+          }
+          modalRoot.querySelectorAll(`[data-qe-img-preset="${idx}"]`).forEach((pb) => {
+            pb.classList.toggle("active", pb.dataset.qeW !== "" && Number(pb.dataset.qeW) === w);
+          });
+        });
+      });
+
+      modalRoot.querySelectorAll("[data-qe-img-align]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          syncDomToDraft();
+          const idx = Number(btn.dataset.qeImgAlign);
+          const align = btn.dataset.qeAlign || "left";
+          if (!draft.images[idx]) return;
+          draft.images[idx].align = align;
+          if (!draft.images[idx].width) draft.images[idx].width = 380;
+          imagesDirty = true;
+          drawModal();
+        });
+      });
+
+      modalRoot.querySelectorAll("[data-qe-img-move]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          syncDomToDraft();
+          const idx = Number(btn.dataset.qeImgMove);
+          const dir = Number(btn.dataset.qeDir);
+          const target = idx + dir;
+          if (target < 0 || target >= draft.images.length) return;
+          const tmp = draft.images[idx];
+          draft.images[idx] = draft.images[target];
+          draft.images[target] = tmp;
+          imagesDirty = true;
+          drawModal();
+        });
+      });
+
+      modalRoot.querySelectorAll("[data-qe-img-del]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          syncDomToDraft();
+          const idx = Number(btn.dataset.qeImgDel);
+          draft.images.splice(idx, 1);
+          imagesDirty = true;
+          drawModal();
+        });
+      });
+
+      // --- Sự kiện chèn & chỉnh sửa bảng (Table) ---
+      modalRoot.querySelector("#qe-add-table-btn")?.addEventListener("click", () => {
+        if (draft.tables.length >= 8) {
+          showToast("Mỗi câu hỏi hỗ trợ tối đa 8 bảng dữ liệu.", "error");
+          return;
+        }
+        syncDomToDraft();
+        const rows = [];
+        for (let r = 0; r < newTblRows; r++) {
+          const row = [];
+          for (let c = 0; c < newTblCols; c++) {
+            row.push(r === 0 ? `Cột ${c + 1}` : "");
+          }
+          rows.push(row);
+        }
+        draft.tables.push(rows);
+        tablesDirty = true;
+        drawModal();
+      });
+
+      modalRoot.querySelector("#qe-paste-tbl-toggle")?.addEventListener("click", () => {
+        syncDomToDraft();
+        showPasteTableBox = !showPasteTableBox;
+        drawModal();
+        if (showPasteTableBox) modalRoot.querySelector("#qe-paste-tbl-ta")?.focus();
+      });
+      modalRoot.querySelector("#qe-paste-tbl-cancel")?.addEventListener("click", () => {
+        syncDomToDraft();
+        showPasteTableBox = false;
+        drawModal();
+      });
+      modalRoot.querySelector("#qe-paste-tbl-apply")?.addEventListener("click", () => {
+        const raw = String(modalRoot.querySelector("#qe-paste-tbl-ta")?.value || "").trim();
+        if (!raw) {
+          showToast("Vui lòng dán dữ liệu bảng từ Excel hoặc Word trước.", "error");
+          return;
+        }
+        if (draft.tables.length >= 8) {
+          showToast("Mỗi câu hỏi hỗ trợ tối đa 8 bảng dữ liệu.", "error");
+          return;
+        }
+        const lines = raw.split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim().length > 0);
+        const parsed = lines.map((line) => {
+          if (line.includes("\t")) return line.split("\t").map((c) => c.trim());
+          if (line.includes("|")) {
+            return line
+              .replace(/^\|/, "")
+              .replace(/\|$/, "")
+              .split("|")
+              .map((c) => c.trim());
+          }
+          return line.split(/\s{2,}/).map((c) => c.trim());
+        });
+        const maxCols = Math.min(12, Math.max(1, ...parsed.map((r) => r.length)));
+        if (parsed.length < 1 || maxCols < 1) {
+          showToast("Không nhận diện được cột/dòng hợp lệ từ dữ liệu dán.", "error");
+          return;
+        }
+        const normalized = parsed.slice(0, 30).map((r) => {
+          const slice = r.slice(0, maxCols);
+          while (slice.length < maxCols) slice.push("");
+          return slice;
+        });
+        syncDomToDraft();
+        draft.tables.push(normalized);
+        tablesDirty = true;
+        showPasteTableBox = false;
+        drawModal();
+        showToast(`Đã tạo bảng ${normalized.length} dòng × ${maxCols} cột!`, "success");
+      });
+
+      modalRoot.querySelectorAll("[data-qe-tbl-act]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          syncDomToDraft();
+          const act = btn.dataset.qeTblAct;
+          const ti = Number(btn.dataset.qeTbl);
+          const tbl = draft.tables[ti];
+          if (!tbl) return;
+          const cols = Math.max(1, ...tbl.map((r) => r.length));
+          if (act === "add-row") {
+            if (tbl.length >= 30) {
+              showToast("Mỗi bảng hỗ trợ tối đa 30 dòng.", "error");
+              return;
+            }
+            tbl.push(Array(cols).fill(""));
+          } else if (act === "add-col") {
+            if (cols >= 12) {
+              showToast("Mỗi bảng hỗ trợ tối đa 12 cột.", "error");
+              return;
+            }
+            tbl.forEach((r, ri) => r.push(ri === 0 ? `Cột ${cols + 1}` : ""));
+          } else if (act === "del-row" && tbl.length > 2) {
+            tbl.pop();
+          } else if (act === "del-col" && cols > 2) {
+            tbl.forEach((r) => r.pop());
+          } else if (act === "del-tbl") {
+            draft.tables.splice(ti, 1);
+          }
+          tablesDirty = true;
+          drawModal();
+        });
       });
 
       if (kind === "mcq") {
@@ -631,6 +1147,26 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
           cognitive_level: draft.cognitive_level,
           explanation: draft.explanation.trim(),
         };
+
+        if (imagesDirty) {
+          patch.images = draft.images.map((it) => it.src).filter(Boolean);
+          patch.image_sizes = draft.images.map((it) =>
+            it.width ? { width: it.width, align: it.align || "left" } : null
+          );
+        }
+
+        if (tablesDirty) {
+          patch.tables = draft.tables
+            .map((rows) => {
+              const maxC = Math.max(1, ...rows.map((r) => r.length));
+              return rows.map((r) => {
+                const padded = r.map((c) => String(c ?? "").trim());
+                while (padded.length < maxC) padded.push("");
+                return padded;
+              });
+            })
+            .filter((rows) => rows.some((r) => r.some((c) => c.length > 0)));
+        }
 
         if (kind === "mcq") {
           const cleanOpts = draft.options.map((o) => String(o || "").trim());

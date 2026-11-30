@@ -32,8 +32,8 @@ import {
 import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v29";
 import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v24";
 import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
-import { mountQuizSection } from "./quiz.js?v=20261129-v29";
-import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261129-v29";
+import { mountQuizSection } from "./quiz.js?v=20261130-v31";
+import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261130-v31";
 import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261129-v24";
 import { mountTeacherDashboard } from "./teacher.js?v=20261129-v24";
 import { mountYoutubeLibrary } from "./youtube_videos.js";

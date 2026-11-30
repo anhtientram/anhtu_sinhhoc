@@ -5253,6 +5253,255 @@ body.sh12-protected img {
   color: #dc2626;
 }
 
+/* Chèn hình minh họa (chỉnh kích thước) & chèn Table trong Modal sửa câu hỏi */
+.qe-media-box {
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle, #f7fbfa);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.qe-media-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.qe-media-title {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.qe-media-hint {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.qe-media-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.qe-inline-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.qe-inline-bar .form-control {
+  flex: 1 1 240px;
+}
+
+.qe-media-empty {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px dashed var(--border-strong);
+  background: #ffffff;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.qe-img-list,
+.qe-tbl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.qe-img-card,
+.qe-tbl-card {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.qe-img-card-top,
+.qe-tbl-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.qe-img-card-ops,
+.qe-tbl-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.qe-size-presets,
+.qe-align-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.qe-preset-btn,
+.qe-align-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.qe-preset-btn:hover,
+.qe-align-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.qe-preset-btn.active,
+.qe-align-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.qe-img-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+}
+
+.qe-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  flex: 1 1 230px;
+}
+
+.qe-slider-wrap input[type="range"] {
+  flex: 1 1 120px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.qe-slider-wrap strong {
+  min-width: 60px;
+  text-align: right;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.qe-img-preview-stage {
+  padding: 10px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px dashed var(--border-strong);
+  display: flex;
+  width: 100%;
+  overflow-x: auto;
+}
+
+.qe-img-preview-fig {
+  transition: width 0.12s ease;
+}
+
+.qe-dim-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.qe-dim-pick input[type="number"] {
+  width: 58px;
+  text-align: center;
+  padding: 4px 6px;
+}
+
+.qe-paste-tbl-box {
+  padding: 10px;
+  border-radius: 9px;
+  background: #ffffff;
+  border: 1px solid var(--primary-border);
+}
+
+.qe-tbl-scroll {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.qe-tbl-grid {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 360px;
+}
+
+.qe-tbl-grid td {
+  padding: 4px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+
+.qe-tbl-grid tr.is-header-row td {
+  background: #edf7f4;
+}
+
+.qe-tbl-cell-inp {
+  width: 100%;
+  min-width: 82px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.82rem;
+  outline: none;
+}
+
+.qe-tbl-cell-inp.is-hdr {
+  font-weight: 700;
+  color: #0f4c46;
+}
+
+.qe-tbl-cell-inp:focus {
+  background: #ffffff;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(16, 124, 120, 0.14);
+}
+
 @media (max-width: 680px) {
   .q-editor-meta-grid {
     grid-template-columns: 1fr !important;

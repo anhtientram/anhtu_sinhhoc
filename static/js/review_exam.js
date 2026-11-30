@@ -61,16 +61,36 @@ function sanitizeShortInput(raw) {
 function renderMedia(q) {
   let html = "";
   if (q.images && q.images.length) {
+    const sizes = Array.isArray(q.image_sizes) ? q.image_sizes : [];
+    const hasCustomLayout = sizes.some((s) => s && s.width);
     html += `
-      <div style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0;">
+      <div class="q-media-images${hasCustomLayout ? " has-custom-size" : ""}" style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0;">
         ${q.images
-          .map(
-            (src) => `
-          <figure class="lesson-hero-figure" style="margin:0;max-width:440px;">
-            <img src="${withBase(src)}" alt="Hình minh họa câu hỏi" loading="lazy" style="max-height:280px;" />
-          </figure>
-        `
-          )
+          .map((src, idx) => {
+            const sz = sizes[idx];
+            if (sz && sz.width) {
+              const w = Math.max(120, Math.min(760, Number(sz.width) || 380));
+              const align = sz.align === "center" || sz.align === "right" ? sz.align : "left";
+              const alignStyle =
+                align === "center"
+                  ? "margin:0 auto;"
+                  : align === "right"
+                  ? "margin:0 0 0 auto;"
+                  : "margin:0;";
+              return `
+                <div class="q-media-img-row is-align-${align}" style="width:100%;display:flex;">
+                  <figure class="lesson-hero-figure q-media-fig" style="${alignStyle}width:${w}px;max-width:100%;">
+                    <img src="${withBase(src)}" alt="Hình minh họa câu hỏi" loading="lazy" style="width:100%;height:auto;max-height:none;" />
+                  </figure>
+                </div>
+              `;
+            }
+            return `
+              <figure class="lesson-hero-figure" style="margin:0;max-width:440px;">
+                <img src="${withBase(src)}" alt="Hình minh họa câu hỏi" loading="lazy" style="max-height:280px;" />
+              </figure>
+            `;
+          })
           .join("")}
       </div>
     `;

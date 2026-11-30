@@ -191,6 +191,25 @@ def _save_topic_banner_file(topic_id: str, file_bytes: bytes, filename: str = ""
     return f"/uploads/{topic_id}/{fname}"
 
 
+def _save_review_question_image(topic_id: str, file_bytes: bytes, filename: str = "") -> str:
+    """Lưu ảnh minh họa cho câu hỏi Hệ thống ôn tập (không xoá ảnh cũ của các câu hỏi khác)."""
+    if not file_bytes:
+        raise ValueError("Tệp ảnh tải lên đang trống.")
+    if len(file_bytes) > _MAX_BANNER_BYTES:
+        raise ValueError("Ảnh vượt quá giới hạn 8 MB.")
+    ext = _detect_banner_ext(file_bytes, filename)
+    if not ext:
+        raise ValueError("Định dạng ảnh không hợp lệ (chỉ hỗ trợ PNG, JPG, WebP, GIF).")
+    root_dir = EXTRA_UPLOADS_DIR or os.path.join(STATIC_DIR, "uploads")
+    target_dir = os.path.join(root_dir, topic_id)
+    os.makedirs(target_dir, exist_ok=True)
+    digest = hashlib.sha1(file_bytes).hexdigest()[:12]
+    fname = f"qimg_{digest}{ext}"
+    with open(os.path.join(target_dir, fname), "wb") as f:
+        f.write(file_bytes)
+    return f"/uploads/{topic_id}/{fname}"
+
+
 def _extract_banner_from_json(content_json: str) -> str:
     if not content_json:
         return ""
@@ -1794,6 +1813,11 @@ class Bio12Handler(BaseHTTPRequestHandler):
             meta, file_bytes = self._parse_upload_request(qs)
             return self._handle_upload_topic_banner(m_banner.group(1), meta, file_bytes, qs)
 
+        m_qimg = re.match(r"^/api/topics/([a-zA-Z0-9_-]+)/review-question/upload-image$", path)
+        if m_qimg:
+            meta, file_bytes = self._parse_upload_request(qs)
+            return self._handle_upload_review_question_image(m_qimg.group(1), meta, file_bytes, qs)
+
         body = self.read_json_body()
 
         with DB_LOCK:
@@ -1836,6 +1860,34 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         "banner_image": banner_url,
                         "updated_at": ts,
                         "message": f"Đã cập nhật ảnh banner cho '{row['title']}'!",
+                    },
+                )
+            finally:
+                conn.close()
+
+    def _handle_upload_review_question_image(self, tid: str, body, file_bytes: bytes, qs):
+        """Admin & Teacher: Tải lên ảnh minh họa cho câu hỏi trong Hệ thống ôn tập."""
+        filename = (body.get("filename") or "question-image.png").strip()
+        with DB_LOCK:
+            conn = get_conn()
+            try:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                row = conn.execute("SELECT id FROM topics WHERE id = ?", (tid,)).fetchone()
+                if not row:
+                    return self.send_json(404, {"error": "Không tìm thấy chủ đề."})
+                try:
+                    image_url = _save_review_question_image(tid, file_bytes, filename)
+                except ValueError as ve:
+                    return self.send_json(400, {"error": str(ve)})
+                return self.send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "topic_id": tid,
+                        "image_url": image_url,
+                        "message": "Đã tải ảnh minh họa thành công!",
                     },
                 )
             finally:
@@ -4134,6 +4186,83 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 if "explanation" in patch:
                     target_q["explanation"] = str(patch.get("explanation") or "").strip()
 
+                if "images" in patch:
+                    raw_imgs = patch.get("images")
+                    if not isinstance(raw_imgs, list):
+                        return self.send_json(400, {"error": "Danh sách hình ảnh câu hỏi không hợp lệ."})
+                    clean_imgs = []
+                    for item in raw_imgs[:12]:
+                        u = str(item or "").strip()
+                        if not u:
+                            continue
+                        low = u.lower()
+                        if not (
+                            low.startswith("/uploads/")
+                            or low.startswith("uploads/")
+                            or low.startswith("/assets/")
+                            or low.startswith("assets/")
+                            or low.startswith("/brand/")
+                            or low.startswith("brand/")
+                            or low.startswith("https://")
+                            or low.startswith("http://")
+                            or low.startswith("data:image/")
+                        ):
+                            return self.send_json(400, {"error": "Đường dẫn hình ảnh không hợp lệ."})
+                        clean_imgs.append(u)
+                    target_q["images"] = clean_imgs
+
+                if "image_sizes" in patch:
+                    raw_sizes = patch.get("image_sizes")
+                    if not isinstance(raw_sizes, list):
+                        return self.send_json(400, {"error": "Kích thước hình ảnh không hợp lệ."})
+                    img_count = len(target_q.get("images") or [])
+                    clean_sizes = []
+                    clean_widths_in = []
+                    for idx_sz in range(img_count):
+                        item_sz = raw_sizes[idx_sz] if idx_sz < len(raw_sizes) else None
+                        if isinstance(item_sz, dict) and item_sz.get("width") is not None:
+                            try:
+                                w_px = int(float(item_sz.get("width")))
+                            except (TypeError, ValueError):
+                                w_px = 380
+                            w_px = max(120, min(760, w_px))
+                            align = str(item_sz.get("align") or "left").strip().lower()
+                            if align not in ("left", "center", "right"):
+                                align = "left"
+                            clean_sizes.append({"width": w_px, "align": align})
+                            clean_widths_in.append(round(w_px / 96.0, 2))
+                        else:
+                            clean_sizes.append(None)
+                            clean_widths_in.append(None)
+                    if any(x is not None for x in clean_sizes):
+                        target_q["image_sizes"] = clean_sizes
+                        target_q["image_widths"] = clean_widths_in
+                    else:
+                        target_q.pop("image_sizes", None)
+
+                if "tables" in patch:
+                    raw_tbls = patch.get("tables")
+                    if not isinstance(raw_tbls, list):
+                        return self.send_json(400, {"error": "Danh sách bảng dữ liệu không hợp lệ."})
+                    clean_tbls = []
+                    for tbl in raw_tbls[:8]:
+                        if not isinstance(tbl, list) or not tbl:
+                            continue
+                        norm_rows = []
+                        max_cols = 0
+                        for r in tbl[:30]:
+                            if not isinstance(r, list):
+                                continue
+                            cells = [str(c if c is not None else "").strip() for c in r[:12]]
+                            max_cols = max(max_cols, len(cells))
+                            norm_rows.append(cells)
+                        if max_cols < 1 or not norm_rows:
+                            continue
+                        padded = [r + [""] * (max_cols - len(r)) for r in norm_rows]
+                        if any(any(c for c in r) for r in padded):
+                            clean_tbls.append(padded)
+                    target_q["tables"] = clean_tbls
+
                 if kind == "mcq":
                     if "question" in patch:
                         q_txt = str(patch.get("question") or "").strip()
@@ -4235,6 +4364,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 app_cache.invalidate_topics(tid)
                 content["updated_at"] = ts
+                content["can_view_review_keys"] = True
                 return self.send_json(
                     200,
                     {
