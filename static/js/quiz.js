@@ -97,6 +97,103 @@ function prepareMcqForDisplay(q, shuffleOptions = false) {
   };
 }
 
+function buildTableMergeLookup(rows, merges) {
+  const rowCount = Array.isArray(rows) ? rows.length : 0;
+  const colCount = rowCount ? Math.max(1, ...rows.map((r) => (Array.isArray(r) ? r.length : 0))) : 0;
+  const masterMap = new Map();
+  const coveredSet = new Set();
+  const cleanMerges = [];
+  if (Array.isArray(merges)) {
+    for (const m of merges) {
+      if (!m || typeof m !== "object") continue;
+      const r = Number(m.r);
+      const c = Number(m.c);
+      const rs = Math.max(1, Math.min(Number(m.rs) || 1, rowCount - r));
+      const cs = Math.max(1, Math.min(Number(m.cs) || 1, colCount - c));
+      if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || c < 0 || r >= rowCount || c >= colCount) continue;
+      if (rs === 1 && cs === 1) continue;
+      let overlaps = false;
+      for (let rr = r; rr < r + rs && !overlaps; rr++) {
+        for (let cc = c; cc < c + cs; cc++) {
+          if (coveredSet.has(`${rr}:${cc}`) || masterMap.has(`${rr}:${cc}`)) {
+            overlaps = true;
+            break;
+          }
+        }
+      }
+      if (overlaps) continue;
+      const item = { r, c, rs, cs };
+      cleanMerges.push(item);
+      masterMap.set(`${r}:${c}`, item);
+      for (let rr = r; rr < r + rs; rr++) {
+        for (let cc = c; cc < c + cs; cc++) {
+          if (rr !== r || cc !== c) coveredSet.add(`${rr}:${cc}`);
+        }
+      }
+    }
+  }
+  return { rowCount, colCount, masterMap, coveredSet, cleanMerges };
+}
+
+function renderDataTableWithMerges(rows, merges) {
+  if (!Array.isArray(rows) || !rows.length) return "";
+  const { colCount, masterMap, coveredSet, cleanMerges } = buildTableMergeLookup(rows, merges);
+  if (!cleanMerges.length) {
+    const [hdr, ...body] = rows;
+    return `
+      <div class="data-table-wrap" style="margin:10px 0;">
+        <table class="data-table">
+          <thead><tr>${hdr.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}</tr></thead>
+          <tbody>
+            ${body.map((r) => `<tr>${r.map((c) => `<td>${formatBioHtml(c)}</td>`).join("")}</tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+  const hasHeaderRowSpan = cleanMerges.some((m) => m.r === 0 && m.rs > 1);
+  const renderRowCells = (r, rIdx, forceTh = false) => {
+    const cells = [];
+    for (let cIdx = 0; cIdx < colCount; cIdx++) {
+      const key = `${rIdx}:${cIdx}`;
+      if (coveredSet.has(key)) continue;
+      const m = masterMap.get(key);
+      const attrs = [];
+      if (m && m.rs > 1) attrs.push(`rowspan="${m.rs}"`);
+      if (m && m.cs > 1) attrs.push(`colspan="${m.cs}"`);
+      const isTh = forceTh || rIdx === 0;
+      const tag = isTh ? "th" : "td";
+      const clsAttr = isTh && hasHeaderRowSpan ? ` class="q-tbl-hdr-cell"` : "";
+      const val = Array.isArray(r) && cIdx < r.length ? r[cIdx] : "";
+      cells.push(`<${tag}${clsAttr}${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</${tag}>`);
+    }
+    return cells.join("");
+  };
+
+  if (hasHeaderRowSpan) {
+    return `
+      <div class="data-table-wrap" style="margin:10px 0;">
+        <table class="data-table has-merged-cells">
+          <tbody>
+            ${rows.map((r, rIdx) => `<tr class="${rIdx === 0 ? "q-tbl-hdr-row" : ""}">${renderRowCells(r, rIdx, rIdx === 0)}</tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="data-table-wrap" style="margin:10px 0;">
+      <table class="data-table has-merged-cells">
+        <thead><tr>${renderRowCells(rows[0], 0, true)}</tr></thead>
+        <tbody>
+          ${rows.slice(1).map((r, i) => `<tr>${renderRowCells(r, i + 1, false)}</tr>`).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
 function renderQuestionMedia(q) {
   let html = "";
   if (q.images && q.images.length) {
@@ -135,21 +232,9 @@ function renderQuestionMedia(q) {
     `;
   }
   if (q.tables && q.tables.length) {
+    const mergesAll = Array.isArray(q.table_merges) ? q.table_merges : [];
     html += q.tables
-      .map((rows) => {
-        if (!rows || !rows.length) return "";
-        const [hdr, ...body] = rows;
-        return `
-          <div class="data-table-wrap" style="margin:10px 0;">
-            <table class="data-table">
-              <thead><tr>${hdr.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}</tr></thead>
-              <tbody>
-                ${body.map((r) => `<tr>${r.map((c) => `<td>${formatBioHtml(c)}</td>`).join("")}</tr>`).join("")}
-              </tbody>
-            </table>
-          </div>
-        `;
-      })
+      .map((rows, tIdx) => renderDataTableWithMerges(rows, mergesAll[tIdx]))
       .join("");
   }
   return html;
@@ -366,6 +451,20 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       tables: (q.tables || [])
         .filter((t) => Array.isArray(t) && t.length > 0)
         .map((rows) => rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "")) : []))),
+      tableMerges: (q.tables || [])
+        .map((t, ti) => {
+          if (!Array.isArray(t) || !t.length) return null;
+          const rawM = Array.isArray(q.table_merges) && Array.isArray(q.table_merges[ti]) ? q.table_merges[ti] : [];
+          return rawM
+            .filter((m) => m && typeof m === "object")
+            .map((m) => ({
+              r: Number(m.r) || 0,
+              c: Number(m.c) || 0,
+              rs: Math.max(1, Number(m.rs) || 1),
+              cs: Math.max(1, Number(m.cs) || 1),
+            }));
+        })
+        .filter((x) => x !== null),
     };
 
     if (kind === "mcq" && draft.options.length < 2) {
@@ -392,6 +491,60 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     let showPasteTableBox = false;
     let newTblRows = 3;
     let newTblCols = 3;
+    // Trạng thái chọn vùng ô để Merge / Tách ô theo từng bảng
+    const tblSelections = {}; // { [tIdx]: { r1, c1, r2, c2 } }
+    const tblRangePickMode = {}; // { [tIdx]: boolean }
+    const tblPickAnchor = {}; // { [tIdx]: { r, c } | null }
+    let dragSelState = null; // { ti, anchorR, anchorC }
+
+    const getNormalizedRect = (ti) => {
+      const sel = tblSelections[ti];
+      const rows = draft.tables[ti];
+      if (!sel || !rows || !rows.length) return null;
+      const maxR = rows.length - 1;
+      const maxC = Math.max(1, ...rows.map((r) => r.length)) - 1;
+      let r1 = Math.max(0, Math.min(maxR, Math.min(sel.r1, sel.r2)));
+      let r2 = Math.max(0, Math.min(maxR, Math.max(sel.r1, sel.r2)));
+      let c1 = Math.max(0, Math.min(maxC, Math.min(sel.c1, sel.c2)));
+      let c2 = Math.max(0, Math.min(maxC, Math.max(sel.c1, sel.c2)));
+      // Tự động mở rộng vùng chọn để ôm trọn mọi ô đã gộp có giao cắt (chuẩn Excel/Word)
+      const merges = draft.tableMerges[ti] || [];
+      let expanded = true;
+      let guard = 0;
+      while (expanded && guard < 20) {
+        expanded = false;
+        guard += 1;
+        for (const m of merges) {
+          const mr2 = m.r + m.rs - 1;
+          const mc2 = m.c + m.cs - 1;
+          if (!(mr2 < r1 || m.r > r2 || mc2 < c1 || m.c > c2)) {
+            if (m.r < r1) { r1 = m.r; expanded = true; }
+            if (mr2 > r2) { r2 = mr2; expanded = true; }
+            if (m.c < c1) { c1 = m.c; expanded = true; }
+            if (mc2 > c2) { c2 = mc2; expanded = true; }
+          }
+        }
+      }
+      return { r1, c1, r2, c2, cellCount: (r2 - r1 + 1) * (c2 - c1 + 1) };
+    };
+
+    const sanitizeMergesAfterResize = (ti) => {
+      const rows = draft.tables[ti] || [];
+      const rowCount = rows.length;
+      const colCount = rowCount ? Math.max(1, ...rows.map((r) => r.length)) : 0;
+      const cur = draft.tableMerges[ti] || [];
+      draft.tableMerges[ti] = cur
+        .map((m) => {
+          if (m.r >= rowCount || m.c >= colCount) return null;
+          const rs = Math.max(1, Math.min(m.rs, rowCount - m.r));
+          const cs = Math.max(1, Math.min(m.cs, colCount - m.c));
+          if (rs === 1 && cs === 1) return null;
+          return { r: m.r, c: m.c, rs, cs };
+        })
+        .filter(Boolean);
+      delete tblSelections[ti];
+      delete tblPickAnchor[ti];
+    };
 
     const prevBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -635,10 +788,30 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
               ${draft.tables
                 .map((rows, tIdx) => {
                   const colCount = Math.max(1, ...rows.map((r) => r.length));
+                  const merges = draft.tableMerges[tIdx] || [];
+                  const { masterMap, coveredSet, cleanMerges } = buildTableMergeLookup(rows, merges);
+                  const rect = getNormalizedRect(tIdx);
+                  const hasIntersectingMerge = rect
+                    ? cleanMerges.some((m) => !(m.r + m.rs - 1 < rect.r1 || m.r > rect.r2 || m.c + m.cs - 1 < rect.c1 || m.c > rect.c2))
+                    : false;
+                  const isExactSingleMerged =
+                    rect &&
+                    cleanMerges.some(
+                      (m) => m.r === rect.r1 && m.c === rect.c1 && m.r + m.rs - 1 === rect.r2 && m.c + m.cs - 1 === rect.c2
+                    );
+                  const canMerge = Boolean(rect && rect.cellCount >= 2 && !isExactSingleMerged);
+                  const canUnmerge = Boolean(hasIntersectingMerge);
+                  const pickOn = Boolean(tblRangePickMode[tIdx]);
+                  const selSummary = rect
+                    ? `Đang chọn: Dòng ${rect.r1 + 1}${rect.r2 > rect.r1 ? `–${rect.r2 + 1}` : ""}, Cột ${rect.c1 + 1}${rect.c2 > rect.c1 ? `–${rect.c2 + 1}` : ""} (${rect.cellCount} ô)`
+                    : pickOn
+                    ? "Bấm ô đầu rồi bấm ô cuối để khoanh vùng cần gộp"
+                    : "Kéo chuột qua các ô, giữ Shift + Click, hoặc bật 'Chọn vùng gộp'";
+
                   return `
                     <div class="qe-tbl-card">
                       <div class="qe-tbl-card-head">
-                        <span class="pill pill-primary">Bảng ${tIdx + 1} · ${rows.length} dòng × ${colCount} cột</span>
+                        <span class="pill pill-primary">Bảng ${tIdx + 1} · ${rows.length} dòng × ${colCount} cột${cleanMerges.length ? ` · ${cleanMerges.length} vùng gộp` : ""}</span>
                         <div class="qe-tbl-ops">
                           <button type="button" class="btn btn-secondary btn-sm" data-qe-tbl-act="add-row" data-qe-tbl="${tIdx}">+ Dòng</button>
                           <button type="button" class="btn btn-secondary btn-sm" data-qe-tbl-act="add-col" data-qe-tbl="${tIdx}">+ Cột</button>
@@ -647,31 +820,61 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
                           <button type="button" class="q-delete-btn" data-qe-tbl-act="del-tbl" data-qe-tbl="${tIdx}">✕ Xoá bảng</button>
                         </div>
                       </div>
+                      <div class="qe-tbl-merge-bar">
+                        <span class="qe-tbl-merge-hint">${escapeHtml(selSummary)}</span>
+                        <div class="qe-tbl-merge-btns">
+                          <button type="button" class="btn btn-sm ${pickOn ? "btn-primary" : "btn-secondary"}" data-qe-tbl-act="toggle-pick" data-qe-tbl="${tIdx}" title="Bật chế độ bấm ô đầu và ô cuối để chọn vùng gộp">
+                            ${pickOn ? "✓ Đang chọn vùng..." : "⬚ Chọn vùng gộp"}
+                          </button>
+                          <button type="button" class="btn btn-sm ${canMerge ? "btn-primary" : "btn-secondary"}" data-qe-tbl-act="merge-cells" data-qe-tbl="${tIdx}" ${canMerge ? "" : "disabled"} title="Gộp các ô đang chọn thành 1 ô (ngang / dọc / khối)">
+                            ⊞ Gộp ô (Merge)
+                          </button>
+                          <button type="button" class="btn btn-sm btn-secondary" data-qe-tbl-act="unmerge-cells" data-qe-tbl="${tIdx}" ${canUnmerge ? "" : "disabled"} title="Tách ô đã gộp về các ô riêng lẻ">
+                            ⊟ Tách ô
+                          </button>
+                        </div>
+                      </div>
                       <div class="qe-tbl-scroll">
-                        <table class="qe-tbl-grid">
+                        <table class="qe-tbl-grid ${pickOn ? "is-pick-mode" : ""}" data-qe-grid="${tIdx}">
                           <tbody>
                             ${rows
-                              .map(
-                                (r, rIdx) => `
-                                  <tr class="${rIdx === 0 ? "is-header-row" : ""}">
-                                    ${Array.from({ length: colCount }, (_, cIdx) => {
-                                      const val = r[cIdx] ?? "";
-                                      return `
-                                        <td>
-                                          <input type="text"
-                                                 class="qe-tbl-cell-inp ${rIdx === 0 ? "is-hdr" : ""}"
-                                                 data-qe-tbl-cell="1"
-                                                 data-qe-tbl="${tIdx}"
-                                                 data-qe-r="${rIdx}"
-                                                 data-qe-c="${cIdx}"
-                                                 value="${escapeHtml(val)}"
-                                                 placeholder="${rIdx === 0 ? `Tiêu đề ${cIdx + 1}` : "..."}" />
-                                        </td>
-                                      `;
-                                    }).join("")}
-                                  </tr>
-                                `
-                              )
+                              .map((r, rIdx) => {
+                                const tds = [];
+                                for (let cIdx = 0; cIdx < colCount; cIdx++) {
+                                  const key = `${rIdx}:${cIdx}`;
+                                  if (coveredSet.has(key)) continue;
+                                  const m = masterMap.get(key);
+                                  const rs = m ? m.rs : 1;
+                                  const cs = m ? m.cs : 1;
+                                  const isSel = Boolean(
+                                    rect &&
+                                      !(rIdx + rs - 1 < rect.r1 || rIdx > rect.r2 || cIdx + cs - 1 < rect.c1 || cIdx > rect.c2)
+                                  );
+                                  const val = r[cIdx] ?? "";
+                                  const spanAttrs = `${rs > 1 ? ` rowspan="${rs}"` : ""}${cs > 1 ? ` colspan="${cs}"` : ""}`;
+                                  tds.push(`
+                                    <td${spanAttrs}
+                                        class="${m ? "is-merged-cell" : ""}${isSel ? " is-merge-sel" : ""}"
+                                        data-qe-td="1"
+                                        data-qe-tbl="${tIdx}"
+                                        data-qe-r="${rIdx}"
+                                        data-qe-c="${cIdx}">
+                                      <div class="qe-tbl-cell-wrap">
+                                        <input type="text"
+                                               class="qe-tbl-cell-inp ${rIdx === 0 ? "is-hdr" : ""}"
+                                               data-qe-tbl-cell="1"
+                                               data-qe-tbl="${tIdx}"
+                                               data-qe-r="${rIdx}"
+                                               data-qe-c="${cIdx}"
+                                               value="${escapeHtml(val)}"
+                                               placeholder="${rIdx === 0 ? `Tiêu đề ${cIdx + 1}` : "..."}" />
+                                        ${m ? `<span class="qe-merge-badge" title="Ô đã gộp ${rs} dòng × ${cs} cột">${rs}×${cs}</span>` : ""}
+                                      </div>
+                                    </td>
+                                  `);
+                                }
+                                return `<tr class="${rIdx === 0 ? "is-header-row" : ""}">${tds.join("")}</tr>`;
+                              })
                               .join("")}
                           </tbody>
                         </table>
@@ -996,6 +1199,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
           rows.push(row);
         }
         draft.tables.push(rows);
+        draft.tableMerges.push([]);
         tablesDirty = true;
         drawModal();
       });
@@ -1045,11 +1249,121 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
         });
         syncDomToDraft();
         draft.tables.push(normalized);
+        draft.tableMerges.push([]);
         tablesDirty = true;
         showPasteTableBox = false;
         drawModal();
         showToast(`Đã tạo bảng ${normalized.length} dòng × ${maxCols} cột!`, "success");
       });
+
+      // --- Chọn vùng ô (Shift+Click, Kéo chuột, hoặc Chế độ 'Chọn vùng gộp') ---
+      const paintSelectionLive = (ti) => {
+        const gridEl = modalRoot.querySelector(`[data-qe-grid="${ti}"]`);
+        if (!gridEl) return;
+        const rect = getNormalizedRect(ti);
+        const rows = draft.tables[ti] || [];
+        const { masterMap } = buildTableMergeLookup(rows, draft.tableMerges[ti] || []);
+        gridEl.querySelectorAll("[data-qe-td]").forEach((td) => {
+          const r = Number(td.dataset.qeR);
+          const c = Number(td.dataset.qeC);
+          const m = masterMap.get(`${r}:${c}`);
+          const rs = m ? m.rs : 1;
+          const cs = m ? m.cs : 1;
+          const isSel = Boolean(
+            rect && !(r + rs - 1 < rect.r1 || r > rect.r2 || c + cs - 1 < rect.c1 || c > rect.c2)
+          );
+          td.classList.toggle("is-merge-sel", isSel);
+        });
+      };
+
+      modalRoot.querySelectorAll("[data-qe-td]").forEach((td) => {
+        const ti = Number(td.dataset.qeTbl);
+        const ri = Number(td.dataset.qeR);
+        const ci = Number(td.dataset.qeC);
+
+        td.addEventListener("mousedown", (ev) => {
+          if (ev.button !== 0) return;
+          if (tblRangePickMode[ti]) {
+            ev.preventDefault();
+            syncDomToDraft();
+            const anc = tblPickAnchor[ti];
+            if (!anc) {
+              tblPickAnchor[ti] = { r: ri, c: ci };
+              tblSelections[ti] = { r1: ri, c1: ci, r2: ri, c2: ci };
+            } else {
+              tblSelections[ti] = { r1: anc.r, c1: anc.c, r2: ri, c2: ci };
+              tblPickAnchor[ti] = null;
+              tblRangePickMode[ti] = false;
+            }
+            drawModal();
+            return;
+          }
+          if (ev.shiftKey && tblSelections[ti]) {
+            ev.preventDefault();
+            syncDomToDraft();
+            tblSelections[ti] = {
+              r1: tblSelections[ti].r1,
+              c1: tblSelections[ti].c1,
+              r2: ri,
+              c2: ci,
+            };
+            drawModal();
+            return;
+          }
+          dragSelState = { ti, anchorR: ri, anchorC: ci, moved: false };
+          tblSelections[ti] = { r1: ri, c1: ci, r2: ri, c2: ci };
+          paintSelectionLive(ti);
+        });
+
+        td.addEventListener("mouseenter", () => {
+          if (!dragSelState || dragSelState.ti !== ti) return;
+          if (ri !== dragSelState.anchorR || ci !== dragSelState.anchorC) {
+            dragSelState.moved = true;
+            try {
+              window.getSelection?.()?.removeAllRanges?.();
+            } catch {}
+          }
+          tblSelections[ti] = {
+            r1: dragSelState.anchorR,
+            c1: dragSelState.anchorC,
+            r2: ri,
+            c2: ci,
+          };
+          paintSelectionLive(ti);
+        });
+      });
+
+      const onDocMouseUp = () => {
+        if (!dragSelState) return;
+        const stDrag = dragSelState;
+        dragSelState = null;
+        if (stDrag.moved) {
+          syncDomToDraft();
+          drawModal();
+        } else {
+          // Cập nhật nút Gộp/Tách & dòng trạng thái nếu người dùng chỉ bấm chọn 1 ô
+          const ti = stDrag.ti;
+          const rect = getNormalizedRect(ti);
+          const merges = draft.tableMerges[ti] || [];
+          const hitMerged =
+            rect &&
+            merges.some((m) => !(m.r + m.rs - 1 < rect.r1 || m.r > rect.r2 || m.c + m.cs - 1 < rect.c1 || m.c > rect.c2));
+          const unmergeBtn = modalRoot.querySelector(`[data-qe-tbl-act="unmerge-cells"][data-qe-tbl="${ti}"]`);
+          const mergeBtn = modalRoot.querySelector(`[data-qe-tbl-act="merge-cells"][data-qe-tbl="${ti}"]`);
+          if (unmergeBtn) unmergeBtn.disabled = !hitMerged;
+          if (mergeBtn) {
+            mergeBtn.disabled = true;
+            mergeBtn.classList.remove("btn-primary");
+            mergeBtn.classList.add("btn-secondary");
+          }
+          const cardEl = modalRoot.querySelector(`[data-qe-grid="${ti}"]`)?.closest(".qe-tbl-card");
+          const hintEl = cardEl?.querySelector(".qe-tbl-merge-hint");
+          if (hintEl && rect) {
+            hintEl.textContent = `Đang chọn: Dòng ${rect.r1 + 1}${rect.r2 > rect.r1 ? `–${rect.r2 + 1}` : ""}, Cột ${rect.c1 + 1}${rect.c2 > rect.c1 ? `–${rect.c2 + 1}` : ""} (${rect.cellCount} ô)`;
+          }
+        }
+      };
+      modalRoot.querySelector("#qe-backdrop")?.addEventListener("mouseup", onDocMouseUp);
 
       modalRoot.querySelectorAll("[data-qe-tbl-act]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -1058,8 +1372,63 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
           const ti = Number(btn.dataset.qeTbl);
           const tbl = draft.tables[ti];
           if (!tbl) return;
+          if (!Array.isArray(draft.tableMerges[ti])) draft.tableMerges[ti] = [];
           const cols = Math.max(1, ...tbl.map((r) => r.length));
-          if (act === "add-row") {
+          if (act === "toggle-pick") {
+            tblRangePickMode[ti] = !tblRangePickMode[ti];
+            tblPickAnchor[ti] = null;
+            if (!tblRangePickMode[ti]) delete tblSelections[ti];
+            drawModal();
+            return;
+          } else if (act === "merge-cells") {
+            const rect = getNormalizedRect(ti);
+            if (!rect || rect.cellCount < 2) {
+              showToast("Hãy chọn ít nhất 2 ô liền kề để gộp (kéo chuột, giữ Shift+Click, hoặc bấm 'Chọn vùng gộp').", "info");
+              return;
+            }
+            // Gộp nội dung không trống của các ô trong vùng vào ô đầu tiên (trên cùng bên trái)
+            const parts = [];
+            for (let rr = rect.r1; rr <= rect.r2; rr++) {
+              for (let cc = rect.c1; cc <= rect.c2; cc++) {
+                const v = String(tbl[rr]?.[cc] ?? "").trim();
+                if (v) parts.push(v);
+                if (rr !== rect.r1 || cc !== rect.c1) {
+                  if (tbl[rr]) tbl[rr][cc] = "";
+                }
+              }
+            }
+            tbl[rect.r1][rect.c1] = parts.join(" ");
+            // Loại bỏ các vùng gộp cũ nằm trong vùng mới và thêm vùng gộp mới
+            draft.tableMerges[ti] = (draft.tableMerges[ti] || []).filter(
+              (m) => m.r + m.rs - 1 < rect.r1 || m.r > rect.r2 || m.c + m.cs - 1 < rect.c1 || m.c > rect.c2
+            );
+            draft.tableMerges[ti].push({
+              r: rect.r1,
+              c: rect.c1,
+              rs: rect.r2 - rect.r1 + 1,
+              cs: rect.c2 - rect.c1 + 1,
+            });
+            tblRangePickMode[ti] = false;
+            tblPickAnchor[ti] = null;
+            tablesDirty = true;
+            drawModal();
+            showToast(`Đã gộp ${rect.cellCount} ô (${rect.r2 - rect.r1 + 1} dòng × ${rect.c2 - rect.c1 + 1} cột)!`, "success");
+            return;
+          } else if (act === "unmerge-cells") {
+            const rect = getNormalizedRect(ti);
+            if (!rect) return;
+            const beforeLen = (draft.tableMerges[ti] || []).length;
+            draft.tableMerges[ti] = (draft.tableMerges[ti] || []).filter(
+              (m) => m.r + m.rs - 1 < rect.r1 || m.r > rect.r2 || m.c + m.cs - 1 < rect.c1 || m.c > rect.c2
+            );
+            if (draft.tableMerges[ti].length < beforeLen) {
+              tablesDirty = true;
+              delete tblSelections[ti];
+              drawModal();
+              showToast("Đã tách ô về các ô riêng lẻ!", "success");
+            }
+            return;
+          } else if (act === "add-row") {
             if (tbl.length >= 30) {
               showToast("Mỗi bảng hỗ trợ tối đa 30 dòng.", "error");
               return;
@@ -1073,10 +1442,16 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
             tbl.forEach((r, ri) => r.push(ri === 0 ? `Cột ${cols + 1}` : ""));
           } else if (act === "del-row" && tbl.length > 2) {
             tbl.pop();
+            sanitizeMergesAfterResize(ti);
           } else if (act === "del-col" && cols > 2) {
             tbl.forEach((r) => r.pop());
+            sanitizeMergesAfterResize(ti);
           } else if (act === "del-tbl") {
             draft.tables.splice(ti, 1);
+            draft.tableMerges.splice(ti, 1);
+            Object.keys(tblSelections).forEach((k) => delete tblSelections[k]);
+            Object.keys(tblRangePickMode).forEach((k) => delete tblRangePickMode[k]);
+            Object.keys(tblPickAnchor).forEach((k) => delete tblPickAnchor[k]);
           }
           tablesDirty = true;
           drawModal();
@@ -1156,16 +1531,22 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
         }
 
         if (tablesDirty) {
-          patch.tables = draft.tables
-            .map((rows) => {
-              const maxC = Math.max(1, ...rows.map((r) => r.length));
-              return rows.map((r) => {
-                const padded = r.map((c) => String(c ?? "").trim());
-                while (padded.length < maxC) padded.push("");
-                return padded;
-              });
-            })
-            .filter((rows) => rows.some((r) => r.some((c) => c.length > 0)));
+          const keptTables = [];
+          const keptMerges = [];
+          draft.tables.forEach((rows, ti) => {
+            const maxC = Math.max(1, ...rows.map((r) => r.length));
+            const norm = rows.map((r) => {
+              const padded = r.map((c) => String(c ?? "").trim());
+              while (padded.length < maxC) padded.push("");
+              return padded;
+            });
+            if (norm.some((r) => r.some((c) => c.length > 0))) {
+              keptTables.push(norm);
+              keptMerges.push(Array.isArray(draft.tableMerges[ti]) ? draft.tableMerges[ti] : []);
+            }
+          });
+          patch.tables = keptTables;
+          patch.table_merges = keptMerges;
         }
 
         if (kind === "mcq") {

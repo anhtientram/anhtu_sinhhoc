@@ -139,16 +139,91 @@ function renderMedia(q) {
     `;
   }
   if (q.tables && q.tables.length) {
+    const mergesAll = Array.isArray(q.table_merges) ? q.table_merges : [];
     html += q.tables
-      .map((rows) => {
-        if (!rows || !rows.length) return "";
-        const [hdr, ...body] = rows;
+      .map((rows, tIdx) => {
+        if (!Array.isArray(rows) || !rows.length) return "";
+        const rowCount = rows.length;
+        const colCount = Math.max(1, ...rows.map((r) => (Array.isArray(r) ? r.length : 0)));
+        const rawM = Array.isArray(mergesAll[tIdx]) ? mergesAll[tIdx] : [];
+        const masterMap = new Map();
+        const coveredSet = new Set();
+        const cleanMerges = [];
+        for (const m of rawM) {
+          if (!m || typeof m !== "object") continue;
+          const r = Number(m.r);
+          const c = Number(m.c);
+          const rs = Math.max(1, Math.min(Number(m.rs) || 1, rowCount - r));
+          const cs = Math.max(1, Math.min(Number(m.cs) || 1, colCount - c));
+          if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || c < 0 || r >= rowCount || c >= colCount) continue;
+          if (rs === 1 && cs === 1) continue;
+          let ov = false;
+          for (let rr = r; rr < r + rs && !ov; rr++) {
+            for (let cc = c; cc < c + cs; cc++) {
+              if (coveredSet.has(`${rr}:${cc}`) || masterMap.has(`${rr}:${cc}`)) {
+                ov = true;
+                break;
+              }
+            }
+          }
+          if (ov) continue;
+          const item = { r, c, rs, cs };
+          cleanMerges.push(item);
+          masterMap.set(`${r}:${c}`, item);
+          for (let rr = r; rr < r + rs; rr++) {
+            for (let cc = c; cc < c + cs; cc++) {
+              if (rr !== r || cc !== c) coveredSet.add(`${rr}:${cc}`);
+            }
+          }
+        }
+        if (!cleanMerges.length) {
+          const [hdr, ...body] = rows;
+          return `
+            <div class="data-table-wrap" style="margin:10px 0;">
+              <table class="data-table">
+                <thead><tr>${hdr.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}</tr></thead>
+                <tbody>
+                  ${body.map((r) => `<tr>${r.map((c) => `<td>${formatBioHtml(c)}</td>`).join("")}</tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          `;
+        }
+        const hasHeaderRowSpan = cleanMerges.some((m) => m.r === 0 && m.rs > 1);
+        const renderCells = (r, rIdx, forceTh = false) => {
+          const out = [];
+          for (let cIdx = 0; cIdx < colCount; cIdx++) {
+            const key = `${rIdx}:${cIdx}`;
+            if (coveredSet.has(key)) continue;
+            const m = masterMap.get(key);
+            const attrs = [];
+            if (m && m.rs > 1) attrs.push(`rowspan="${m.rs}"`);
+            if (m && m.cs > 1) attrs.push(`colspan="${m.cs}"`);
+            const isTh = forceTh || rIdx === 0;
+            const tag = isTh ? "th" : "td";
+            const cls = isTh && hasHeaderRowSpan ? ` class="q-tbl-hdr-cell"` : "";
+            const val = Array.isArray(r) && cIdx < r.length ? r[cIdx] : "";
+            out.push(`<${tag}${cls}${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</${tag}>`);
+          }
+          return out.join("");
+        };
+        if (hasHeaderRowSpan) {
+          return `
+            <div class="data-table-wrap" style="margin:10px 0;">
+              <table class="data-table has-merged-cells">
+                <tbody>
+                  ${rows.map((r, rIdx) => `<tr class="${rIdx === 0 ? "q-tbl-hdr-row" : ""}">${renderCells(r, rIdx, rIdx === 0)}</tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          `;
+        }
         return `
           <div class="data-table-wrap" style="margin:10px 0;">
-            <table class="data-table">
-              <thead><tr>${hdr.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}</tr></thead>
+            <table class="data-table has-merged-cells">
+              <thead><tr>${renderCells(rows[0], 0, true)}</tr></thead>
               <tbody>
-                ${body.map((r) => `<tr>${r.map((c) => `<td>${formatBioHtml(c)}</td>`).join("")}</tr>`).join("")}
+                ${rows.slice(1).map((r, i) => `<tr>${renderCells(r, i + 1, false)}</tr>`).join("")}
               </tbody>
             </table>
           </div>

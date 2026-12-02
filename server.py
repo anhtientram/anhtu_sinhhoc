@@ -4888,12 +4888,14 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     else:
                         target_q.pop("image_sizes", None)
 
+                kept_table_orig_indices = None
                 if "tables" in patch:
                     raw_tbls = patch.get("tables")
                     if not isinstance(raw_tbls, list):
                         return self.send_json(400, {"error": "Danh sách bảng dữ liệu không hợp lệ."})
                     clean_tbls = []
-                    for tbl in raw_tbls[:8]:
+                    kept_table_orig_indices = []
+                    for orig_ti, tbl in enumerate(raw_tbls[:8]):
                         if not isinstance(tbl, list) or not tbl:
                             continue
                         norm_rows = []
@@ -4909,7 +4911,52 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         padded = [r + [""] * (max_cols - len(r)) for r in norm_rows]
                         if any(any(c for c in r) for r in padded):
                             clean_tbls.append(padded)
+                            kept_table_orig_indices.append(orig_ti)
                     target_q["tables"] = clean_tbls
+                    if not clean_tbls:
+                        target_q.pop("table_merges", None)
+
+                if "table_merges" in patch:
+                    raw_tm = patch.get("table_merges")
+                    if not isinstance(raw_tm, list):
+                        return self.send_json(400, {"error": "Dữ liệu gộp ô (table_merges) không hợp lệ."})
+                    tbls_now = target_q.get("tables") or []
+                    clean_tm = []
+                    any_merge = False
+                    for ti, tbl in enumerate(tbls_now):
+                        t_rows = len(tbl)
+                        t_cols = max((len(r) for r in tbl), default=0)
+                        src_ti = kept_table_orig_indices[ti] if kept_table_orig_indices is not None else ti
+                        raw_list = raw_tm[src_ti] if (src_ti < len(raw_tm) and isinstance(raw_tm[src_ti], list)) else []
+                        occupied = set()
+                        valid_merges = []
+                        for m in raw_list[:60]:
+                            if not isinstance(m, dict):
+                                continue
+                            try:
+                                mr = int(m.get("r"))
+                                mc = int(m.get("c"))
+                                mrs = int(m.get("rs", 1))
+                                mcs = int(m.get("cs", 1))
+                            except (TypeError, ValueError):
+                                continue
+                            if mr < 0 or mc < 0 or mr >= t_rows or mc >= t_cols:
+                                continue
+                            mrs = max(1, min(mrs, t_rows - mr))
+                            mcs = max(1, min(mcs, t_cols - mc))
+                            if mrs == 1 and mcs == 1:
+                                continue
+                            cells_rect = {(rr, cc) for rr in range(mr, mr + mrs) for cc in range(mc, mc + mcs)}
+                            if cells_rect & occupied:
+                                continue
+                            occupied |= cells_rect
+                            valid_merges.append({"r": mr, "c": mc, "rs": mrs, "cs": mcs})
+                            any_merge = True
+                        clean_tm.append(valid_merges)
+                    if any_merge:
+                        target_q["table_merges"] = clean_tm
+                    else:
+                        target_q.pop("table_merges", None)
 
                 if kind == "mcq":
                     if "question" in patch:

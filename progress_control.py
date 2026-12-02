@@ -475,6 +475,7 @@ def _build_session_client_view(
             "images": src.get("images") or [],
             "image_sizes": src.get("image_sizes") or [],
             "tables": src.get("tables") or [],
+            "table_merges": src.get("table_merges") or [],
             "options": disp_opts,
             "points": item.get("points", 0.25),
         }
@@ -512,6 +513,7 @@ def _build_session_client_view(
             "images": src.get("images") or [],
             "image_sizes": src.get("image_sizes") or [],
             "tables": src.get("tables") or [],
+            "table_merges": src.get("table_merges") or [],
             "statements": stmts_out,
             "points": item.get("points", 1.0),
         }
@@ -533,6 +535,7 @@ def _build_session_client_view(
             "images": src.get("images") or [],
             "image_sizes": src.get("image_sizes") or [],
             "tables": src.get("tables") or [],
+            "table_merges": src.get("table_merges") or [],
             "points": item.get("points", 1.0),
         }
         if reveal_keys:
