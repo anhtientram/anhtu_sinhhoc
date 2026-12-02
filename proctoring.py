@@ -48,66 +48,76 @@ def generate_access_pin() -> str:
     return f"{random.SystemRandom().randint(100000, 999999)}"
 
 
-def ensure_proctor_schema(conn):
+def ensure_proctor_schema(conn, existing_tables=None):
     """
     Tạo an toàn các bảng & cột chống gian lận 4 tầng cho cả SQLite và MySQL
     mà KHÔNG làm mất hay thay đổi dữ liệu hiện có.
     """
     cur = conn.cursor()
     if IS_MYSQL:
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS graded_review_exams (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                exam_uid VARCHAR(64) UNIQUE NOT NULL,
-                title VARCHAR(255) NOT NULL,
-                topic_id VARCHAR(120) NOT NULL,
-                lesson_id VARCHAR(120) NOT NULL DEFAULT '',
-                lesson_label VARCHAR(255) NOT NULL DEFAULT 'Toàn chủ đề',
-                quiz_type VARCHAR(32) NOT NULL DEFAULT 'mcq',
-                mcq_count INT NOT NULL DEFAULT 20,
-                duration_minutes INT NOT NULL DEFAULT 15,
-                access_pin VARCHAR(16) NOT NULL DEFAULT '',
-                opens_at VARCHAR(40) NOT NULL DEFAULT '',
-                closes_at VARCHAR(40) NOT NULL DEFAULT '',
-                require_fullscreen TINYINT(1) NOT NULL DEFAULT 1,
-                max_violations INT NOT NULL DEFAULT 3,
-                max_away_seconds INT NOT NULL DEFAULT 15,
-                auto_submit_on_limit TINYINT(1) NOT NULL DEFAULT 1,
-                lock_single_device TINYINT(1) NOT NULL DEFAULT 1,
-                lock_study_content TINYINT(1) NOT NULL DEFAULT 1,
-                hide_answers_until_released TINYINT(1) NOT NULL DEFAULT 1,
-                show_score_immediately TINYINT(1) NOT NULL DEFAULT 1,
-                enable_watermark TINYINT(1) NOT NULL DEFAULT 1,
-                answers_released TINYINT(1) NOT NULL DEFAULT 0,
-                is_active TINYINT(1) NOT NULL DEFAULT 1,
-                created_by INT NULL,
-                created_by_name VARCHAR(255) NOT NULL DEFAULT '',
-                created_at VARCHAR(40) NOT NULL,
-                updated_at VARCHAR(40) NOT NULL,
-                INDEX idx_graded_exams_topic (topic_id, is_active),
-                CONSTRAINT fk_graded_exams_creator FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            """
-        )
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS exam_proctor_events (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                session_uid VARCHAR(80) NOT NULL,
-                user_id INT NOT NULL,
-                exam_id INT NULL,
-                event_type VARCHAR(48) NOT NULL,
-                away_seconds INT NOT NULL DEFAULT 0,
-                detail VARCHAR(500) NOT NULL DEFAULT '',
-                client_ts VARCHAR(40) NOT NULL DEFAULT '',
-                created_at VARCHAR(40) NOT NULL,
-                INDEX idx_proctor_session (session_uid, created_at),
-                INDEX idx_proctor_user (user_id, created_at),
-                CONSTRAINT fk_proctor_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            """
-        )
+        if existing_tables is None:
+            cur.execute("SHOW TABLES")
+            existing_set = {str(r[0]).lower() for r in cur.fetchall()}
+        else:
+            existing_set = {str(t).lower() for t in existing_tables}
+        changed = False
+        if "graded_review_exams" not in existing_set:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS graded_review_exams (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    exam_uid VARCHAR(64) UNIQUE NOT NULL,
+                    title VARCHAR(255) NOT NULL,
+                    topic_id VARCHAR(120) NOT NULL,
+                    lesson_id VARCHAR(120) NOT NULL DEFAULT '',
+                    lesson_label VARCHAR(255) NOT NULL DEFAULT 'Toàn chủ đề',
+                    quiz_type VARCHAR(32) NOT NULL DEFAULT 'mcq',
+                    mcq_count INT NOT NULL DEFAULT 20,
+                    duration_minutes INT NOT NULL DEFAULT 15,
+                    access_pin VARCHAR(16) NOT NULL DEFAULT '',
+                    opens_at VARCHAR(40) NOT NULL DEFAULT '',
+                    closes_at VARCHAR(40) NOT NULL DEFAULT '',
+                    require_fullscreen TINYINT(1) NOT NULL DEFAULT 1,
+                    max_violations INT NOT NULL DEFAULT 3,
+                    max_away_seconds INT NOT NULL DEFAULT 15,
+                    auto_submit_on_limit TINYINT(1) NOT NULL DEFAULT 1,
+                    lock_single_device TINYINT(1) NOT NULL DEFAULT 1,
+                    lock_study_content TINYINT(1) NOT NULL DEFAULT 1,
+                    hide_answers_until_released TINYINT(1) NOT NULL DEFAULT 1,
+                    show_score_immediately TINYINT(1) NOT NULL DEFAULT 1,
+                    enable_watermark TINYINT(1) NOT NULL DEFAULT 1,
+                    answers_released TINYINT(1) NOT NULL DEFAULT 0,
+                    is_active TINYINT(1) NOT NULL DEFAULT 1,
+                    created_by INT NULL,
+                    created_by_name VARCHAR(255) NOT NULL DEFAULT '',
+                    created_at VARCHAR(40) NOT NULL,
+                    updated_at VARCHAR(40) NOT NULL,
+                    INDEX idx_graded_exams_topic (topic_id, is_active),
+                    CONSTRAINT fk_graded_exams_creator FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                """
+            )
+            changed = True
+        if "exam_proctor_events" not in existing_set:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS exam_proctor_events (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    session_uid VARCHAR(80) NOT NULL,
+                    user_id INT NOT NULL,
+                    exam_id INT NULL,
+                    event_type VARCHAR(48) NOT NULL,
+                    away_seconds INT NOT NULL DEFAULT 0,
+                    detail VARCHAR(500) NOT NULL DEFAULT '',
+                    client_ts VARCHAR(40) NOT NULL DEFAULT '',
+                    created_at VARCHAR(40) NOT NULL,
+                    INDEX idx_proctor_session (session_uid, created_at),
+                    INDEX idx_proctor_user (user_id, created_at),
+                    CONSTRAINT fk_proctor_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                """
+            )
+            changed = True
         cur.execute("SHOW COLUMNS FROM student_review_sessions")
         cols = {str(r[0]).lower() for r in cur.fetchall()}
         alters = [
@@ -122,7 +132,9 @@ def ensure_proctor_schema(conn):
         for cname, cdef in alters:
             if cname not in cols:
                 cur.execute(f"ALTER TABLE student_review_sessions ADD COLUMN {cname} {cdef}")
-        conn.commit()
+                changed = True
+        if changed:
+            conn.commit()
     else:
         cur.executescript(
             """

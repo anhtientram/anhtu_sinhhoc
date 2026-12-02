@@ -1093,14 +1093,22 @@ def ensure_user_rbac_columns(conn):
             conn.commit()
 
     # Rà soát tài khoản chưa xác định vai trò hợp lệ -> chuyển trạng thái chờ xác minh (KHÔNG cấp ADMIN)
-    cur.execute(
+    invalid_user = cur.execute(
         """
-        UPDATE users
-        SET is_locked = 1, account_status = 'pending_verify'
+        SELECT id FROM users
         WHERE role IS NULL OR lower(role) NOT IN ('admin', 'teacher', 'student')
+        LIMIT 1
         """
-    )
-    conn.commit()
+    ).fetchone()
+    if invalid_user:
+        cur.execute(
+            """
+            UPDATE users
+            SET is_locked = 1, account_status = 'pending_verify'
+            WHERE role IS NULL OR lower(role) NOT IN ('admin', 'teacher', 'student')
+            """
+        )
+        conn.commit()
 
 
 def init_db():
@@ -1123,9 +1131,14 @@ def init_db():
         max_attempts = 4
         for attempt in range(1, max_attempts + 1):
             conn = None
+            had_error = False
             try:
                 conn = get_conn()
                 cur = conn.cursor()
+                try:
+                    cur.execute("SET SESSION lock_wait_timeout = 12")
+                except Exception:
+                    pass
                 cur.execute("SHOW TABLES")
                 existing_tables = {str(r[0]).lower() for r in cur.fetchall()}
                 created_any = False
@@ -1139,10 +1152,11 @@ def init_db():
                     conn.commit()
                 ensure_user_rbac_columns(conn)
                 from proctoring import ensure_proctor_schema
-                ensure_proctor_schema(conn)
+                ensure_proctor_schema(conn, existing_tables=existing_tables)
                 seed_initial_data(conn)
                 return
             except Exception as exc:
+                had_error = True
                 if _is_transient_mysql_error(exc) and attempt < max_attempts:
                     delay = 2 * attempt
                     sys.stderr.write(
@@ -1154,7 +1168,22 @@ def init_db():
                 raise
             finally:
                 if conn is not None:
-                    conn.close()
+                    if had_error:
+                        conn._closed = True
+                        for c in list(getattr(conn, "_cursors", ())):
+                            c.close()
+                        if hasattr(conn, "_cursors"):
+                            conn._cursors.clear()
+                        try:
+                            conn._raw.close()
+                        except Exception:
+                            pass
+                    else:
+                        try:
+                            conn.execute("SET SESSION lock_wait_timeout = DEFAULT")
+                        except Exception:
+                            pass
+                        conn.close()
 
 
 def seed_initial_data(conn):
@@ -1170,14 +1199,83 @@ def seed_initial_data(conn):
         )
     else:
         json_files = []
+
+    existing_versions = None
+    if IS_MYSQL:
+        try:
+            cur.execute(
+                "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(content_json, '$.bundled_version')) AS bundled_ver FROM topics"
+            )
+            existing_versions = {}
+            for row in cur.fetchall():
+                bv = row["bundled_ver"]
+                existing_versions[str(row["id"])] = None if bv in (None, "null") else str(bv)
+        except Exception:
+            existing_versions = None
+
+    did_write = False
     insert_prefix = "INSERT IGNORE INTO" if IS_MYSQL else "INSERT INTO"
     for idx, fn in enumerate(json_files, 1):
         tpath = os.path.join(topics_dir, fn)
         if os.path.exists(tpath):
             with open(tpath, "r", encoding="utf-8") as f:
                 tdata = json.load(f)
+            tid = tdata["id"]
+
+            if existing_versions is not None:
+                if tid not in existing_versions:
+                    cur.execute(
+                        f"""
+                        {insert_prefix} topics (id, order_index, title, subtitle, status, content_json, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            tid,
+                            tdata.get("order_index", idx),
+                            tdata["title"],
+                            tdata.get("subtitle", ""),
+                            tdata.get("status", "published"),
+                            json.dumps(tdata, ensure_ascii=False),
+                            ts,
+                        ),
+                    )
+                    did_write = True
+                else:
+                    bundled_ver = tdata.get("bundled_version")
+                    if bundled_ver and existing_versions.get(tid) != str(bundled_ver):
+                        existing = cur.execute(
+                            "SELECT id, content_json FROM topics WHERE id = ?", (tid,)
+                        ).fetchone()
+                        try:
+                            old_data = json.loads(existing["content_json"]) if existing else {}
+                        except Exception:
+                            old_data = {}
+                        merged = dict(tdata)
+                        if old_data.get("youtube_videos") and not merged.get("youtube_videos"):
+                            merged["youtube_videos"] = old_data["youtube_videos"]
+                        if old_data.get("banner_image") and not merged.get("banner_image"):
+                            merged["banner_image"] = old_data["banner_image"]
+                        cur.execute(
+                            """
+                            UPDATE topics
+                            SET order_index = ?, title = ?, subtitle = ?, status = ?, content_json = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                merged.get("order_index", idx),
+                                merged["title"],
+                                merged.get("subtitle", ""),
+                                merged.get("status", "published"),
+                                json.dumps(merged, ensure_ascii=False),
+                                ts,
+                                merged["id"],
+                            ),
+                        )
+                        did_write = True
+                continue
+
             existing = cur.execute(
-                "SELECT id, content_json FROM topics WHERE id = ?", (tdata["id"],)
+                "SELECT id, content_json FROM topics WHERE id = ?", (tid,)
             ).fetchone()
             if not existing:
                 cur.execute(
@@ -1186,7 +1284,7 @@ def seed_initial_data(conn):
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        tdata["id"],
+                        tid,
                         tdata.get("order_index", idx),
                         tdata["title"],
                         tdata.get("subtitle", ""),
@@ -1195,6 +1293,7 @@ def seed_initial_data(conn):
                         ts,
                     ),
                 )
+                did_write = True
             else:
                 # Tự động đồng bộ dữ liệu SGK mới khi phiên bản bundled_version trong JSON tăng lên
                 # (vẫn giữ nguyên danh sách youtube_videos giáo viên đã nhúng trên máy chủ)
@@ -1226,8 +1325,10 @@ def seed_initial_data(conn):
                                 merged["id"],
                             ),
                         )
+                        did_write = True
 
-    conn.commit()
+    if did_write:
+        conn.commit()
     _ensure_admin_account(conn)
 
 

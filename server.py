@@ -5272,13 +5272,18 @@ def prewarm_caches():
 
 def main():
     init_db()
-    try:
-        prewarm_caches()
-    except Exception as exc:
-        sys.stderr.write(f"[prewarm_caches] Bỏ qua lỗi tạm thời khi nạp cache lúc khởi động: {exc}\n")
-        sys.stderr.flush()
     max_workers = int(os.environ.get("MAX_WORKERS", "24"))
     server = PooledHTTPServer(("0.0.0.0", PORT), Bio12Handler, max_workers=max_workers)
+
+    def _bg_prewarm():
+        try:
+            prewarm_caches()
+        except Exception as exc:
+            sys.stderr.write(f"[prewarm_caches] Bỏ qua lỗi tạm thời khi nạp cache lúc khởi động: {exc}\n")
+            sys.stderr.flush()
+
+    threading.Thread(target=_bg_prewarm, name="prewarm-caches", daemon=True).start()
+
     port_suffix = "" if PORT == 80 else f":{PORT}"
     base_display = "" if BASE_PATH == "/" else BASE_PATH
     print(f"============================================================")
