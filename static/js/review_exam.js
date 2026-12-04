@@ -12,17 +12,68 @@ import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js
 
 let _activeReviewTimer = null;
 let _proctorCleanupFn = null;
+let _examHeartbeatTimer = null;
+let _examBackupSaveTimer = null;
 
 export function stopControlledReviewTimer() {
   if (_activeReviewTimer) {
     clearInterval(_activeReviewTimer);
     _activeReviewTimer = null;
   }
+  if (_examHeartbeatTimer) {
+    clearInterval(_examHeartbeatTimer);
+    _examHeartbeatTimer = null;
+  }
+  if (_examBackupSaveTimer) {
+    clearInterval(_examBackupSaveTimer);
+    _examBackupSaveTimer = null;
+  }
   if (typeof _proctorCleanupFn === "function") {
     try {
       _proctorCleanupFn();
     } catch {}
     _proctorCleanupFn = null;
+  }
+}
+
+const LOCAL_DRAFT_PREFIX = "sh12_exam_draft:";
+
+function saveLocalExamDraft(sessionUid, answers) {
+  if (!sessionUid || !answers) return;
+  try {
+    localStorage.setItem(LOCAL_DRAFT_PREFIX + sessionUid, JSON.stringify({ ts: Date.now(), answers }));
+  } catch {}
+}
+
+function loadLocalExamDraft(sessionUid) {
+  if (!sessionUid) return null;
+  try {
+    const raw = localStorage.getItem(LOCAL_DRAFT_PREFIX + sessionUid);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.answers || null;
+  } catch {
+    return null;
+  }
+}
+
+function clearLocalExamDraft(sessionUid) {
+  if (!sessionUid) return;
+  try {
+    localStorage.removeItem(LOCAL_DRAFT_PREFIX + sessionUid);
+  } catch {}
+}
+
+function fmtNowClock() {
+  try {
+    return new Date().toLocaleTimeString("vi-VN", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return new Date().toLocaleTimeString();
   }
 }
 
@@ -66,6 +117,22 @@ const LEVEL_META = {
   nhan_biet: { label: "Nhận biết", cls: "pill-muted" },
   thong_hieu: { label: "Thông hiểu", cls: "pill-primary" },
   van_dung: { label: "Vận dụng", cls: "pill-amber" },
+  unclassified: { label: "Chuẩn đề thi", cls: "pill-muted" },
+};
+
+const SUBMIT_TYPE_VI = {
+  normal: "Đã nộp bài bình thường",
+  auto_timeout: "Hết giờ · Tự động thu bài",
+  auto_violation: "Tự động thu bài do vượt ngưỡng vi phạm",
+  teacher_forced: "Giáo viên cưỡng chế thu bài",
+};
+
+const SCORING_POLICY_VI = {
+  highest: "Điểm cao nhất",
+  latest: "Điểm lần cuối",
+  first: "Điểm lần đầu",
+  average: "Điểm trung bình các lượt hợp lệ",
+  manual: "Giáo viên chọn lượt chính thức",
 };
 
 const MODE_LABELS = {
@@ -250,8 +317,11 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     foreignActiveSession: null, // nếu học sinh đang có bài dở ở chủ đề khác
     remainingSeconds: 0,
     recentAttempts: [],
-    gradedExams: [], // danh sách Phòng Kiểm tra lấy điểm đang mở cho chủ đề này
+    gradedExams: [], // danh sách Phòng Kiểm tra lấy điểm được phân quyền cho học sinh
+    myGradedHistory: [], // lịch sử làm bài kiểm tra lấy điểm của chính học sinh
     pinDrafts: {}, // { [examId]: pinString }
+    saveStatus: "idle", // 'idle' | 'saving' | 'saved' | 'offline' | 'error'
+    lastSavedAt: "",
     proctorOverlay: null, // { title, message, needFullscreen }
     proctorState: {
       violationCount: 0,
@@ -261,6 +331,48 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       integrityStatus: "valid",
     },
   };
+
+  function updateSaveStatusDom() {
+    const el = container.querySelector("#rev-autosave-badge");
+    if (!el) return;
+    if (st.saveStatus === "saving") {
+      el.className = "rev-autosave-pill is-saving";
+      el.textContent = "⏳ Đang lưu...";
+    } else if (st.saveStatus === "saved") {
+      el.className = "rev-autosave-pill is-saved";
+      el.textContent = `✓ Đã lưu lúc ${st.lastSavedAt || fmtNowClock()}`;
+    } else if (st.saveStatus === "offline") {
+      el.className = "rev-autosave-pill is-offline";
+      el.textContent = "⚠️ Mất mạng — Đã lưu tạm trên máy";
+    } else if (st.saveStatus === "error") {
+      el.className = "rev-autosave-pill is-offline";
+      el.textContent = "⚠️ Chưa đồng bộ — Đang thử lưu lại...";
+    } else {
+      el.className = "rev-autosave-pill";
+      el.textContent = "💾 Tự động lưu đang bật";
+    }
+  }
+
+  function handleExternalForceSubmit(serverSession, message = "") {
+    if (!serverSession) return;
+    stopControlledReviewTimer();
+    exitExamFullscreenSafe();
+    clearLocalExamDraft(serverSession.session_uid);
+    st.session = serverSession;
+    st.proctorOverlay = null;
+    syncProctorStateFromSession(serverSession);
+    clientCache.invalidateAttempts(topic.id);
+    clientCache.invalidateTeacherData();
+    const msg =
+      message ||
+      serverSession.forced_submit_reason ||
+      (serverSession.submit_type === "teacher_forced"
+        ? "Giáo viên đã thực hiện cưỡng chế thu bài cho phòng thi này. Toàn bộ câu trả lời đã được lưu và chấm điểm!"
+        : "Bài làm đã được hệ thống tự động thu bài và khóa kết quả.");
+    showToast(`⛔ ${msg}`, "error");
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   let saveTimer = null;
   let _awayStartMs = null;
@@ -347,16 +459,21 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
 
         if (showWarningOverlay) {
           const pol = sess.proctor_policy || {};
+          const limitAct = pol.proctor_rules?.limit_action || (pol.auto_submit_on_limit ? "auto_submit" : "flag");
+          const policyNote =
+            limitAct === "auto_submit"
+              ? "Quy định phòng thi: Khi vượt ngưỡng cho phép, hệ thống sẽ TỰ ĐỘNG THU BÀI ngay lập tức!"
+              : limitAct === "flag"
+              ? "Quy định phòng thi: Vượt ngưỡng sẽ bị gắn cờ nghi vấn và gửi cảnh báo trực tiếp tới Giáo viên."
+              : "Quy định phòng thi: Hệ thống ghi nhận lịch sử cảnh báo để Giáo viên theo dõi.";
           st.proctorOverlay = {
-            title: "⚠️ CẢNH BÁO RỜI KHỎI MÀN HÌNH KIỂM TRA",
-            message: `${detail || "Hệ thống phát hiện bạn vừa rời khỏi màn hình làm bài."} Vi phạm hiện tại: ${st.proctorState.violationCount}/${st.proctorState.maxViolations} lần · Tổng thời gian vắng mặt: ${st.proctorState.totalAwaySeconds}s/${st.proctorState.maxAwaySeconds}s.${
-              pol.auto_submit_on_limit ? " Nếu vượt ngưỡng cho phép, hệ thống sẽ TỰ ĐỘNG THU BÀI ngay lập tức!" : ""
-            }`,
+            title: "⚠️ CẢNH BÁO GIÁM SÁT PHÒNG KIỂM TRA",
+            message: `${detail || "Hệ thống phát hiện bạn vừa rời khỏi màn hình làm bài."} Số lần cảnh báo: ${st.proctorState.violationCount}/${st.proctorState.maxViolations} lần · Tổng thời gian rời trang: ${st.proctorState.totalAwaySeconds}s/${st.proctorState.maxAwaySeconds}s. ${policyNote}`,
             needFullscreen: Boolean(pol.require_fullscreen && !isMobileOrTouchDevice() && document.fullscreenEnabled),
           };
           render();
-        } else if (detail) {
-          showToast(`⚠️ ${detail} (${st.proctorState.violationCount}/${st.proctorState.maxViolations} vi phạm)`, "error");
+        } else if (detail && !res.is_technical) {
+          showToast(`⚠️ ${detail} (${st.proctorState.violationCount}/${st.proctorState.maxViolations} cảnh báo)`, "error");
         }
       }
     } catch {
@@ -374,6 +491,29 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     }
     syncProctorStateFromSession(sess);
     const pol = sess.proctor_policy || {};
+    const rules = pol.proctor_rules || {};
+    const trackTab = rules.track_tab_switch !== false;
+    const trackBlur = rules.track_window_blur !== false;
+    const trackPageLeave = rules.track_page_leave !== false;
+    const trackReload = rules.track_abnormal_reload !== false;
+    const trackDisconnect = rules.track_disconnect !== false;
+    const trackSplit = rules.track_split_screen !== false;
+    const trackCopy = rules.track_copy !== false;
+    const trackDevtools = rules.track_devtools !== false;
+
+    // Ghi nhận nếu học sinh vừa tải lại trang (F5) trong lúc làm bài (sự kiện kỹ thuật, không tự kết luận gian lận)
+    try {
+      const reloadKey = `sh12_exam_seen:${sess.session_uid}`;
+      if (trackReload && sessionStorage.getItem(reloadKey) === "1") {
+        reportProctorViolation(
+          "abnormal_reload",
+          0,
+          "Phát hiện tải lại trang (F5) và khôi phục lại phiên làm bài đang diễn ra",
+          false
+        );
+      }
+      sessionStorage.setItem(reloadKey, "1");
+    } catch {}
 
     // Thông báo cho app.js khoá chuyển tab sang Lý thuyết / Hệ thống kiến thức / Chủ đề khác
     opts.onGradedLockChange?.({
@@ -396,6 +536,8 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       const evType = _awayPendingType || fallbackType;
       _awayStartMs = null;
       _awayPendingType = "";
+      if (evType === "tab_hidden" && !trackTab) return;
+      if (evType === "window_blur" && !trackBlur) return;
       const desc =
         evType === "window_blur"
           ? `Rời sang trình duyệt / ứng dụng khác trong ${elapsedSec} giây`
@@ -404,7 +546,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     };
 
     const onVisibilityChange = () => {
-      if (!st.session || st.session.status !== "in_progress") return;
+      if (!st.session || st.session.status !== "in_progress" || !trackTab) return;
       if (document.hidden) {
         if (!_awayStartMs) _awayStartMs = Date.now();
         _awayPendingType = "tab_hidden";
@@ -415,7 +557,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
 
     let blurTimer = null;
     const onWindowBlur = () => {
-      if (!st.session || st.session.status !== "in_progress") return;
+      if (!st.session || st.session.status !== "in_progress" || !trackBlur) return;
       if (blurTimer) clearTimeout(blurTimer);
       blurTimer = setTimeout(() => {
         if (!st.session || st.session.status !== "in_progress") return;
@@ -450,7 +592,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     };
 
     const onResize = () => {
-      if (!st.session || st.session.status !== "in_progress") return;
+      if (!st.session || st.session.status !== "in_progress" || !trackSplit) return;
       if (isMobileOrTouchDevice()) return;
       const availW = window.screen?.availWidth || 0;
       const curW = window.innerWidth || 0;
@@ -472,10 +614,10 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       if (!st.session || st.session.status !== "in_progress") return;
       const k = String(e.key || "").toLowerCase();
       const isDevKey =
-        k === "f12" ||
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === "i" || k === "j" || k === "c"));
-      const isCopyKey = (e.ctrlKey || e.metaKey) && (k === "c" || k === "x" || k === "p");
-      if (isDevKey || isCopyKey || k === "printscreen") {
+        trackDevtools &&
+        (k === "f12" || ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === "i" || k === "j" || k === "c")));
+      const isCopyKey = trackCopy && (((e.ctrlKey || e.metaKey) && (k === "c" || k === "x" || k === "p")) || k === "printscreen");
+      if (isDevKey || isCopyKey) {
         e.preventDefault();
         const nowMs = Date.now();
         if (nowMs - _lastCopyWarnMs > 5000) {
@@ -490,7 +632,41 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       }
     };
 
-    // Ticker kiểm tra nếu học sinh rời màn hình quá lâu mà chưa quay lại -> thu bài ngay lập tức
+    const onOffline = () => {
+      if (!st.session || st.session.status !== "in_progress") return;
+      st.saveStatus = "offline";
+      updateSaveStatusDom();
+      saveLocalExamDraft(st.session.session_uid, st.session.answers);
+      showToast("⚠️ Mất kết nối Internet! Câu trả lời đang được lưu tạm trên máy và sẽ tự đồng bộ khi có mạng lại.", "error");
+    };
+
+    const onOnline = () => {
+      if (!st.session || st.session.status !== "in_progress") return;
+      showToast("✓ Đã khôi phục kết nối Internet! Đang đồng bộ câu trả lời lên máy chủ...", "success");
+      scheduleSaveAnswers(true);
+      if (trackDisconnect) {
+        reportProctorViolation("reconnect", 0, "Đã kết nối lại mạng sau khi mất kết nối tạm thời", false);
+      }
+    };
+
+    const onBeforeUnload = (e) => {
+      if (!st.session || st.session.status !== "in_progress") return;
+      saveLocalExamDraft(st.session.session_uid, st.session.answers);
+      if (trackPageLeave) {
+        try {
+          const tk = localStorage.getItem("sinhhoc12_auth_token") || "";
+          const blob = new Blob(
+            [JSON.stringify({ token: tk, event_type: "page_leave", away_seconds: 0, detail: "Đóng tab / rời khỏi trang khi đang làm bài" })],
+            { type: "application/json" }
+          );
+          navigator.sendBeacon(withBase(`/api/review/sessions/${encodeURIComponent(st.session.session_uid)}/proctor-event`), blob);
+        } catch {}
+      }
+      e.preventDefault();
+      e.returnValue = "";
+    };
+
+    // Ticker kiểm tra nếu học sinh rời màn hình quá lâu mà chưa quay lại
     const awayTicker = setInterval(() => {
       if (!st.session || st.session.status !== "in_progress" || !_awayStartMs) return;
       const liveAway = Math.floor((Date.now() - _awayStartMs) / 1000);
@@ -527,6 +703,9 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     document.addEventListener("fullscreenchange", onFullscreenChange);
     window.addEventListener("resize", onResize);
     window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("beforeunload", onBeforeUnload);
 
     _proctorCleanupFn = () => {
       if (blurTimer) clearTimeout(blurTimer);
@@ -537,6 +716,9 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       document.removeEventListener("fullscreenchange", onFullscreenChange);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("beforeunload", onBeforeUnload);
       if (bc) {
         try {
           bc.close();
@@ -554,12 +736,43 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       true_false: { ...(st.session.answers.true_false || {}) },
       short_answer: { ...(st.session.answers.short_answer || {}) },
     };
-    const run = () => {
-      api.saveReviewSessionAnswers(uid, ansCopy).catch(() => {});
+    saveLocalExamDraft(uid, ansCopy);
+    st.saveStatus = navigator.onLine === false ? "offline" : "saving";
+    updateSaveStatusDom();
+
+    const run = async () => {
+      if (!st.session || st.session.status !== "in_progress" || st.session.session_uid !== uid) return;
+      if (navigator.onLine === false) {
+        st.saveStatus = "offline";
+        updateSaveStatusDom();
+        return;
+      }
+      try {
+        const res = await api.saveReviewSessionAnswers(uid, ansCopy);
+        st.saveStatus = "saved";
+        st.lastSavedAt = fmtNowClock();
+        if (typeof res?.remaining_seconds === "number") {
+          st.remainingSeconds = Math.max(0, res.remaining_seconds);
+        }
+        updateSaveStatusDom();
+      } catch (err) {
+        if (err?.status === 409 && err?.data?.session) {
+          handleExternalForceSubmit(err.data.session, err.message);
+          return;
+        }
+        if (err?.status === 423 && err?.data?.device_conflict) {
+          showToast(`⛔ ${err.message}`, "error");
+          st.saveStatus = "error";
+          updateSaveStatusDom();
+          return;
+        }
+        st.saveStatus = navigator.onLine === false ? "offline" : "error";
+        updateSaveStatusDom();
+      }
     };
     if (saveTimer) clearTimeout(saveTimer);
     if (immediate) run();
-    else saveTimer = setTimeout(run, 650);
+    else saveTimer = setTimeout(run, 550);
   }
 
   function startCountdown() {
@@ -588,6 +801,37 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
         handleSubmit(true);
       }
     }, 1000);
+
+    // Cơ chế lưu dự phòng định kỳ mỗi 20 giây (không chờ bấm Nộp bài)
+    _examBackupSaveTimer = setInterval(() => {
+      if (!st.session || st.session.status !== "in_progress") return;
+      scheduleSaveAnswers(true);
+    }, 20000);
+
+    // Đồng bộ nhịp tim máy chủ 5 giây (đồng bộ giờ gia hạn + nhận lệnh GV cưỡng chế thu bài tức thì)
+    if (st.session.exam_mode === "graded") {
+      _examHeartbeatTimer = setInterval(async () => {
+        if (!st.session || st.session.status !== "in_progress") return;
+        if (navigator.onLine === false) return;
+        const uid = st.session.session_uid;
+        try {
+          const hb = await api.saveReviewSessionAnswers(uid, null, { heartbeat_only: true });
+          if (typeof hb?.remaining_seconds === "number") {
+            const diff = hb.remaining_seconds - st.remainingSeconds;
+            if (diff > 8) {
+              showToast(`⏱ Giáo viên vừa gia hạn thêm thời gian làm bài!`, "success");
+            }
+            st.remainingSeconds = Math.max(0, hb.remaining_seconds);
+          }
+        } catch (err) {
+          if (err?.status === 409 && err?.data?.session) {
+            handleExternalForceSubmit(err.data.session, err.message);
+          } else if (err?.status === 423 && err?.data?.device_conflict) {
+            showToast(`⛔ ${err.message}`, "error");
+          }
+        }
+      }, 5000);
+    }
   }
 
   function computeAnsweredState() {
@@ -656,25 +900,40 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     st.loading = true;
     render();
     try {
-      const [activeRes, attemptsRes, gradedRes] = await Promise.all([
+      const [activeRes, attemptsRes, gradedRes, gradedHistRes] = await Promise.all([
         api.getActiveReviewSession().catch(() => ({ session: null })),
         api.myQuizAttempts(topic.id).catch(() => ({ attempts: [] })),
-        api.getGradedExams(topic.id, true).catch(() => ({ exams: [] })),
+        api.getGradedExams(topic.id, true, true).catch(() => ({ exams: [] })),
+        user?.role === "student" ? api.getMyGradedHistory().catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
       ]);
       st.recentAttempts = attemptsRes.attempts || [];
       st.gradedExams = gradedRes.exams || [];
+      st.myGradedHistory = gradedHistRes?.items || [];
       const activeSess = activeRes?.session || null;
       if (activeSess) {
-        if (activeSess.topic_id === topic.id) {
+        // Phiên Phòng Kiểm tra lấy điểm (có thể đa chủ đề / Thi thử TN) luôn khôi phục trực tiếp ngay tại đây!
+        if (activeSess.topic_id === topic.id || activeSess.exam_mode === "graded") {
+          // Ghép bản nháp lưu tạm trên máy (nếu vừa rớt mạng) lên server
+          const localDraft = loadLocalExamDraft(activeSess.session_uid);
+          if (localDraft && activeSess.status === "in_progress") {
+            activeSess.answers = {
+              mcq: { ...(activeSess.answers?.mcq || {}), ...(localDraft.mcq || {}) },
+              true_false: { ...(activeSess.answers?.true_false || {}), ...(localDraft.true_false || {}) },
+              short_answer: { ...(activeSess.answers?.short_answer || {}), ...(localDraft.short_answer || {}) },
+            };
+          }
           st.session = activeSess;
           st.selectedMode = activeSess.quiz_type || "mcq";
+          st.saveStatus = "saved";
+          st.lastSavedAt = fmtNowClock();
           syncProctorStateFromSession(activeSess);
           if (activeSess.status === "in_progress") {
             startCountdown();
             startProctoringWatchdog();
+            if (localDraft) scheduleSaveAnswers(true);
             showToast(
               activeSess.exam_mode === "graded"
-                ? "🛡 Đã khôi phục phiên Kiểm tra lấy điểm đang mở của bạn!"
+                ? `🛡 Đã khôi phục Lượt ${activeSess.attempt_number || 1} — Phòng Kiểm tra lấy điểm (giữ nguyên đáp án & đồng hồ máy chủ)!`
                 : "Đã khôi phục lượt làm bài ôn tập đang dang dở của bạn!",
               "info"
             );
@@ -695,8 +954,9 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       showToast("Bạn cần nộp bài hiện tại trước khi bắt đầu bài kiểm tra mới!", "error");
       return;
     }
+    const isResuming = examObj.my_session_status === "in_progress";
     const pinVal = String(st.pinDrafts[examObj.id] || "").trim();
-    if (examObj.has_pin && !pinVal) {
+    if (examObj.has_pin && !isResuming && !pinVal) {
       showToast("Vui lòng nhập Mã phòng kiểm tra (PIN 6 số) do Giáo viên cung cấp.", "error");
       const inp = container.querySelector(`[data-graded-pin="${examObj.id}"]`);
       if (inp) inp.focus();
@@ -781,8 +1041,9 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
 
   async function handleSubmit(autoTimeout = false) {
     if (!st.session || st.session.status !== "in_progress" || st.submitting) return;
+    const isGraded = st.session.exam_mode === "graded";
     const info = computeAnsweredState();
-    if (!autoTimeout && info.missingIds.length > 0) {
+    if (!autoTimeout && !isGraded && info.missingIds.length > 0) {
       showToast(
         `Bạn còn ${info.missingIds.length} câu hỏi chưa trả lời. Vui lòng hoàn thành đủ 100% câu hỏi bắt buộc trước khi nộp bài!`,
         "error"
@@ -797,8 +1058,12 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     }
 
     if (!autoTimeout) {
+      const warnMissing =
+        info.missingIds.length > 0
+          ? `\n⚠️ Lưu ý: Em vẫn còn ${info.missingIds.length} câu hỏi bỏ trống!`
+          : "";
       const ok = window.confirm(
-        `Xác nhận nộp bài ôn tập (${info.answered}/${info.total} câu đã trả lời)?\nSau khi nộp bài, câu trả lời sẽ bị khóa và hệ thống sẽ chấm điểm & xét danh hiệu ngay lập tức.`
+        `Xác nhận nộp bài (${info.answered}/${info.total} câu đã trả lời)?${warnMissing}\nSau khi nộp bài, câu trả lời sẽ bị khóa và không thể chỉnh sửa.`
       );
       if (!ok) return;
     }
@@ -812,23 +1077,26 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
         answers: st.session.answers,
         auto_timeout: autoTimeout,
       });
+      clearLocalExamDraft(st.session.session_uid);
       st.session = res.session;
       syncProctorStateFromSession(res.session);
       clientCache.invalidateAttempts(topic.id);
       clientCache.invalidateTeacherData();
-      const [attRes, gradedRes] = await Promise.all([
+      const [attRes, gradedRes, gradedHistRes] = await Promise.all([
         api.myQuizAttempts(topic.id).catch(() => ({ attempts: st.recentAttempts })),
-        api.getGradedExams(topic.id, true).catch(() => ({ exams: st.gradedExams })),
+        api.getGradedExams(topic.id, true, true).catch(() => ({ exams: st.gradedExams })),
+        user?.role === "student" ? api.getMyGradedHistory().catch(() => ({ items: st.myGradedHistory })) : Promise.resolve({ items: [] }),
       ]);
       st.recentAttempts = attRes.attempts || st.recentAttempts;
       st.gradedExams = gradedRes.exams || st.gradedExams;
+      st.myGradedHistory = gradedHistRes?.items || st.myGradedHistory;
 
       const r = st.session?.result;
       if (st.session?.score_hidden) {
         showToast("Đã nộp bài kiểm tra lấy điểm thành công! Điểm & đáp án sẽ hiển thị khi Giáo viên công bố.", "success");
       } else if (r) {
         showToast(
-          `Đã nộp bài: ${fmtVNScore(r.score)}/10 điểm (Đúng ${r.correct_count}/${r.total_units} — ${r.accuracy_pct}%)`,
+          `Đã nộp bài: ${fmtVNScore(r.score)}/${fmtVNScore(r.max_score || 10)} điểm (Đúng ${r.correct_count}/${r.total_units} — ${r.accuracy_pct}%)`,
           "success"
         );
       }
@@ -928,8 +1196,41 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
 
   function renderHistoryTable() {
     return `
+      ${
+        st.myGradedHistory.length
+          ? `
+        <div class="card" style="margin-top:18px;border:1px solid #bfdbfe;">
+          <h3 class="card-title" style="margin-bottom:10px;color:#1e3a8a;">🛡 Lịch sử bài Kiểm tra lấy điểm của em (${st.myGradedHistory.length} lượt)</h3>
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Phòng kiểm tra</th><th>Lượt &amp; Mã đề</th><th>Điểm</th><th>Trạng thái nộp</th><th>Nộp lúc</th><th>Xem lại</th></tr>
+              </thead>
+              <tbody>
+                ${st.myGradedHistory
+                  .slice(0, 15)
+                  .map(
+                    (h) => `
+                  <tr>
+                    <td><strong>${escapeHtml(h.exam_title)}</strong><br/><small style="color:var(--text-muted);">${escapeHtml(h.exam_uid)}</small></td>
+                    <td>Lượt <strong>${h.attempt_number}</strong> · Mã <code>${escapeHtml(h.exam_code || "0000")}</code></td>
+                    <td>${h.publish_mode === "hidden" ? `<span class="pill pill-muted">🔒 Chờ công bố</span>` : h.score !== null && h.score !== undefined ? `<span class="pill pill-primary">${fmtVNScore(h.score)} / ${fmtVNScore(h.max_score)}</span>` : "Đang làm"}</td>
+                    <td><small>${escapeHtml(h.submit_type_label || h.status)}</small></td>
+                    <td>${h.submitted_at ? formatDateTimeVN(h.submitted_at) : "—"}</td>
+                    <td><button type="button" class="btn btn-secondary btn-sm" data-open-submitted-graded="${escapeHtml(h.session_uid)}">Xem</button></td>
+                  </tr>
+                `
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `
+          : ""
+      }
       <div class="card" style="margin-top:18px;">
-        <h3 class="card-title" style="margin-bottom:10px;">Lịch sử các lượt làm bài đã nộp (${st.recentAttempts.length})</h3>
+        <h3 class="card-title" style="margin-bottom:10px;">Lịch sử các lượt làm bài ôn tập đã nộp (${st.recentAttempts.length})</h3>
         ${
           st.recentAttempts.length
             ? `
@@ -985,54 +1286,82 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
         <div class="card rev-graded-banner-wrap" style="margin-bottom:16px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
             <div>
-              <span class="pill pill-red" style="font-weight:800;">🛡 PHÒNG KIỂM TRA LẤY ĐIỂM ĐANG MỞ (${st.gradedExams.length})</span>
-              <h2 style="margin:6px 0 2px;font-size:1.1rem;color:#7f1d1d;">Chế độ Kiểm tra lấy điểm — Chống gian lận 4 tầng</h2>
-              <p style="margin:0;font-size:0.82rem;color:#7f1d1d;">Giám sát rời tab/ứng dụng &amp; toàn màn hình · Khóa 1 thiết bị &amp; Lý thuyết · Ẩn đáp án chờ công bố · Watermark SBD.</p>
+              <span class="pill pill-red" style="font-weight:800;">🛡 PHÒNG KIỂM TRA LẤY ĐIỂM (${st.gradedExams.length})</span>
+              <h2 style="margin:6px 0 2px;font-size:1.1rem;color:#7f1d1d;">Phòng Kiểm tra Trực tuyến — Được phân quyền cho lớp em</h2>
+              <p style="margin:0;font-size:0.82rem;color:#7f1d1d;">Tự động lưu từng câu trả lời · Đồng bộ đồng hồ máy chủ · Phục hồi ngay khi mất mạng · Giám sát quy chế phòng thi.</p>
             </div>
           </div>
           <div style="display:flex;flex-direction:column;gap:10px;">
             ${st.gradedExams
               .map((ex) => {
-                const alreadyDone = ex.my_session_status === "submitted" && ex.my_session_uid;
-                const isOpen = ex.window_state === "open";
+                const isOpen = ex.effective_status === "open" || ex.effective_status === "in_progress" || ex.window_state === "open";
+                const myAtts = ex.my_attempts || [];
+                const canStart = user?.role !== "student" ? isOpen : Boolean(ex.my_can_start);
+                const isResuming = ex.my_session_status === "in_progress";
                 const pinVal = st.pinDrafts[ex.id] || "";
+                const stObj = ex.structure || {};
+                const totQ = stObj.total_questions || (Number(stObj.mcq?.count || 0) + Number(stObj.true_false?.count || 0) + Number(stObj.short_answer?.count || 0));
+                const pubLabel =
+                  ex.publish_mode === "hidden"
+                    ? "🔒 Chờ công bố điểm"
+                    : ex.publish_mode === "score_only"
+                    ? "📊 Công bố điểm"
+                    : ex.publish_mode === "score_and_answers"
+                    ? "✓ Công bố điểm & đáp án"
+                    : "🔓 Công bố đầy đủ";
                 return `
                   <div class="rev-graded-exam-card">
                     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
-                      <div style="flex:1;min-width:240px;">
+                      <div style="flex:1;min-width:250px;">
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+                          <code style="font-size:0.74rem;padding:1px 6px;border-radius:4px;background:#fef2f2;color:#991b1b;font-weight:800;">${escapeHtml(ex.exam_uid || "")}</code>
                           <strong style="font-size:0.98rem;color:#0f172a;">${escapeHtml(ex.title)}</strong>
-                          <span class="pill pill-primary">${escapeHtml(MODE_LABELS[ex.quiz_type] || ex.quiz_type)}</span>
-                          <span class="pill pill-muted">⏱ ${ex.duration_minutes} phút</span>
+                          <span class="pill pill-primary">${totQ} câu · ${stObj.total_points || 10}đ</span>
+                          <span class="pill pill-muted">⏱ ${ex.duration_minutes}${ex.extra_minutes ? `+${ex.extra_minutes}` : ""} phút</span>
+                          <span class="pill pill-amber">Lượt: ${ex.my_attempts_used || 0}/${ex.my_attempts_limit || ex.max_attempts || 1}</span>
                         </div>
-                        <div style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:8px;">
-                          Phạm vi: <strong>${escapeHtml(ex.lesson_label)}</strong>${ex.closes_at ? ` · Đóng phòng lúc: <strong>${formatDateTimeVN(ex.closes_at)}</strong>` : ""}
+                        ${ex.description ? `<div style="font-size:0.8rem;color:#334155;margin-bottom:6px;">${escapeHtml(ex.description)}</div>` : ""}
+                        <div style="font-size:0.79rem;color:var(--text-secondary);margin-bottom:8px;">
+                          Nguồn: <strong>${escapeHtml(ex.topic_title || ex.lesson_label)}</strong>
+                          ${ex.opens_at ? ` · Mở: <strong>${formatDateTimeVN(ex.opens_at)}</strong>` : ""}
+                          ${ex.closes_at ? ` · Đóng: <strong>${formatDateTimeVN(ex.closes_at)}</strong>` : ""}
+                          ${ex.my_official_score !== null && ex.my_official_score !== undefined ? ` · <strong style="color:#0f766e;">Điểm chính thức: ${fmtVNScore(ex.my_official_score)}đ</strong>` : ""}
                         </div>
                         <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:0.74rem;">
-                          ${ex.require_fullscreen ? `<span class="rev-anti-tag">⛶ Bắt buộc Toàn màn hình</span>` : ""}
-                          <span class="rev-anti-tag">🛡 Tối đa ${ex.max_violations} vi phạm / ${ex.max_away_seconds}s rời trang${ex.auto_submit_on_limit ? " → Tự thu bài" : ""}</span>
-                          ${ex.lock_single_device ? `<span class="rev-anti-tag">📱 Khóa 1 thiết bị</span>` : ""}
+                          ${ex.require_fullscreen ? `<span class="rev-anti-tag">⛶ Toàn màn hình</span>` : ""}
+                          <span class="rev-anti-tag">🛡 Cảnh báo tối đa ${ex.max_violations} lần / ${ex.max_away_seconds}s</span>
+                          ${ex.lock_single_device ? `<span class="rev-anti-tag">📱 1 thiết bị</span>` : ""}
                           ${ex.lock_study_content ? `<span class="rev-anti-tag">📚 Khóa Lý thuyết khi thi</span>` : ""}
-                          ${ex.hide_answers_until_released ? `<span class="rev-anti-tag">${ex.answers_released ? "🔓 Đã công bố đáp án" : "🔒 Chấm kín (ẩn đáp án)"}</span>` : ""}
-                          ${ex.enable_watermark ? `<span class="rev-anti-tag">🏷 Watermark SBD</span>` : ""}
+                          <span class="rev-anti-tag">${pubLabel}</span>
                         </div>
+                        ${
+                          myAtts.length
+                            ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center;">
+                                 <span style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">Các lượt đã nộp:</span>
+                                 ${myAtts
+                                   .map(
+                                     (a) =>
+                                       `<button type="button" class="btn btn-secondary btn-sm" style="padding:2px 8px;font-size:0.74rem;${a.is_official ? "border-color:#0f766e;background:#f0fdfa;" : ""}" data-open-submitted-graded="${escapeHtml(a.session_uid)}">Lượt ${a.attempt_number}${a.score !== null && a.score !== undefined ? `: ${fmtVNScore(a.score)}đ` : " (Chờ công bố)"}${a.is_official ? " ★" : ""}</button>`
+                                   )
+                                   .join("")}
+                               </div>`
+                            : ""
+                        }
                       </div>
                       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                         ${
-                          alreadyDone
-                            ? `<button type="button" class="btn btn-secondary btn-sm" data-open-submitted-graded="${escapeHtml(ex.my_session_uid)}">✓ Đã nộp bài — Xem kết quả</button>`
-                            : isOpen
+                          canStart
                             ? `
                               ${
-                                ex.has_pin
-                                  ? `<input type="text" class="form-control form-control-sm" data-graded-pin="${ex.id}" maxlength="10" placeholder="Nhập mã PIN 6 số..." value="${escapeHtml(pinVal)}" style="width:155px;font-weight:700;letter-spacing:0.12em;text-align:center;" />`
+                                ex.has_pin && !isResuming
+                                  ? `<input type="text" class="form-control form-control-sm" data-graded-pin="${ex.id}" maxlength="10" placeholder="Nhập mã PIN..." value="${escapeHtml(pinVal)}" style="width:140px;font-weight:700;letter-spacing:0.12em;text-align:center;" />`
                                   : ""
                               }
                               <button type="button" class="btn btn-primary btn-sm" data-start-graded-exam="${ex.id}" ${st.starting || st.foreignActiveSession ? "disabled" : ""}>
-                                ${st.starting ? "Đang vào phòng..." : "🛡 BẮT ĐẦU KIỂM TRA"}
+                                ${st.starting ? "Đang vào phòng..." : isResuming ? "▶ TIẾP TỤC LÀM BÀI" : myAtts.length ? `↻ LÀM LƯỢT ${myAtts.length + 1}` : "🛡 BẮT ĐẦU KIỂM TRA"}
                               </button>
                             `
-                            : `<span class="pill pill-amber">${ex.window_state === "upcoming" ? "Chưa đến giờ mở" : "Đã hết giờ vào phòng"}</span>`
+                            : `<span class="pill pill-amber">${escapeHtml(ex.my_block_reason || (ex.effective_status === "scheduled" ? "Chưa đến giờ mở" : "Đã hết lượt / Đã đóng"))}</span>`
                         }
                       </div>
                     </div>
@@ -1163,8 +1492,11 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     const isGraded = sess.exam_mode === "graded";
     const pol = sess.proctor_policy || {};
     const answersHidden = Boolean(sess.answers_hidden);
+    const explanationsHidden = Boolean(sess.explanations_hidden);
     const scoreHidden = Boolean(sess.score_hidden);
     const showKeyFeedback = isSubmitted && !answersHidden;
+    const showExplainFeedback = isSubmitted && !answersHidden && !explanationsHidden;
+    const myExSum = sess.my_exam_summary || null;
     const qs = sess.questions || { mcq: [], true_false: [], short_answer: [] };
     const ans = sess.answers || { mcq: {}, true_false: {}, short_answer: {} };
     const info = computeAnsweredState();
@@ -1177,6 +1509,16 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       isGraded && pol.enable_watermark && !isSubmitted
         ? buildWatermarkDataUri(`${user?.username || "HS"} · ${user?.full_name || ""}`)
         : "";
+    const saveBadgeText =
+      st.saveStatus === "saving"
+        ? "⏳ Đang lưu..."
+        : st.saveStatus === "saved"
+        ? `✓ Đã lưu lúc ${st.lastSavedAt || fmtNowClock()}`
+        : st.saveStatus === "offline"
+        ? "⚠️ Mất mạng — Đã lưu tạm"
+        : st.saveStatus === "error"
+        ? "⚠️ Đang thử lưu lại..."
+        : "💾 Tự động lưu";
 
     return `
       <!-- THANH ĐỒNG HỒ & ĐIỀU KHIỂN DÍNH -->
@@ -1194,13 +1536,18 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
             <div class="mock-prog-track" style="margin-top:4px;"><div class="mock-prog-fill" id="rev-answered-fill" style="width:${pct}%;"></div></div>
           </div>
           <div class="mock-clock-item">
-            <span class="mock-clock-lbl">${isGraded ? "PHÒNG KIỂM TRA" : "PHẠM VI"}</span>
+            <span class="mock-clock-lbl">${isGraded ? `LƯỢT ${sess.attempt_number || 1}${sess.exam_code ? ` · MÃ ĐỀ ${escapeHtml(sess.exam_code)}` : ""}` : "PHẠM VI"}</span>
             <span style="font-size:0.8rem;font-weight:700;color:var(--text);">${escapeHtml(isGraded && pol.exam_title ? pol.exam_title : sess.lesson_label)}</span>
             <span class="mock-clock-sub">${escapeHtml(MODE_LABELS[sess.quiz_type] || sess.quiz_type)}</span>
           </div>
         </div>
 
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          ${
+            !isSubmitted
+              ? `<span id="rev-autosave-badge" class="rev-autosave-pill ${st.saveStatus === "saved" ? "is-saved" : st.saveStatus === "saving" ? "is-saving" : st.saveStatus === "offline" || st.saveStatus === "error" ? "is-offline" : ""}">${saveBadgeText}</span>`
+              : ""
+          }
           ${
             isGraded && !isSubmitted
               ? `<span id="rev-proctor-live-pill" class="rev-proctor-pill ${pDanger ? "is-danger" : pWarn ? "is-warn" : "is-ok"}">
@@ -1247,20 +1594,21 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
           ${
             sess.forced_submit_reason || res.forced_submit_reason
               ? `<div style="padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:0.84rem;margin-bottom:12px;">
-                   <strong>⛔ Tự động thu bài do quy chế chống gian lận:</strong> ${escapeHtml(sess.forced_submit_reason || res.forced_submit_reason)}
+                   <strong>⛔ ${sess.submit_type === "teacher_forced" ? "Giáo viên đã cưỡng chế thu bài:" : "Tự động thu bài do quy chế chống gian lận:"}</strong> ${escapeHtml(sess.forced_submit_reason || res.forced_submit_reason)}
                  </div>`
               : ""
           }
           <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:14px;">
             <div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-                <span class="pill ${sess.forced_submit_reason ? "pill-red" : "pill-green"}">
-                  ${sess.forced_submit_reason ? "Đã tự động thu bài (vi phạm)" : res.auto_timeout ? "Hết giờ · Tự động nộp bài" : isGraded ? "🛡 Đã nộp bài Kiểm tra lấy điểm" : "Đã nộp bài & Khóa kết quả"}
+                <span class="pill ${sess.submit_type === "auto_violation" || sess.submit_type === "teacher_forced" ? "pill-red" : "pill-green"}">
+                  ${escapeHtml(SUBMIT_TYPE_VI[sess.submit_type] || (res.auto_timeout ? "Hết giờ · Tự động nộp bài" : isGraded ? "🛡 Đã nộp bài Kiểm tra lấy điểm" : "Đã nộp bài & Khóa kết quả"))}
                 </span>
+                ${isGraded ? `<span class="pill pill-primary">Lượt ${sess.attempt_number || 1}${sess.exam_code ? ` · Mã đề ${escapeHtml(sess.exam_code)}` : ""}</span>` : ""}
                 ${
                   !scoreHidden && res.awarded_badge
                     ? renderBadgePillHtml(res.awarded_badge.code)
-                    : !scoreHidden
+                    : !scoreHidden && !isGraded
                     ? `<span class="hb-badge-pill tier-none">Cần ≥ 5,0đ để đạt danh hiệu</span>`
                     : ""
                 }
@@ -1268,18 +1616,27 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
               ${
                 scoreHidden
                   ? `<h2 style="margin:0 0 4px;font-size:1.25rem;color:#0f4c46;">🔒 Bài làm đã được ghi nhận thành công</h2>
-                     <p style="margin:0;font-size:0.85rem;color:var(--text-secondary);">Điểm số và đáp án chi tiết đang được Giáo viên tạm ẩn cho đến khi công bố chung cho cả lớp · Thời gian làm: <strong>${formatDuration(res.duration_seconds)}</strong></p>`
-                  : `<h2 style="margin:0 0 4px;font-size:1.35rem;">Kết quả: <span style="color:var(--primary);">${fmtVNScore(res.score)} / 10 điểm</span></h2>
+                     <p style="margin:0;font-size:0.85rem;color:var(--text-secondary);">Điểm số và đáp án chi tiết đang được Giáo viên tạm ẩn cho đến khi công bố chung · Thời gian làm: <strong>${formatDuration(res.duration_seconds)}</strong></p>`
+                  : `<h2 style="margin:0 0 4px;font-size:1.35rem;">Kết quả lượt này: <span style="color:var(--primary);">${fmtVNScore(res.score)} / ${fmtVNScore(res.max_score || sess.max_score || 10)} điểm</span></h2>
                      <p style="margin:0;font-size:0.85rem;color:var(--text-secondary);">
-                       Đúng <strong>${res.correct_count}</strong> · Sai <strong>${res.wrong_count}</strong>${res.unanswered_count ? ` · Bỏ trống <strong>${res.unanswered_count}</strong>` : ""} / ${res.total_units} đơn vị đánh giá
-                       · Tỷ lệ chính xác: <strong>${res.accuracy_pct}%</strong> · Thời gian làm: <strong>${formatDuration(res.duration_seconds)}</strong>
-                     </p>`
+                       Đúng <strong>${res.correct_count}</strong> · Sai <strong>${res.wrong_count}</strong> · Bỏ trống <strong>${res.unanswered_count || 0}</strong> / ${res.total_units} đơn vị đánh giá
+                       · Chính xác: <strong>${res.accuracy_pct}%</strong> · Thời gian làm: <strong>${formatDuration(res.duration_seconds)}</strong>
+                     </p>
+                     ${
+                       res.parts
+                         ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:0.79rem;">
+                              ${(res.parts.mcq?.total || 0) > 0 ? `<span class="pill pill-muted">Phần I (TN): <strong>${fmtVNScore(res.parts.mcq.score)}/${fmtVNScore(res.parts.mcq.max_score)}đ</strong> (${res.parts.mcq.correct}/${res.parts.mcq.total})</span>` : ""}
+                              ${(res.parts.true_false?.questions || 0) > 0 ? `<span class="pill pill-muted">Phần II (Đ/S): <strong>${fmtVNScore(res.parts.true_false.score)}/${fmtVNScore(res.parts.true_false.max_score)}đ</strong> (${res.parts.true_false.correct_statements}/${res.parts.true_false.total_statements} ý)</span>` : ""}
+                              ${(res.parts.short_answer?.total || 0) > 0 ? `<span class="pill pill-muted">Phần III (TLN): <strong>${fmtVNScore(res.parts.short_answer.score)}/${fmtVNScore(res.parts.short_answer.max_score)}đ</strong> (${res.parts.short_answer.correct}/${res.parts.short_answer.total})</span>` : ""}
+                            </div>`
+                         : ""
+                     }`
               }
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${
-                answersHidden
-                  ? `<button type="button" class="btn btn-primary btn-sm" id="btn-check-answers-released">↻ Kiểm tra công bố đáp án</button>`
+                answersHidden || scoreHidden
+                  ? `<button type="button" class="btn btn-primary btn-sm" id="btn-check-answers-released">↻ Kiểm tra công bố kết quả</button>`
                   : !isGraded
                   ? `<button type="button" class="btn btn-primary btn-sm" id="btn-new-exam-from-res">↻ LÀM ĐỀ MỚI</button>`
                   : ""
@@ -1289,9 +1646,38 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
           </div>
 
           ${
+            isGraded && myExSum && myExSum.attempts?.length
+              ? `
+            <div style="padding:10px 14px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);margin-bottom:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
+                <strong style="font-size:0.84rem;color:#0f4c46;">🔁 Tổng hợp các lượt thi của em tại phòng này (${myExSum.attempts_used}/${myExSum.total_allowed_attempts} lượt · Còn lại: ${myExSum.attempts_remaining})</strong>
+                ${
+                  !scoreHidden && myExSum.official_score !== null && myExSum.official_score !== undefined
+                    ? `<span class="pill pill-green" style="font-weight:800;">★ Điểm chính thức (${escapeHtml(SCORING_POLICY_VI[myExSum.scoring_policy] || myExSum.scoring_policy)}): ${fmtVNScore(myExSum.official_score)}đ</span>`
+                    : ""
+                }
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                ${myExSum.attempts
+                  .map(
+                    (a) =>
+                      `<button type="button" class="btn btn-sm ${a.session_uid === sess.session_uid ? "btn-primary" : "btn-secondary"}" data-open-submitted-graded="${escapeHtml(a.session_uid)}">Lượt ${a.attempt_number}${!scoreHidden && a.score !== null && a.score !== undefined ? `: ${fmtVNScore(a.score)}đ` : ""}${a.is_official ? " ★" : ""}</button>`
+                  )
+                  .join("")}
+              </div>
+            </div>
+          `
+              : ""
+          }
+
+          ${
             answersHidden
               ? `<div style="padding:10px 14px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-size:0.84rem;margin-bottom:${scoreHidden ? "0" : "12px"};">
-                   🔒 <strong>Chế độ chấm điểm kín:</strong> Đáp án đúng và lời giải chi tiết được tạm ẩn trong thời gian lớp đang kiểm tra để đảm bảo công bằng. Sau khi Giáo viên bấm <em>Công bố đáp án</em>, em hãy bấm <strong>Kiểm tra công bố đáp án</strong> để xem lại đầy đủ lời giải.
+                   🔒 <strong>Quyền công bố kết quả hiện tại:</strong> ${scoreHidden ? "Điểm số và đáp án đang tạm ẩn chờ Giáo viên công bố." : "Giáo viên đang chọn <em>Chỉ công bố điểm</em> (ẩn đáp án đúng & lời giải chi tiết)."}
+                 </div>`
+              : explanationsHidden
+              ? `<div style="padding:8px 12px;border-radius:10px;background:#f0fdfa;border:1px solid #99f6e4;color:#0f4c46;font-size:0.82rem;margin-bottom:12px;">
+                   ✓ Giáo viên đang chọn <strong>Công bố điểm và đáp án đúng</strong> (lời giải chi tiết đang tạm ẩn).
                  </div>`
               : ""
           }
@@ -1375,7 +1761,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
                   </div>
                   ${
                     showKeyFeedback && corrIdx !== null && corrIdx !== undefined
-                      ? `<div class="explanation-box"><strong>Đáp án đúng: ${String.fromCharCode(65 + corrIdx)}.</strong> ${formatBioHtml(q.explanation || "")}</div>`
+                      ? `<div class="explanation-box"><strong>Đáp án đúng: ${String.fromCharCode(65 + corrIdx)}.</strong>${showExplainFeedback && q.explanation ? ` ${formatBioHtml(q.explanation)}` : ""}</div>`
                       : ""
                   }
                 </div>
@@ -1412,10 +1798,10 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
                       return `
                       <div class="tf-row" style="${showKeyFeedback ? `border-color:${ok ? "#16a34a" : "#dc2626"};background:${ok ? "var(--green-soft)" : "var(--red-soft)"};` : ""}">
                         <div>
-                          <strong>${escapeHtml(s.key)})</strong> ${formatBioHtml(s.text)}
+                          <strong>${escapeHtml(s.display_key || s.key)})</strong> ${formatBioHtml(s.text)}
                           ${
                             showKeyFeedback
-                              ? `<div style="margin-top:4px;font-size:0.82rem;color:var(--text-secondary);"><strong>Đáp án: ${s.answer ? "Đúng" : "Sai"}</strong>${s.explanation ? ` — ${formatBioHtml(s.explanation)}` : ""}</div>`
+                              ? `<div style="margin-top:4px;font-size:0.82rem;color:var(--text-secondary);"><strong>Đáp án: ${s.answer ? "Đúng" : "Sai"}</strong>${showExplainFeedback && s.explanation ? ` — ${formatBioHtml(s.explanation)}` : ""}</div>`
                               : ""
                           }
                         </div>
@@ -1458,11 +1844,11 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
                     <input type="text" class="form-control" style="max-width:200px;font-weight:700;letter-spacing:0.1em;text-align:center;"
                            maxlength="6" inputmode="decimal" placeholder="VD: 12,5"
                            value="${escapeHtml(uVal)}" data-rev-sa="${escapeHtml(q.id)}" ${isSubmitted ? "disabled" : ""} />
-                    <span style="font-size:0.78rem;color:var(--text-muted);">Không được để trống khi nộp bài</span>
+                    <span style="font-size:0.78rem;color:var(--text-muted);">${isGraded ? "Nhập số hoặc bỏ trống nếu chưa làm" : "Không được để trống khi nộp bài"}</span>
                   </div>
                   ${
                     showKeyFeedback
-                      ? `<div class="explanation-box"><strong>Đáp án chuẩn: ${formatBioHtml((q.accepted_answers || [])[0] || "")}</strong>${q.explanation ? `<br/>${formatBioHtml(q.explanation)}` : ""}</div>`
+                      ? `<div class="explanation-box"><strong>Đáp án chuẩn: ${formatBioHtml((q.accepted_answers || [])[0] || "")}</strong>${showExplainFeedback && q.explanation ? `<br/>${formatBioHtml(q.explanation)}` : ""}</div>`
                       : ""
                   }
                 </div>
@@ -1562,10 +1948,15 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     container.querySelector("#btn-check-answers-released")?.addEventListener("click", async () => {
       if (!st.session?.session_uid) return;
       await handleOpenSubmittedGradedSession(st.session.session_uid);
-      if (st.session?.answers_hidden) {
-        showToast("Giáo viên chưa mở công bố đáp án cho phòng kiểm tra này.", "info");
+      const pm = st.session?.publish_mode || (st.session?.score_hidden ? "hidden" : st.session?.answers_hidden ? "score_only" : "full");
+      if (pm === "hidden") {
+        showToast("Giáo viên chưa công bố điểm & đáp án cho phòng kiểm tra này.", "info");
+      } else if (pm === "score_only") {
+        showToast("Giáo viên hiện chỉ công bố điểm số (chưa mở đáp án chi tiết).", "info");
+      } else if (pm === "score_and_answers") {
+        showToast("🔓 Giáo viên đã công bố điểm và đáp án đúng!", "success");
       } else {
-        showToast("🔓 Giáo viên đã công bố đáp án & lời giải chi tiết!", "success");
+        showToast("🔓 Giáo viên đã công bố đầy đủ điểm, đáp án và lời giải chi tiết!", "success");
       }
     });
     container.querySelector("#btn-resume-foreign-session")?.addEventListener("click", () => {
@@ -1638,8 +2029,19 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     container.querySelector("#btn-new-exam-from-res")?.addEventListener("click", startFresh);
 
     container.querySelector("#btn-back-briefing")?.addEventListener("click", () => {
+      const wasGraded = st.session?.exam_mode === "graded";
       st.session = null;
       render();
+      if (wasGraded) {
+        Promise.all([
+          api.getGradedExams(topic.id, true, true).catch(() => null),
+          user?.role === "student" ? api.getMyGradedHistory().catch(() => null) : Promise.resolve(null),
+        ]).then(([gradedRes, histRes]) => {
+          if (gradedRes?.exams) st.gradedExams = gradedRes.exams;
+          if (histRes?.items) st.myGradedHistory = histRes.items;
+          if (!st.session) render();
+        });
+      }
     });
     container.querySelector("#btn-open-honor-from-res")?.addEventListener("click", () => {
       opts.onOpenHonorBoard?.();

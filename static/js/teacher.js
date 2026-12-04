@@ -11,6 +11,7 @@ import { escapeHtml, formatBioHtml } from "./format.js";
 import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v24";
 import { openTopicPreviewModal } from "./topic_preview.js";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
+import { mountExamRoomsPanel, stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261204-v1";
 
 const AVATAR_PALETTE = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"];
 
@@ -669,7 +670,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
             : subtab === "scores"
               ? renderScoresView(classes)
               : subtab === "proctoring"
-                ? renderProctoringView(classes)
+                ? `<div id="teacher-exam-rooms-mount"></div>`
                 : subtab === "pw_alerts" && isAdmin
                   ? renderPasswordAlertsView()
                   : renderMembersView()
@@ -681,6 +682,9 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
 
     container.querySelectorAll("[data-tsub]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (subtab === "proctoring" && btn.dataset.tsub !== "proctoring") {
+          stopExamRoomsTimers();
+        }
         subtab = btn.dataset.tsub;
         clientCache.setTeacherData({ subtab });
         onSubRouteChange?.({ subtab, contentSubMode, examMixerMode });
@@ -690,9 +694,6 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         } else if (subtab === "exam_mixer" && examMixerMode === "word" && wordMixer.sampleFiles === null) {
           render();
           ensureSampleExamsLoaded();
-        } else if (subtab === "proctoring") {
-          render();
-          ensureProctoringLoaded(false);
         } else {
           render();
         }
@@ -704,9 +705,19 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       clientCache.invalidateTeacherData();
       loadOverview(true);
       if (subtab === "exam_mixer") ensureExamPoolLoaded();
-      if (subtab === "proctoring") ensureProctoringLoaded(true);
       showToast("Đã làm mới dữ liệu.", "success");
     });
+
+    if (subtab === "proctoring") {
+      const mountEl = container.querySelector("#teacher-exam-rooms-mount");
+      if (mountEl) {
+        mountExamRoomsPanel(mountEl, {
+          activeTopicId: activeTopic?.id || topicsList[0]?.id || "chu-de-1",
+          classes,
+          showToast,
+        });
+      }
+    }
 
     bindSubviewEvents();
   }
@@ -6193,8 +6204,5 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   loadOverview();
   if (subtab === "exam_mixer" && examMixerMode === "word") {
     ensureSampleExamsLoaded();
-  }
-  if (subtab === "proctoring") {
-    ensureProctoringLoaded(false);
   }
 }

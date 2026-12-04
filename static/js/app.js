@@ -33,9 +33,10 @@ import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_boa
 import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v24";
 import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
 import { mountQuizSection } from "./quiz.js?v=20261130-v35";
-import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261130-v35";
+import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261204-v36";
 import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261130-v33";
-import { mountTeacherDashboard } from "./teacher.js?v=20261130-v34";
+import { mountTeacherDashboard } from "./teacher.js?v=20261204-v36";
+import { stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261204-v1";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");
@@ -285,6 +286,7 @@ async function handleLeaveClass(shouldLogout = false) {
   if (shouldLogout) {
     stopMockExamTimers();
     stopControlledReviewTimer();
+    stopExamRoomsTimers();
     clearExerciseState();
     try {
       await api.logout();
@@ -1419,6 +1421,7 @@ function renderMainShell() {
     if (isBlockedByGradedExam("theory")) return;
     stopMockExamTimers();
     stopControlledReviewTimer();
+    stopExamRoomsTimers();
     state.activeTab = "theory";
     syncCurrentUrl(false);
     render();
@@ -1429,6 +1432,7 @@ function renderMainShell() {
       if (isBlockedByGradedExam("topic:" + (btn.dataset.selectTopic || ""))) return;
       stopMockExamTimers();
       stopControlledReviewTimer();
+      stopExamRoomsTimers();
       if (
         state.activeTab === "mock_exam" ||
         state.activeTab === "honor_board" ||
@@ -1447,6 +1451,7 @@ function renderMainShell() {
       if (isBlockedByGradedExam("theory_lesson")) return;
       stopMockExamTimers();
       stopControlledReviewTimer();
+      stopExamRoomsTimers();
       state.mobileMenuOpen = false;
       state.activeTab = "theory";
       state.theoryMode = "lessons";
@@ -1466,6 +1471,9 @@ function renderMainShell() {
       if (state.activeTab === "review" && nextTab !== "review") {
         stopControlledReviewTimer();
       }
+      if (state.activeTab === "teacher" && nextTab !== "teacher") {
+        stopExamRoomsTimers();
+      }
       if (state.activeTab === "theory" && nextTab !== "theory") {
         cleanupTheoryObserver();
       }
@@ -1479,6 +1487,7 @@ function renderMainShell() {
 
   document.getElementById("btn-open-profile")?.addEventListener("click", () => {
     if (isBlockedByGradedExam("profile")) return;
+    stopExamRoomsTimers();
     state.mobileMenuOpen = false;
     state.activeTab = "profile";
     syncCurrentUrl(false);
@@ -1496,6 +1505,7 @@ function renderMainShell() {
     state.mobileMenuOpen = false;
     state.teacherPreviewAsStudent = !state.teacherPreviewAsStudent;
     if (state.teacherPreviewAsStudent && state.activeTab === "teacher") {
+      stopExamRoomsTimers();
       state.activeTab = "theory";
       syncCurrentUrl(false);
     }
@@ -1597,6 +1607,7 @@ function renderMainShell() {
           syncCurrentUrl(replace);
         },
         onSelectTopic: async (tid) => {
+          stopExamRoomsTimers();
           state.activeTab = "theory";
           await switchTopicSmoothly(tid);
         },
@@ -2680,6 +2691,9 @@ window.addEventListener("popstate", async () => {
   }
   if (state.activeTab === "review" && route.activeTab !== "review") {
     stopControlledReviewTimer();
+  }
+  if (state.activeTab === "teacher" && route.activeTab !== "teacher") {
+    stopExamRoomsTimers();
   }
   if (state.activeTab === "theory" && route.activeTab !== "theory") {
     cleanupTheoryObserver();

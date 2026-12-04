@@ -101,6 +101,7 @@ from progress_control import (
     toggle_theory_section_status,
 )
 from proctoring import (
+    clone_graded_exam,
     create_graded_exam,
     delete_graded_exam,
     get_graded_exam_by_id,
@@ -111,6 +112,21 @@ from proctoring import (
     list_graded_exams,
     record_proctor_event,
     update_graded_exam,
+)
+from exam_analytics import (
+    adjust_session_score_with_audit,
+    build_graded_exam_report_xlsx,
+    build_graded_matrix_pool,
+    build_live_room_monitor,
+    build_room_analytics_dashboard,
+    build_room_attempts_matrix,
+    extend_room_or_session_time,
+    force_submit_room_sessions,
+    get_session_full_inspection,
+    grant_student_retake,
+    revoke_retake_grant,
+    search_graded_exam_history,
+    set_manual_official_attempt,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -981,12 +997,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     return self.send_json(404, {"error": "Không tìm thấy phiên làm bài ôn tập."})
                 return self.send_json(200, {"session": sess})
 
-            # Chế độ Kiểm tra lấy điểm (4 tầng chống gian lận): danh sách phòng kiểm tra
+            # Chế độ Kiểm tra lấy điểm: danh sách phòng kiểm tra (có kiểm tra phân quyền lớp phía máy chủ)
             if path == "/api/review/graded-exams":
                 user = self.require_user(conn, qs)
                 if not user:
                     return
                 topic_id = (qs.get("topic_id", [""])[0] or "").strip()
+                all_topics = (qs.get("all_topics", [""])[0] == "1")
                 is_staff_req = user["role"] in ("admin", "teacher")
                 active_only = (qs.get("active_only", [""])[0] == "1") or (not is_staff_req)
                 exams = list_graded_exams(
@@ -995,8 +1012,163 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     active_only=active_only,
                     include_pin=is_staff_req,
                     student_user_id=int(user["id"]) if user["role"] == "student" else None,
+                    student_class=str(user.get("class_name") or "").strip(),
+                    include_all_topics_for_student=all_topics,
                 )
-                return self.send_json(200, {"exams": exams})
+                return self.send_json(200, {"exams": exams, "server_time": now_iso()})
+
+            # Học sinh: Lịch sử làm bài kiểm tra lấy điểm của CHÍNH MÌNH (theo đúng quyền công bố của từng phòng)
+            if path == "/api/review/my-graded-history":
+                user = self.require_student(conn, qs)
+                if not user:
+                    return
+                res_hist = search_graded_exam_history(conn, user_id=int(user["id"]), limit=120)
+                # Ẩn điểm với các phòng đang ở chế độ publish_mode == 'hidden'
+                exam_pub_cache = {}
+                for it in res_hist.get("items") or []:
+                    eid = it.get("exam_id")
+                    if eid not in exam_pub_cache:
+                        ex_d = get_graded_exam_by_id(conn, eid)
+                        from proctoring import resolve_publish_mode as _rpm
+                        exam_pub_cache[eid] = _rpm(ex_d) if ex_d else "score_only"
+                    pm = exam_pub_cache[eid]
+                    it["publish_mode"] = pm
+                    if pm == "hidden":
+                        it["score"] = None
+                        it["raw_score"] = None
+                        it["parts"] = {}
+                        it["accuracy_pct"] = None
+                return self.send_json(200, res_hist)
+
+            # Giáo viên & Quản trị viên: Nguồn ma trận câu hỏi 3 mức độ + danh sách Đề Thi thử TN + danh sách Lớp
+            if path == "/api/staff/graded-exams/matrix-pool":
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                return self.send_json(200, build_graded_matrix_pool(conn))
+
+            # Giáo viên & Quản trị viên: Lịch sử làm bài kiểm tra lấy điểm & Tra cứu đa tiêu chí
+            if path == "/api/staff/graded-exams/history":
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                eid_raw = (qs.get("exam_id", [""])[0] or "").strip()
+                eid_val = int(eid_raw) if eid_raw.isdigit() else None
+                uid_raw = (qs.get("user_id", [""])[0] or "").strip()
+                uid_val = int(uid_raw) if uid_raw.isdigit() else None
+                res_h = search_graded_exam_history(
+                    conn,
+                    exam_id=eid_val,
+                    class_name=(qs.get("class_name", [""])[0] or "").strip(),
+                    query=(qs.get("q", [""])[0] or "").strip(),
+                    date_from=(qs.get("date_from", [""])[0] or "").strip(),
+                    date_to=(qs.get("date_to", [""])[0] or "").strip(),
+                    user_id=uid_val,
+                )
+                return self.send_json(200, res_h)
+
+            # Giáo viên & Quản trị viên: Ma trận nhiều lượt thi & quyền làm lại theo phòng
+            m_ge_att = re.match(r"^/api/staff/graded-exams/(\d+)/attempts$", path)
+            if m_ge_att:
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                code, res_att = build_room_attempts_matrix(
+                    conn,
+                    int(m_ge_att.group(1)),
+                    class_filter=(qs.get("class_name", [""])[0] or "").strip(),
+                    search=(qs.get("q", [""])[0] or "").strip(),
+                )
+                return self.send_json(code, res_att)
+
+            # Giáo viên & Quản trị viên: Dashboard giám sát trực tiếp phòng thi (Live Proctoring)
+            m_ge_live = re.match(r"^/api/staff/graded-exams/(\d+)/live$", path)
+            if m_ge_live:
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                code, res_live = build_live_room_monitor(
+                    conn,
+                    int(m_ge_live.group(1)),
+                    class_filter=(qs.get("class_name", [""])[0] or "").strip(),
+                )
+                return self.send_json(code, res_live)
+
+            # Giáo viên & Quản trị viên: Thống kê câu hỏi, ma trận 3 mức độ & Dashboard biểu đồ phòng thi
+            m_ge_ana = re.match(r"^/api/staff/graded-exams/(\d+)/analytics$", path)
+            if m_ge_ana:
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                code, res_ana = build_room_analytics_dashboard(
+                    conn,
+                    int(m_ge_ana.group(1)),
+                    class_filter=(qs.get("class_name", [""])[0] or "").strip(),
+                    date_from=(qs.get("date_from", [""])[0] or "").strip(),
+                    date_to=(qs.get("date_to", [""])[0] or "").strip(),
+                    attempt_scope=(qs.get("attempt_scope", ["official"])[0] or "official").strip(),
+                )
+                return self.send_json(code, res_ana)
+
+            # Giáo viên & Quản trị viên: Xuất báo cáo Excel (.xlsx) chuyên nghiệp 18 cột + thống kê
+            m_ge_xlsx = re.match(r"^/api/staff/graded-exams/(\d+)/export-excel$", path)
+            if m_ge_xlsx:
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                export_mode = (qs.get("export_mode", ["official"])[0] or "official").strip()
+                class_filter = (qs.get("class_name", [""])[0] or "").strip()
+                st_raw = (qs.get("student_id", [""])[0] or "").strip()
+                st_id = int(st_raw) if st_raw.isdigit() else None
+                xlsx_bytes, fname, err = build_graded_exam_report_xlsx(
+                    conn,
+                    int(m_ge_xlsx.group(1)),
+                    export_mode=export_mode,
+                    class_filter=class_filter,
+                    student_id=st_id,
+                )
+                if err or not xlsx_bytes:
+                    return self.send_json(404, {"error": err or "Không thể xuất báo cáo Excel."})
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.send_header("Content-Length", str(len(xlsx_bytes)))
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.end_headers()
+                self._safe_write(xlsx_bytes)
+                return
+
+            # Giáo viên & Quản trị viên: Nhật ký kiểm toán (Audit logs) của phòng kiểm tra
+            m_ge_aud = re.match(r"^/api/staff/graded-exams/(\d+)/audit-logs$", path)
+            if m_ge_aud:
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                arows = conn.execute(
+                    "SELECT * FROM graded_exam_audit_logs WHERE exam_id = ? ORDER BY id DESC LIMIT 120",
+                    (int(m_ge_aud.group(1)),),
+                ).fetchall()
+                logs_out = []
+                for ar in arows:
+                    ad = dict(ar)
+                    try:
+                        ad["detail"] = json.loads(ad.get("detail_json") or "{}")
+                    except Exception:
+                        ad["detail"] = {}
+                    logs_out.append(ad)
+                return self.send_json(200, {"logs": logs_out})
+
+            # Giáo viên & Quản trị viên: Xem toàn bộ bài làm, mã đề, lịch sử đổi đáp án & vi phạm của 1 phiên
+            m_ge_insp = re.match(r"^/api/staff/graded-sessions/([a-zA-Z0-9_-]+)/inspect$", path)
+            if m_ge_insp:
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                insp = get_session_full_inspection(conn, m_ge_insp.group(1))
+                if not insp:
+                    return self.send_json(404, {"error": "Không tìm thấy phiên làm bài cần tra cứu."})
+                return self.send_json(200, insp)
 
             # Tầng 4: Báo cáo giám sát chống gian lận & Nhật ký vi phạm cho Giáo viên / Quản trị viên
             if path == "/api/staff/proctor-report":
@@ -1572,9 +1744,15 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     gid = proc.get("graded_exam_id")
                     if gid:
                         gex = get_graded_exam_by_id(conn, gid)
-                        if gex and bool(gex.get("hide_answers_until_released", 1)) and not bool(gex.get("answers_released", 0)):
-                            items_out = []
-                            answers_hidden = True
+                        if gex:
+                            from proctoring import resolve_publish_mode as _rpm_att
+                            pm_att = _rpm_att(gex)
+                            if pm_att in ("hidden", "score_only"):
+                                items_out = []
+                                answers_hidden = True
+                            if pm_att == "hidden":
+                                enriched["score"] = None
+                                enriched["score_pct"] = None
                 return self.send_json(
                     200,
                     {
@@ -2494,6 +2672,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         ua=self.headers.get("User-Agent", ""),
                     )
                     if md:
+                        if md.get("blocked_new_login"):
+                            return self.send_json(
+                                403,
+                                {
+                                    "error": "Tài khoản của bạn đang làm bài kiểm tra lấy điểm trên một thiết bị khác. Quy chế phòng thi không cho phép đăng nhập thiết bị thứ 2 cùng lúc!"
+                                },
+                            )
                         multi_device_warning = "Phát hiện đăng nhập từ thiết bị/trình duyệt thứ 2 khi đang kiểm tra lấy điểm. Phiên cũ đã bị đăng xuất và hệ thống đã ghi nhận vi phạm!"
                         if md.get("event", {}).get("should_auto_submit"):
                             submit_review_session(
@@ -2503,6 +2688,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                                 answers_override=None,
                                 auto_timeout=True,
                                 forced_reason=md["event"].get("forced_reason") or "Đăng nhập đa thiết bị khi đang kiểm tra",
+                                submit_type="auto_violation",
                             )
                 return self.send_json(
                     200,
@@ -2985,6 +3171,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         answers_override=body.get("answers") if isinstance(body.get("answers"), dict) else None,
                         auto_timeout=True,
                         forced_reason=res_ev.get("forced_reason") or "Vượt ngưỡng vi phạm chống gian lận",
+                        submit_type="auto_violation",
                     )
                     res_ev["auto_submitted"] = True
                     res_ev["session"] = sub.get("session")
@@ -3011,7 +3198,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 status_code = res_sub.pop("status_code", 200)
                 return self.send_json(status_code, res_sub)
 
-            # Giáo viên & Quản trị viên: Tạo phòng Kiểm tra lấy điểm (4 tầng chống gian lận)
+            # Giáo viên & Quản trị viên: Tạo phòng Kiểm tra lấy điểm
             if path == "/api/staff/graded-exams":
                 staff = self.require_teacher(conn, qs, body)
                 if not staff:
@@ -3019,12 +3206,68 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 code, res_ge = create_graded_exam(conn, staff, body)
                 return self.send_json(code, res_ge)
 
+            m_ge_clone = re.match(r"^/api/staff/graded-exams/(\d+)/clone$", path)
+            if m_ge_clone:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_cl = clone_graded_exam(conn, int(m_ge_clone.group(1)), staff, body)
+                return self.send_json(code, res_cl)
+
+            m_ge_grant = re.match(r"^/api/staff/graded-exams/(\d+)/retake-grants$", path)
+            if m_ge_grant:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_gr = grant_student_retake(conn, int(m_ge_grant.group(1)), staff, body)
+                return self.send_json(code, res_gr)
+
+            m_ge_revoke = re.match(r"^/api/staff/graded-exams/(\d+)/retake-grants/(\d+)/revoke$", path)
+            if m_ge_revoke:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_rv = revoke_retake_grant(conn, int(m_ge_revoke.group(1)), int(m_ge_revoke.group(2)), staff)
+                return self.send_json(code, res_rv)
+
+            m_ge_pick = re.match(r"^/api/staff/graded-exams/(\d+)/official-pick$", path)
+            if m_ge_pick:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_pk = set_manual_official_attempt(conn, int(m_ge_pick.group(1)), staff, body)
+                return self.send_json(code, res_pk)
+
+            m_ge_force = re.match(r"^/api/staff/graded-exams/(\d+)/force-submit$", path)
+            if m_ge_force:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_fs = force_submit_room_sessions(conn, int(m_ge_force.group(1)), staff, body)
+                return self.send_json(code, res_fs)
+
+            m_ge_ext = re.match(r"^/api/staff/graded-exams/(\d+)/extend-time$", path)
+            if m_ge_ext:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_ex = extend_room_or_session_time(conn, int(m_ge_ext.group(1)), staff, body)
+                return self.send_json(code, res_ex)
+
+            m_ge_adj = re.match(r"^/api/staff/graded-sessions/([a-zA-Z0-9_-]+)/adjust-score$", path)
+            if m_ge_adj:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_adj = adjust_session_score_with_audit(conn, m_ge_adj.group(1), staff, body)
+                return self.send_json(code, res_adj)
+
             m_ge_del = re.match(r"^/api/staff/graded-exams/(\d+)/delete$", path)
             if m_ge_del:
                 staff = self.require_teacher(conn, qs, body)
                 if not staff:
                     return
-                code, res_gd = delete_graded_exam(conn, int(m_ge_del.group(1)))
+                code, res_gd = delete_graded_exam(conn, int(m_ge_del.group(1)), actor=staff)
                 return self.send_json(code, res_gd)
 
             # Ghi nhận tự động các mục Lý thuyết học sinh đã đọc trong phiên học (CHẶN Giáo viên 403)
@@ -4514,13 +4757,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
 
     def _dispatch_put(self, conn, path, qs, body):
         if True:
-            # Giáo viên & Quản trị viên: Cập nhật phòng Kiểm tra lấy điểm (Mở/Đóng, Công bố/Ẩn đáp án, Đổi PIN...)
+            # Giáo viên & Quản trị viên: Cập nhật phòng Kiểm tra lấy điểm (Mở/Đóng, Công bố 4 mức, Đổi PIN, Cấu trúc, Lượt...)
             m_ge_put = re.match(r"^/api/staff/graded-exams/(\d+)$", path)
             if m_ge_put:
                 staff = self.require_teacher(conn, qs, body)
                 if not staff:
                     return
-                code, res_gu = update_graded_exam(conn, int(m_ge_put.group(1)), body)
+                code, res_gu = update_graded_exam(conn, int(m_ge_put.group(1)), body, actor=staff)
                 return self.send_json(code, res_gu)
 
             # Lưu nháp bài tập Lý thuyết / Hệ thống kiến thức (CHẶN Giáo viên 403)
@@ -4560,7 +4803,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     conn,
                     user_id=int(user["id"]),
                     session_uid=m_rev_ans.group(1),
-                    answers=body.get("answers") or {},
+                    answers=body.get("answers"),
+                    device_token=self.get_auth_token(qs, body) or "",
+                    heartbeat_only=bool(body.get("heartbeat_only")),
+                    is_staff=(user["role"] != "student"),
                 )
                 return self.send_json(code, res_a)
 

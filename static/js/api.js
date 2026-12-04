@@ -177,7 +177,10 @@ export async function apiRequest(path, options = {}) {
           await new Promise((r) => setTimeout(r, 600));
           continue;
         }
-        throw new Error(data.error || `Lỗi máy chủ (${res.status})`);
+        const apiErr = new Error(data.error || `Lỗi máy chủ (${res.status})`);
+        apiErr.status = res.status;
+        apiErr.data = data;
+        throw apiErr;
       }
       return data;
     } catch (err) {
@@ -732,10 +735,14 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  saveReviewSessionAnswers: (sessionUid, answers) =>
+  saveReviewSessionAnswers: (sessionUid, answers, opts = {}) =>
     apiRequest(`/api/review/sessions/${encodeURIComponent(sessionUid)}/answers`, {
       method: "PUT",
-      body: JSON.stringify({ answers }),
+      body: JSON.stringify(
+        opts.heartbeat_only
+          ? { heartbeat_only: true }
+          : { answers, heartbeat_only: false }
+      ),
     }),
 
   submitReviewSession: (sessionUid, payload = {}) =>
@@ -750,13 +757,18 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getGradedExams: (topicId = "", activeOnly = false) => {
+  getGradedExams: (topicId = "", activeOnly = false, allTopics = false) => {
     const q = new URLSearchParams();
     if (topicId) q.set("topic_id", topicId);
     if (activeOnly) q.set("active_only", "1");
+    if (allTopics) q.set("all_topics", "1");
     const qs = q.toString();
     return apiRequest(`/api/review/graded-exams${qs ? `?${qs}` : ""}`);
   },
+
+  getMyGradedHistory: () => apiRequest("/api/review/my-graded-history"),
+
+  staffGradedMatrixPool: () => apiRequest("/api/staff/graded-exams/matrix-pool"),
 
   staffCreateGradedExam: (payload) =>
     apiRequest("/api/staff/graded-exams", {
@@ -770,11 +782,101 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  staffCloneGradedExam: (examId, payload = {}) =>
+    apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/clone`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   staffDeleteGradedExam: (examId) =>
     apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/delete`, {
       method: "POST",
       body: JSON.stringify({}),
     }),
+
+  staffGradedExamAttempts: (examId, { class_name = "", q = "" } = {}) => {
+    const p = new URLSearchParams();
+    if (class_name) p.set("class_name", class_name);
+    if (q) p.set("q", q);
+    const qs = p.toString();
+    return apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/attempts${qs ? `?${qs}` : ""}`);
+  },
+
+  staffGrantRetake: (examId, payload) =>
+    apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/retake-grants`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  staffRevokeRetake: (examId, grantId) =>
+    apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/retake-grants/${encodeURIComponent(grantId)}/revoke`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  staffPickOfficialAttempt: (examId, payload) =>
+    apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/official-pick`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  staffGradedExamLive: (examId, className = "") => {
+    const q = className ? `?class_name=${encodeURIComponent(className)}` : "";
+    return apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/live${q}`);
+  },
+
+  staffForceSubmitExam: (examId, payload) =>
+    apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/force-submit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  staffExtendExamTime: (examId, payload) =>
+    apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/extend-time`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  staffGradedExamHistory: (opts = {}) => {
+    const p = new URLSearchParams();
+    if (opts.exam_id) p.set("exam_id", String(opts.exam_id));
+    if (opts.class_name) p.set("class_name", opts.class_name);
+    if (opts.q) p.set("q", opts.q);
+    if (opts.date_from) p.set("date_from", opts.date_from);
+    if (opts.date_to) p.set("date_to", opts.date_to);
+    if (opts.user_id) p.set("user_id", String(opts.user_id));
+    const qs = p.toString();
+    return apiRequest(`/api/staff/graded-exams/history${qs ? `?${qs}` : ""}`);
+  },
+
+  staffInspectGradedSession: (sessionUid) =>
+    apiRequest(`/api/staff/graded-sessions/${encodeURIComponent(sessionUid)}/inspect`),
+
+  staffAdjustSessionScore: (sessionUid, payload) =>
+    apiRequest(`/api/staff/graded-sessions/${encodeURIComponent(sessionUid)}/adjust-score`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  staffGradedExamAnalytics: (examId, opts = {}) => {
+    const p = new URLSearchParams();
+    if (opts.class_name) p.set("class_name", opts.class_name);
+    if (opts.date_from) p.set("date_from", opts.date_from);
+    if (opts.date_to) p.set("date_to", opts.date_to);
+    if (opts.attempt_scope) p.set("attempt_scope", opts.attempt_scope);
+    const qs = p.toString();
+    return apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/analytics${qs ? `?${qs}` : ""}`);
+  },
+
+  staffGradedExamAuditLogs: (examId) =>
+    apiRequest(`/api/staff/graded-exams/${encodeURIComponent(examId)}/audit-logs`),
+
+  staffGradedExamExportExcelUrl: (examId, { export_mode = "official", class_name = "", student_id = "" } = {}) => {
+    const p = new URLSearchParams({ token: getToken(), export_mode });
+    if (class_name) p.set("class_name", class_name);
+    if (student_id) p.set("student_id", String(student_id));
+    return withBase(`/api/staff/graded-exams/${encodeURIComponent(examId)}/export-excel?${p.toString()}`);
+  },
 
   staffProctorReport: (opts = {}) => {
     const q = new URLSearchParams();
