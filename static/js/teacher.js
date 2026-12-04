@@ -11,7 +11,7 @@ import { escapeHtml, formatBioHtml } from "./format.js";
 import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v24";
 import { openTopicPreviewModal } from "./topic_preview.js";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
-import { mountExamRoomsPanel, stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261204-v1";
+import { mountExamRoomsPanel, stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261204-v3";
 
 const AVATAR_PALETTE = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"];
 
@@ -4412,6 +4412,22 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   }
 
   function bindSubviewEvents() {
+    // Khi đang ở thẻ Phòng Kiểm tra (được mount riêng trong #teacher-exam-rooms-mount),
+    // không gắn bộ phân trang/sự kiện cũ lên container cha để tránh re-mount làm mất thẻ đang chọn.
+    if (subtab === "proctoring") {
+      container.querySelector("#btn-close-proctor-tl")?.addEventListener("click", () => {
+        proctorTimelineModal = null;
+        render();
+      });
+      container.querySelector("#proctor-tl-backdrop")?.addEventListener("click", (e) => {
+        if (e.target.id === "proctor-tl-backdrop") {
+          proctorTimelineModal = null;
+          render();
+        }
+      });
+      return;
+    }
+
     // Gắn sự kiện phân trang chuẩn Ant Design cho toàn bộ các bảng đang hiển thị (kể cả trong Modal)
     bindAntdPaginationEvents(container, pgStore, (_key, prevScrollY) => {
       render();

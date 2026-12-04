@@ -76,7 +76,9 @@ export function renderHistorySearchView({
             </thead>
             <tbody>
               ${
-                page.items.length
+                historyLoading && !historyData
+                  ? `<tr><td colspan="6" style="text-align:center;padding:28px;"><div class="spinner" style="margin:0 auto 10px;"></div>Đang tra cứu lịch sử làm bài...</td></tr>`
+                  : page.items.length
                   ? page.items
                       .map((it) => {
                         const ist = it.integrity_status || "valid";
@@ -173,6 +175,7 @@ export function renderAnalyticsDashboardView({
   anaFilters,
   analyticsData,
   analyticsLoading,
+  analyticsError = "",
   pgStore,
 }) {
   const sm = analyticsData?.summary || {};
@@ -197,7 +200,10 @@ export function renderAnalyticsDashboardView({
           <select class="form-control form-control-sm" id="er-ana-exam" style="font-weight:700;">
             <option value="">— Chọn phòng kiểm tra —</option>
             ${(exams || [])
-              .map((ex) => `<option value="${ex.id}" ${Number(selectedExamId) === Number(ex.id) ? "selected" : ""}>[${escapeHtml(ex.exam_uid)}] ${escapeHtml(ex.title)}</option>`)
+              .map((ex) => {
+                const subC = Number(ex.stats?.submitted || 0);
+                return `<option value="${ex.id}" ${Number(selectedExamId) === Number(ex.id) ? "selected" : ""}>[${escapeHtml(ex.exam_uid)}] ${escapeHtml(ex.title)} (${subC} bài nộp)</option>`;
+              })
               .join("")}
           </select>
           <select class="form-control form-control-sm" id="er-ana-class">
@@ -239,17 +245,36 @@ export function renderAnalyticsDashboardView({
 
       ${
         !selectedExamId
-          ? `<div class="card" style="text-align:center;padding:34px;color:var(--text-muted);">Chọn một phòng kiểm tra để xem Dashboard biểu đồ, thống kê câu hỏi, phân tích ma trận 3 mức độ và xuất Excel.</div>`
-          : analyticsLoading && !analyticsData
-          ? `<div class="card" style="text-align:center;padding:34px;"><div class="spinner" style="margin:0 auto 10px;"></div>Đang tổng hợp thống kê &amp; biểu đồ...</div>`
+          ? `<div class="card" style="text-align:center;padding:34px;color:var(--text-muted);">
+               ${(exams || []).length === 0
+                 ? `Hiện chưa có phòng kiểm tra nào được tạo. Hãy sang thẻ <strong>📋 Quản lý Phòng thi</strong> để tạo phòng mới.`
+                 : `Chọn một phòng kiểm tra ở ô trên để xem Dashboard biểu đồ, thống kê câu hỏi, phân tích ma trận 3 mức độ và xuất Excel.`}
+             </div>`
+          : analyticsError
+          ? `<div class="card" style="border:1.5px solid #fca5a5;background:#fef2f2;color:#991b1b;padding:20px;">
+               <strong>⚠️ Không thể tải dữ liệu thống kê:</strong> ${escapeHtml(analyticsError)}
+             </div>`
+          : !analyticsData
+          ? analyticsLoading
+            ? `<div class="card" style="text-align:center;padding:34px;"><div class="spinner" style="margin:0 auto 10px;"></div>Đang tổng hợp thống kê &amp; biểu đồ...</div>`
+            : `<div class="card" style="text-align:center;padding:34px;color:var(--text-muted);">Chưa tải được dữ liệu thống kê cho phòng kiểm tra này. Hãy bấm <strong>↻ Lọc &amp; Phân tích</strong> để thử lại.</div>`
           : `
+        ${
+          Number(sm.total_records || 0) === 0
+            ? `<div class="card" style="border:1px solid #fde68a;background:#fffbeb;color:#92400e;font-size:0.84rem;">
+                 ℹ️ Phòng kiểm tra <strong>${escapeHtml(analyticsData.exam_title || "")}</strong> hiện chưa có học sinh nào nộp bài phù hợp bộ lọc này${analyticsData.in_progress_count ? ` (đang có <strong>${analyticsData.in_progress_count}</strong> học sinh đang làm bài)` : ""}.
+                 ${analyticsData.admin_test_count ? ` <em>(Có ${analyticsData.admin_test_count} lượt làm thử từ tài khoản Quản trị viên — không tính vào phổ điểm học sinh.)</em>` : ""}
+                 Hãy chọn phòng khác có bài nộp ở danh sách trên hoặc chờ học sinh nộp bài để biểu đồ tự động cập nhật.
+               </div>`
+            : ""
+        }
         <!-- KPI TỔNG QUAN -->
         <div class="er-kpi-grid-6">
           <div class="er-kpi-card"><span class="er-kpi-lbl">Bài phân tích</span><strong class="er-kpi-val">${sm.total_records || 0}</strong></div>
           <div class="er-kpi-card is-blue"><span class="er-kpi-lbl">Học sinh tham gia</span><strong class="er-kpi-val">${sm.unique_students || 0}</strong></div>
           <div class="er-kpi-card is-teal"><span class="er-kpi-lbl">Điểm trung bình</span><strong class="er-kpi-val">${fmtVNScore(sm.avg_score)}</strong></div>
           <div class="er-kpi-card is-green"><span class="er-kpi-lbl">Cao nhất / Thấp nhất</span><strong class="er-kpi-val" style="font-size:1rem;">${fmtVNScore(sm.max_score)} / ${fmtVNScore(sm.min_score)}</strong></div>
-          <div class="er-kpi-card is-green"><span class="er-kpi-lbl">Tỷ lệ Đạt (≥${fmtVNScore(analyticsData.pass_score)}đ)</span><strong class="er-kpi-val">${passPct}%</strong></div>
+          <div class="er-kpi-card is-green"><span class="er-kpi-lbl">Tỷ lệ Đạt (≥${fmtVNScore(analyticsData?.pass_score ?? 5)}đ)</span><strong class="er-kpi-val">${passPct}%</strong></div>
           <div class="er-kpi-card is-red"><span class="er-kpi-lbl">Chưa đạt</span><strong class="er-kpi-val">${failPct}%</strong></div>
         </div>
 
@@ -296,14 +321,14 @@ export function renderAnalyticsDashboardView({
             <h3 class="card-title" style="margin:0 0 10px;">🏫 Điểm trung bình &amp; So sánh giữa các lớp</h3>
             ${renderBarChartHtml(
               clsComp.map((c) => ({ ...c, sub: `${c.count} HS · ${c.pass_rate}% đạt` })),
-              { valueKey: "avg_score", labelKey: "class_name", subKey: "sub", maxVal: analyticsData.max_possible_score || 10, colorFn: () => "#0369a1" }
+              { valueKey: "avg_score", labelKey: "class_name", subKey: "sub", maxVal: analyticsData?.max_possible_score || 10, colorFn: () => "#0369a1" }
             )}
           </div>
           <div class="card">
             <h3 class="card-title" style="margin:0 0 10px;">🔁 So sánh kết quả giữa các lượt thi</h3>
             ${renderBarChartHtml(
               attComp.map((a) => ({ ...a, sub: `${a.count} bài` })),
-              { valueKey: "avg_score", labelKey: "label", subKey: "sub", maxVal: analyticsData.max_possible_score || 10, colorFn: () => "#4f46e5" }
+              { valueKey: "avg_score", labelKey: "label", subKey: "sub", maxVal: analyticsData?.max_possible_score || 10, colorFn: () => "#4f46e5" }
             )}
           </div>
         </div>
@@ -444,8 +469,8 @@ export function renderSessionInspectModal(modal) {
           ${
             modal.loading
               ? `<div style="text-align:center;padding:36px;"><div class="spinner" style="margin:0 auto 10px;"></div>Đang tải chi tiết bài làm &amp; đề trộn thực tế...</div>`
-              : modal.error
-              ? `<div class="card" style="border-color:#fecaca;color:var(--red);">${escapeHtml(modal.error)}</div>`
+              : modal.error || !sess
+              ? `<div class="card" style="border-color:#fecaca;color:var(--red);">${escapeHtml(modal.error || "Không có dữ liệu chi tiết phiên làm bài.")}</div>`
               : `
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);margin-bottom:12px;">
                   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">

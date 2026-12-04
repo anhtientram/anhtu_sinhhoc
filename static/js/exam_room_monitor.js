@@ -7,7 +7,7 @@
 import { api, formatDateTimeVN, formatDuration } from "./api.js";
 import { escapeHtml } from "./format.js";
 import { renderAntdPagination } from "./table_pagination.js?v=20261129-v24";
-import { SCORING_POLICY_LABELS } from "./exam_room_builder.js?v=20261204-v1";
+import { SCORING_POLICY_LABELS } from "./exam_room_builder.js?v=20261204-v3";
 
 function fmtClockShort(sec) {
   if (sec === null || sec === undefined) return "—";
@@ -120,7 +120,9 @@ export function renderLiveMonitorView({
         !selectedExamId
           ? `<div class="card" style="text-align:center;padding:34px;color:var(--text-muted);">Vui lòng chọn một phòng kiểm tra ở trên để mở <strong>Dashboard Giám sát trực tiếp</strong>.</div>`
           : !liveData
-          ? `<div class="card" style="text-align:center;padding:34px;"><div class="spinner" style="margin:0 auto 10px;"></div>Đang tải trạng thái phòng thi...</div>`
+          ? liveLoading
+            ? `<div class="card" style="text-align:center;padding:34px;"><div class="spinner" style="margin:0 auto 10px;"></div>Đang tải trạng thái phòng thi...</div>`
+            : `<div class="card" style="text-align:center;padding:34px;color:var(--text-muted);">Chưa tải được trạng thái phòng thi. Hãy bấm <strong>↻ Cập nhật ngay</strong> để thử lại.</div>`
           : `
         <!-- 6 THẺ KPI PHÒNG THI TRỰC TIẾP -->
         <div class="er-kpi-grid-6">
@@ -339,8 +341,10 @@ export function renderAttemptsMatrixView({
       ${
         !selectedExamId
           ? `<div class="card" style="text-align:center;padding:34px;color:var(--text-muted);">Vui lòng chọn một phòng kiểm tra để xem bảng điểm từng lượt và cấp quyền làm lại.</div>`
-          : attemptsLoading && !attemptsData
-          ? `<div class="card" style="text-align:center;padding:34px;"><div class="spinner" style="margin:0 auto 10px;"></div>Đang tải bảng lượt thi...</div>`
+          : !attemptsData
+          ? attemptsLoading
+            ? `<div class="card" style="text-align:center;padding:34px;"><div class="spinner" style="margin:0 auto 10px;"></div>Đang tải bảng lượt thi...</div>`
+            : `<div class="card" style="text-align:center;padding:34px;color:var(--text-muted);">Chưa tải được bảng quản lý lượt thi. Hãy chọn lại phòng kiểm tra để thử lại.</div>`
           : `
         <div class="card">
           <div class="rt-card-head">
@@ -410,7 +414,7 @@ export function renderAttemptsMatrixView({
                               }).join("")}
                               <td class="rt-nowrap">${fmtVNScore(st.average_score)}</td>
                               <td class="rt-nowrap">
-                                <span class="rt-num-badge ${st.official_score !== null && st.official_score >= (attemptsData.pass_score || 5) ? "is-green" : st.official_score !== null ? "is-amber" : "is-slate"}">
+                                <span class="rt-num-badge ${st.official_score !== null && st.official_score >= (attemptsData?.pass_score ?? 5) ? "is-green" : st.official_score !== null ? "is-amber" : "is-slate"}">
                                   ${st.official_score !== null ? `${fmtVNScore(st.official_score)} đ` : "Chưa có"}
                                 </span>
                               </td>

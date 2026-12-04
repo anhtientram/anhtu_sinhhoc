@@ -10340,7 +10340,7 @@ body.sh12-protected img {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  height: 210px;
+  min-height: 196px;
   padding: 12px 6px 4px;
   overflow-x: auto;
 }
@@ -10348,7 +10348,6 @@ body.sh12-protected img {
 .er-bar-col {
   flex: 1 1 38px;
   min-width: 34px;
-  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -10366,8 +10365,8 @@ body.sh12-protected img {
 .er-bar-track {
   width: 100%;
   max-width: 34px;
-  flex: 1;
-  min-height: 90px;
+  height: 132px;
+  flex: 0 0 132px;
   border-radius: 8px 8px 4px 4px;
   background: #f1f5f9;
   display: flex;

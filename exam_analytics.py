@@ -2196,6 +2196,8 @@ def build_room_analytics_dashboard(
                 right_cnt = sum(1 for x in st_list if isinstance(x, dict) and x.get("is_correct"))
                 per_st_got = (pts_got / right_cnt) if right_cnt > 0 else 0.0
                 for st_d in st_list:
+                    if not isinstance(st_d, dict):
+                        continue
                     slv = str(st_d.get("cognitive_level") or lv).strip().lower()
                     if slv not in lv_agg:
                         slv = "unclassified"
@@ -2305,6 +2307,26 @@ def build_room_analytics_dashboard(
 
     total_n = len(scores_list)
     total_units_all = tot_correct_units + tot_wrong_units + tot_unanswered_units
+    in_prog_cnt = int(
+        conn.execute(
+            """
+            SELECT COUNT(*) FROM student_review_sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.graded_exam_id = ? AND u.role = 'student' AND s.status = 'in_progress'
+            """,
+            (int(exam_id),),
+        ).fetchone()[0]
+    )
+    admin_test_cnt = int(
+        conn.execute(
+            """
+            SELECT COUNT(*) FROM student_review_sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.graded_exam_id = ? AND u.role != 'student' AND s.status = 'submitted'
+            """,
+            (int(exam_id),),
+        ).fetchone()[0]
+    )
     return 200, {
         "exam_id": int(exam_id),
         "exam_uid": exam["exam_uid"],
@@ -2312,6 +2334,8 @@ def build_room_analytics_dashboard(
         "pass_score": pass_score,
         "max_possible_score": max_possible,
         "attempt_scope": scope,
+        "in_progress_count": in_prog_cnt,
+        "admin_test_count": admin_test_cnt,
         "summary": {
             "total_records": total_n,
             "unique_students": len(by_user),

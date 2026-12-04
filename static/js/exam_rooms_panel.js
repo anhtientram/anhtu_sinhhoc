@@ -9,20 +9,20 @@ import {
   createInitialRoomDraft,
   renderRoomBuilderAndList,
   roomToDraft,
-} from "./exam_room_builder.js?v=20261204-v1";
+} from "./exam_room_builder.js?v=20261204-v3";
 import {
   bindAttemptsMatrixEvents,
   bindLiveMonitorEvents,
   playProctorAlertBeep,
   renderAttemptsMatrixView,
   renderLiveMonitorView,
-} from "./exam_room_monitor.js?v=20261204-v1";
+} from "./exam_room_monitor.js?v=20261204-v3";
 import {
   bindHistoryAndAnalyticsEvents,
   renderAnalyticsDashboardView,
   renderHistorySearchView,
   renderSessionInspectModal,
-} from "./exam_room_analytics.js?v=20261204-v1";
+} from "./exam_room_analytics.js?v=20261204-v3";
 
 let _livePollTimer = null;
 
@@ -85,6 +85,11 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
     anaFilters: { class_name: "", date_from: "", date_to: "", attempt_scope: "official" },
     analyticsData: null,
     analyticsLoading: false,
+    analyticsError: "",
+    baseError: "",
+    liveError: "",
+    attemptsError: "",
+    historyError: "",
 
     // Shared Session Inspect Modal
     inspectModal: null, // { loading, error, data, tab }
@@ -112,23 +117,39 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
   async function loadBaseData(force = false) {
     if (!force && st.poolData && st.exams.length) return;
     st.loading = !st.poolData;
+    st.baseError = "";
     render();
     try {
-      const [exRes, poolRes] = await Promise.all([
+      const [exSettled, poolSettled] = await Promise.allSettled([
         api.getGradedExams("", false),
         api.staffGradedMatrixPool(),
       ]);
-      st.exams = exRes?.exams || [];
-      st.poolData = poolRes || { topics: [], mock_exams: [], classes: [], school_years: [] };
+      if (exSettled.status === "fulfilled") {
+        st.exams = exSettled.value?.exams || [];
+      } else {
+        st.baseError = exSettled.reason?.message || "Không thể tải danh sách phòng kiểm tra.";
+      }
+      if (poolSettled.status === "fulfilled") {
+        st.poolData = poolSettled.value || { topics: [], mock_exams: [], classes: [], school_years: [] };
+      } else {
+        st.poolData = st.poolData || { topics: [], mock_exams: [], classes: [], school_years: [] };
+        const pErr = poolSettled.reason?.message || "Không thể tải dữ liệu ma trận ngân hàng câu hỏi.";
+        st.baseError = st.baseError ? `${st.baseError} · ${pErr}` : pErr;
+      }
+      if (st.baseError) {
+        showToast(st.baseError, "error");
+      }
       if (!st.selectedExamId && st.exams.length) {
         const running = st.exams.find((e) => e.effective_status === "in_progress" || e.effective_status === "open");
-        st.selectedExamId = (running || st.exams[0]).id;
+        const withSub = st.exams.find((e) => Number(e.stats?.submitted || 0) > 0);
+        st.selectedExamId = (running || withSub || st.exams[0]).id;
       }
       if (!st.draft.editingId && st.poolData.school_years?.length && !st.draft.school_year) {
         st.draft.school_year = st.poolData.school_years[0];
       }
     } catch (err) {
-      showToast(err.message || "Không thể tải dữ liệu Phòng kiểm tra.", "error");
+      st.baseError = err.message || "Không thể tải dữ liệu Phòng kiểm tra.";
+      showToast(st.baseError, "error");
     } finally {
       st.loading = false;
       render();
@@ -201,18 +222,29 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
   }
 
   async function loadAnalytics(force = false) {
+    if (!st.selectedExamId && st.exams.length) {
+      const withSub = st.exams.find((e) => Number(e.stats?.submitted || 0) > 0);
+      st.selectedExamId = (withSub || st.exams[0]).id;
+    }
     if (!st.selectedExamId) {
       st.analyticsData = null;
+      st.analyticsError = "";
       render();
       return;
     }
     if (!force && st.analyticsData && Number(st.analyticsData.exam_id) === Number(st.selectedExamId)) return;
     st.analyticsLoading = true;
+    st.analyticsError = "";
     render();
     try {
       st.analyticsData = await api.staffGradedExamAnalytics(st.selectedExamId, st.anaFilters);
     } catch (err) {
-      showToast(err.message || "Không thể tải thống kê phân tích phòng thi.", "error");
+      const statusHint =
+        err?.status === 404
+          ? " (Máy chủ server.py có thể chưa được khởi động lại sau khi cập nhật — hãy dừng và chạy lại lệnh: python3 server.py)"
+          : "";
+      st.analyticsError = `${err.message || "Không thể tải thống kê phân tích phòng thi."}${statusHint}`;
+      showToast(st.analyticsError, "error");
     } finally {
       st.analyticsLoading = false;
       if (isMounted()) render();
@@ -245,14 +277,28 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
   }
 
   function switchView(view, examId = null) {
-    if (examId) st.selectedExamId = examId;
+    if (examId) {
+      st.selectedExamId = examId;
+      st.liveData = null;
+      st.attemptsData = null;
+      st.analyticsData = null;
+    } else if (view === "analytics" && st.exams.length) {
+      const curEx = st.exams.find((e) => Number(e.id) === Number(st.selectedExamId));
+      if (!curEx || Number(curEx.stats?.submitted || 0) === 0) {
+        const withSub = st.exams.find((e) => Number(e.stats?.submitted || 0) > 0);
+        if (withSub && Number(withSub.id) !== Number(st.selectedExamId)) {
+          st.selectedExamId = withSub.id;
+          st.analyticsData = null;
+        }
+      }
+    }
     st.activeView = view;
     syncLivePollTimer();
-    render();
     if (view === "live") loadLive(true);
     else if (view === "attempts") loadAttempts(true);
     else if (view === "history") loadHistory(true);
     else if (view === "analytics") loadAnalytics(true);
+    else render();
   }
 
   function getMergedClasses() {
@@ -274,8 +320,79 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
 
     const activeCount = (st.exams || []).filter((e) => e.effective_status === "open" || e.effective_status === "in_progress").length;
 
+    let subviewHtml = "";
+    try {
+      subviewHtml =
+        st.activeView === "rooms"
+          ? renderRoomBuilderAndList({
+              exams: st.exams,
+              poolData: st.poolData,
+              draft: st.draft,
+              showForm: st.showForm,
+              saving: st.saving,
+              roomSearch: st.roomSearch,
+              roomStatusFilter: st.roomStatusFilter,
+              pgStore,
+              mockPreviewModal: st.mockPreviewModal,
+            })
+          : st.activeView === "live"
+          ? renderLiveMonitorView({
+              exams: st.exams,
+              selectedExamId: st.selectedExamId,
+              liveData: st.liveData,
+              liveLoading: st.liveLoading,
+              liveClassFilter: st.liveClassFilter,
+              liveAutoRefresh: st.liveAutoRefresh,
+              liveSoundAlert: st.liveSoundAlert,
+              selectedSessionUids: st.selectedSessionUids,
+              classes: allClassNames,
+              pgStore,
+            })
+          : st.activeView === "attempts"
+          ? renderAttemptsMatrixView({
+              exams: st.exams,
+              selectedExamId: st.selectedExamId,
+              attemptsData: st.attemptsData,
+              attemptsLoading: st.attemptsLoading,
+              attClassFilter: st.attClassFilter,
+              attSearch: st.attSearch,
+              classes: allClassNames,
+              pgStore,
+            })
+          : st.activeView === "history"
+          ? renderHistorySearchView({
+              exams: st.exams,
+              classes: allClassNames,
+              historyFilters: st.historyFilters,
+              historyData: st.historyData,
+              historyLoading: st.historyLoading,
+              pgStore,
+            })
+          : renderAnalyticsDashboardView({
+              exams: st.exams,
+              classes: allClassNames,
+              selectedExamId: st.selectedExamId,
+              anaFilters: st.anaFilters,
+              analyticsData: st.analyticsData,
+              analyticsLoading: st.analyticsLoading,
+              analyticsError: st.analyticsError,
+              pgStore,
+            });
+    } catch (renderErr) {
+      console.error("[ExamRoomsPanel render error]", renderErr);
+      subviewHtml = `<div class="card" style="border-color:#fecaca;color:#b91c1c;"><strong>Lỗi hiển thị giao diện:</strong> ${String(renderErr?.message || renderErr)}</div>`;
+    }
+
     container.innerHTML = `
       <div class="er-panel-root">
+        ${
+          st.baseError
+            ? `<div class="card" style="border:1.5px solid #fca5a5;background:#fef2f2;color:#991b1b;font-size:0.84rem;">
+                 ⚠️ <strong>Cảnh báo kết nối API Phòng thi:</strong> ${st.baseError.replace(/</g, "&lt;")}
+                 <div style="margin-top:4px;font-size:0.78rem;color:#7f1d1d;">Mẹo: Nếu bạn vừa cập nhật mã nguồn, hãy dừng tiến trình cũ và chạy lại <code>python3 server.py</code> rồi tải lại trang (<code>Cmd + Shift + R</code>).</div>
+               </div>`
+            : ""
+        }
         <div class="er-subnav-bar">
           <button type="button" class="er-subnav-btn ${st.activeView === "rooms" ? "active" : ""}" data-er-tab="rooms">
             📋 Quản lý Phòng thi <span class="er-nav-pill">${st.exams.length}</span>
@@ -295,62 +412,7 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
         </div>
 
         <div class="er-subview-body">
-          ${
-            st.activeView === "rooms"
-              ? renderRoomBuilderAndList({
-                  exams: st.exams,
-                  poolData: st.poolData,
-                  draft: st.draft,
-                  showForm: st.showForm,
-                  saving: st.saving,
-                  roomSearch: st.roomSearch,
-                  roomStatusFilter: st.roomStatusFilter,
-                  pgStore,
-                  mockPreviewModal: st.mockPreviewModal,
-                })
-              : st.activeView === "live"
-              ? renderLiveMonitorView({
-                  exams: st.exams,
-                  selectedExamId: st.selectedExamId,
-                  liveData: st.liveData,
-                  liveLoading: st.liveLoading,
-                  liveClassFilter: st.liveClassFilter,
-                  liveAutoRefresh: st.liveAutoRefresh,
-                  liveSoundAlert: st.liveSoundAlert,
-                  selectedSessionUids: st.selectedSessionUids,
-                  classes: allClassNames,
-                  pgStore,
-                })
-              : st.activeView === "attempts"
-              ? renderAttemptsMatrixView({
-                  exams: st.exams,
-                  selectedExamId: st.selectedExamId,
-                  attemptsData: st.attemptsData,
-                  attemptsLoading: st.attemptsLoading,
-                  attClassFilter: st.attClassFilter,
-                  attSearch: st.attSearch,
-                  classes: allClassNames,
-                  pgStore,
-                })
-              : st.activeView === "history"
-              ? renderHistorySearchView({
-                  exams: st.exams,
-                  classes: allClassNames,
-                  historyFilters: st.historyFilters,
-                  historyData: st.historyData,
-                  historyLoading: st.historyLoading,
-                  pgStore,
-                })
-              : renderAnalyticsDashboardView({
-                  exams: st.exams,
-                  classes: allClassNames,
-                  selectedExamId: st.selectedExamId,
-                  anaFilters: st.anaFilters,
-                  analyticsData: st.analyticsData,
-                  analyticsLoading: st.analyticsLoading,
-                  pgStore,
-                })
-          }
+          ${subviewHtml}
         </div>
         ${renderSessionInspectModal(st.inspectModal)}
       </div>
@@ -465,6 +527,9 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
       },
       setSelectedExam: (eid, targetView) => {
         st.selectedExamId = eid;
+        st.liveData = null;
+        st.attemptsData = null;
+        st.analyticsData = null;
         st.selectedSessionUids.clear();
         st.lastAlertId = 0;
         syncLivePollTimer();
