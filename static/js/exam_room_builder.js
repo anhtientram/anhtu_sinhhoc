@@ -23,6 +23,135 @@ export const PUBLISH_MODE_LABELS = {
   full: "🔓 Công bố điểm, đáp án & lời giải",
 };
 
+const PUBLISH_MODE_SHORT = {
+  hidden: { text: "🔒 Ẩn ĐA", cls: "is-hidden" },
+  score_only: { text: "📊 Chỉ điểm", cls: "is-score" },
+  score_and_answers: { text: "✓ Điểm & ĐA", cls: "is-ans" },
+  full: { text: "🔓 Full ĐA", cls: "is-full" },
+};
+
+function compactDateVN(iso) {
+  if (!iso) return "";
+  const s = formatDateTimeVN(iso);
+  if (!s || s === "—") return "";
+  const parts = s.split(",").map((x) => x.trim());
+  if (parts.length < 2) return s;
+  const time = parts[0].slice(0, 5);
+  const date = parts[1].replace(/\/\d{4}$/, "");
+  return `${date} ${time}`;
+}
+
+function kebabButtonHtml(dataAttrs, label = "Thao tác phòng kiểm tra") {
+  return `<button type="button" class="rt-kebab-btn" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}" ${dataAttrs}>
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <circle cx="8" cy="3.2" r="1.35"></circle>
+      <circle cx="8" cy="8" r="1.35"></circle>
+      <circle cx="8" cy="12.8" r="1.35"></circle>
+    </svg>
+  </button>`;
+}
+
+let _activeRoomMenuEl = null;
+let _activeRoomMenuAnchor = null;
+let _roomMenuCleanupListeners = null;
+
+export function closeRoomActionMenu() {
+  if (_activeRoomMenuEl) {
+    _activeRoomMenuEl.remove();
+    _activeRoomMenuEl = null;
+  }
+  if (_activeRoomMenuAnchor) {
+    _activeRoomMenuAnchor.setAttribute("aria-expanded", "false");
+    _activeRoomMenuAnchor = null;
+  }
+  if (_roomMenuCleanupListeners) {
+    _roomMenuCleanupListeners();
+    _roomMenuCleanupListeners = null;
+  }
+}
+
+function openRoomActionMenu(anchorBtn, items) {
+  if (_activeRoomMenuAnchor === anchorBtn && _activeRoomMenuEl) {
+    closeRoomActionMenu();
+    return;
+  }
+  closeRoomActionMenu();
+
+  const menu = document.createElement("div");
+  menu.id = "rt-action-menu-portal";
+  menu.className = "rt-action-menu";
+  menu.setAttribute("role", "menu");
+
+  menu.innerHTML = items
+    .map((it, idx) => {
+      if (it.type === "divider") return `<div class="rt-action-divider"></div>`;
+      if (it.type === "label") return `<div class="rt-action-group-lbl">${escapeHtml(it.text)}</div>`;
+      return `<button type="button" class="rt-action-item${it.danger ? " is-danger" : ""}${it.active ? " is-active" : ""}" role="menuitem" data-er-menu-idx="${idx}" ${it.disabled ? "disabled" : ""}>${escapeHtml(it.label)}</button>`;
+    })
+    .join("");
+
+  menu.style.visibility = "hidden";
+  document.body.appendChild(menu);
+
+  const rect = anchorBtn.getBoundingClientRect();
+  const mRect = menu.getBoundingClientRect();
+  let top = rect.bottom + 6;
+  if (top + mRect.height > window.innerHeight - 10) {
+    top = rect.top - mRect.height - 6;
+  }
+  top = Math.max(10, Math.min(top, window.innerHeight - mRect.height - 10));
+  let left = rect.right - mRect.width;
+  if (left < 10) left = Math.max(10, rect.left);
+  if (left + mRect.width > window.innerWidth - 10) {
+    left = Math.max(10, window.innerWidth - mRect.width - 10);
+  }
+  menu.style.top = `${Math.round(top)}px`;
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.visibility = "visible";
+
+  anchorBtn.setAttribute("aria-expanded", "true");
+  _activeRoomMenuEl = menu;
+  _activeRoomMenuAnchor = anchorBtn;
+
+  menu.querySelectorAll("[data-er-menu-idx]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const idx = Number(btn.dataset.erMenuIdx);
+      const item = items[idx];
+      closeRoomActionMenu();
+      if (item && typeof item.onClick === "function" && !item.disabled) {
+        item.onClick();
+      }
+    });
+  });
+
+  const onDocClick = (e) => {
+    if (!menu.contains(e.target) && !anchorBtn.contains(e.target)) closeRoomActionMenu();
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") closeRoomActionMenu();
+  };
+  const onScroll = (e) => {
+    if (e && e.target && menu.contains(e.target)) return;
+    closeRoomActionMenu();
+  };
+  const onResize = () => closeRoomActionMenu();
+
+  setTimeout(() => {
+    document.addEventListener("click", onDocClick);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+  }, 0);
+
+  _roomMenuCleanupListeners = () => {
+    document.removeEventListener("click", onDocClick);
+    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("scroll", onScroll, true);
+    window.removeEventListener("resize", onResize);
+  };
+}
+
 export const SHUFFLE_MODE_LABELS = {
   none: "Không trộn đề (giữ nguyên thứ tự)",
   questions_only: "Chỉ trộn thứ tự câu hỏi",
@@ -835,16 +964,14 @@ export function renderRoomBuilderAndList({
         </div>
 
         <div class="rt-table-wrap">
-          <table class="rt-table">
+          <table class="rt-table er-rooms-table">
             <thead>
               <tr>
-                <th>Mã &amp; Tên phòng</th>
-                <th>Nguồn đề &amp; Cấu trúc</th>
-                <th>Phân lớp &amp; PIN</th>
-                <th>Lịch &amp; Lượt</th>
+                <th>Phòng kiểm tra</th>
+                <th>Đề &amp; Phân lớp</th>
+                <th>Lịch &amp; Bài làm</th>
                 <th>Trạng thái</th>
-                <th>Công bố</th>
-                <th>Thao tác</th>
+                <th style="width:44px;text-align:right;"></th>
               </tr>
             </thead>
             <tbody>
@@ -856,82 +983,67 @@ export function renderRoomBuilderAndList({
                         const est = ex.stats || { in_progress: 0, submitted: 0, flagged: 0, unique_students: 0 };
                         const stObj = ex.structure || {};
                         const totQRoom = stObj.total_questions || (Number(stObj.mcq?.count || 0) + Number(stObj.true_false?.count || 0) + Number(stObj.short_answer?.count || 0));
-                        const srcBadge =
+                        const srcShort =
                           ex.source_type === "mock_exam"
                             ? "🎓 Thi thử TN"
                             : ex.source_type === "matrix"
-                            ? "📐 Ma trận 3 mức"
+                            ? "📐 Ma trận"
                             : "📚 Ngân hàng";
+                        const classSummary = ex.restrict_by_class
+                          ? `${(ex.allowed_classes || []).slice(0, 2).map(escapeHtml).join(", ")}${(ex.allowed_classes || []).length > 2 ? ` +${ex.allowed_classes.length - 2}` : ""}`
+                          : "Tất cả lớp";
+                        const openText = compactDateVN(ex.opens_at) || "Ngay lập tức";
+                        const closeText = compactDateVN(ex.closes_at) || "Đóng thủ công";
+                        const pubShort = PUBLISH_MODE_SHORT[ex.publish_mode] || PUBLISH_MODE_SHORT.hidden;
                         return `
                           <tr>
                             <td>
                               <div class="rt-stack">
-                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                                  <code style="font-size:0.74rem;padding:1px 6px;border-radius:4px;background:#f1f5f9;font-weight:700;">${escapeHtml(ex.exam_uid)}</code>
-                                  <span class="rt-primary">${escapeHtml(ex.title)}</span>
-                                </div>
-                                <span class="rt-sub">${escapeHtml(ex.subject || "Sinh học 12")} · Khối ${escapeHtml(ex.grade_level || "12")}${ex.school_year ? ` · ${escapeHtml(ex.school_year)}` : ""}</span>
-                              </div>
-                            </td>
-                            <td>
-                              <div class="rt-stack">
-                                <span class="rt-num-badge is-blue" style="width:fit-content;">${srcBadge}</span>
-                                <span class="rt-sub">${totQRoom} câu · ${stObj.total_points || 10}đ · ${ex.duration_minutes}${ex.extra_minutes ? `+${ex.extra_minutes}` : ""} phút</span>
-                              </div>
-                            </td>
-                            <td>
-                              <div class="rt-stack">
-                                <span style="font-size:0.79rem;font-weight:600;">
-                                  ${ex.restrict_by_class ? `${(ex.allowed_classes || []).slice(0, 3).map(escapeHtml).join(", ")}${(ex.allowed_classes || []).length > 3 ? ` +${ex.allowed_classes.length - 3}` : ""}` : "Tất cả lớp"}
-                                </span>
+                                <button type="button" class="rt-primary-link" data-er-open-live="${ex.id}" title="Mở Giám sát trực tiếp">${escapeHtml(ex.title)}</button>
                                 <span class="rt-sub">
-                                  ${ex.access_pin ? `PIN: <strong style="color:#0f4c46;letter-spacing:0.08em;">${escapeHtml(ex.access_pin)}</strong> <button type="button" class="btn btn-ghost btn-sm" style="padding:0 4px;font-size:0.72rem;" data-er-copy-pin="${escapeHtml(ex.access_pin)}">📋</button>` : "Không dùng PIN"}
+                                  <code class="er-uid-code">${escapeHtml(ex.exam_uid)}</code>
+                                  · ${escapeHtml(ex.subject || "Sinh học 12")} · Khối ${escapeHtml(ex.grade_level || "12")}${ex.school_year ? ` · ${escapeHtml(ex.school_year)}` : ""}
                                 </span>
                               </div>
                             </td>
-                            <td class="rt-nowrap">
+                            <td>
                               <div class="rt-stack">
-                                <span class="rt-sub">Mở: ${ex.opens_at ? formatDateTimeVN(ex.opens_at) : "Ngay"}</span>
-                                <span class="rt-sub">Đóng: ${ex.closes_at ? formatDateTimeVN(ex.closes_at) : "Mở tay"}</span>
-                                <span class="rt-sub">Tối đa <strong>${ex.max_attempts || 1} lượt</strong> · Đang thi: <strong>${est.in_progress}</strong> · Đã nộp: <strong>${est.submitted}</strong></span>
+                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                  <span class="rt-num-badge is-blue" style="width:fit-content;">${srcShort}</span>
+                                  <span style="font-size:0.78rem;color:var(--text-main);font-weight:600;">${totQRoom} câu · ${ex.duration_minutes}${ex.extra_minutes ? `+${ex.extra_minutes}` : ""}p · ${stObj.total_points || 10}đ</span>
+                                </div>
+                                <span class="rt-sub">
+                                  ${classSummary}${ex.access_pin ? ` · <button type="button" class="er-pin-chip" data-er-copy-pin="${escapeHtml(ex.access_pin)}" title="Nhấn để sao chép Mã PIN">PIN: ${escapeHtml(ex.access_pin)} 📋</button>` : ""}
+                                </span>
+                              </div>
+                            </td>
+                            <td class="er-sched-cell">
+                              <div class="rt-stack" style="gap:2px;">
+                                <span class="er-sched-line"><span class="er-sched-k">Mở:</span> <strong>${openText}</strong></span>
+                                <span class="er-sched-line"><span class="er-sched-k">Đóng:</span> <strong>${closeText}</strong></span>
+                                <span class="er-sched-stats">Đang thi <strong>${est.in_progress}</strong> · Đã nộp <strong>${est.submitted}</strong> · Tối đa <strong>${ex.max_attempts || 1} lượt</strong></span>
                               </div>
                             </td>
                             <td class="rt-nowrap">
-                              <span class="rt-num-badge ${badge.cls}">● ${badge.label}</span>
-                              ${est.flagged > 0 ? `<div class="rt-sub" style="color:#b91c1c;font-weight:700;">🔴 ${est.flagged} nghi vấn</div>` : ""}
-                            </td>
-                            <td>
-                              <select class="form-control form-control-sm" style="min-width:150px;font-size:0.76rem;" data-er-quick-pub="${ex.id}">
-                                ${Object.entries(PUBLISH_MODE_LABELS)
-                                  .map(([k, v]) => `<option value="${k}" ${ex.publish_mode === k ? "selected" : ""}>${escapeHtml(v)}</option>`)
-                                  .join("")}
-                              </select>
-                            </td>
-                            <td>
-                              <div style="display:flex;gap:4px;flex-wrap:wrap;max-width:250px;">
-                                <button type="button" class="btn btn-primary btn-sm" data-er-open-live="${ex.id}" title="Giám sát trực tiếp">📡 Giám sát</button>
-                                <button type="button" class="btn btn-secondary btn-sm" data-er-open-att="${ex.id}" title="Quản lý nhiều lượt thi">🔁 Lượt</button>
-                                <button type="button" class="btn btn-secondary btn-sm" data-er-open-ana="${ex.id}" title="Thống kê & Excel">📊 KQ</button>
-                                <button type="button" class="btn btn-ghost btn-sm" data-er-edit="${ex.id}" title="Chỉnh sửa phòng">✏️</button>
-                                <button type="button" class="btn btn-ghost btn-sm" data-er-clone="${ex.id}" title="Sao chép cấu hình phòng">📑</button>
-                                <button type="button" class="btn btn-ghost btn-sm" data-er-extend="${ex.id}" title="Gia hạn thời gian">⏱+</button>
-                                <button type="button" class="btn btn-ghost btn-sm" data-er-toggle-status="${ex.id}" data-cur-status="${ex.effective_status}" title="${ex.effective_status === "open" || ex.effective_status === "in_progress" ? "Đóng phòng" : "Mở phòng"}">
-                                  ${ex.effective_status === "open" || ex.effective_status === "in_progress" ? "⏹" : "▶"}
-                                </button>
-                                ${ex.effective_status !== "ended" ? `<button type="button" class="btn btn-ghost btn-sm" data-er-end-room="${ex.id}" title="Kết thúc phòng">🏁</button>` : ""}
-                                <button type="button" class="btn btn-ghost btn-sm" style="color:var(--red);" data-er-delete="${ex.id}" title="Xoá / Lưu trữ">🗑</button>
+                              <div class="rt-stack" style="gap:4px;">
+                                <span class="rt-num-badge ${badge.cls}" style="width:fit-content;">● ${badge.label}</span>
+                                <button type="button" class="er-pub-chip ${pubShort.cls}" data-er-pub-menu="${ex.id}" aria-haspopup="menu" aria-expanded="false" title="Đổi chế độ công bố điểm & đáp án">${pubShort.text} ▾</button>
+                                ${est.flagged > 0 ? `<span class="rt-sub" style="color:#b91c1c;font-weight:700;">🔴 ${est.flagged} nghi vấn</span>` : ""}
                               </div>
+                            </td>
+                            <td style="text-align:right;white-space:nowrap;">
+                              ${kebabButtonHtml(`data-er-room-menu="${ex.id}"`)}
                             </td>
                           </tr>
                         `;
                       })
                       .join("")
-                  : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:26px;">Chưa có phòng kiểm tra nào. Nhấn <strong>＋ Tạo phòng kiểm tra mới</strong> để bắt đầu.</td></tr>`
+                  : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:26px;">Chưa có phòng kiểm tra nào. Nhấn <strong>＋ Tạo phòng kiểm tra mới</strong> để bắt đầu.</td></tr>`
               }
             </tbody>
           </table>
         </div>
-        ${renderAntdPagination(roomsPage, { unitLabel: "phòng kiểm tra" })}
+        ${renderAntdPagination(roomsPage, { unitLabel: "phòng kiểm tra", sizeOptions: [8, 10, 20, 50] })}
       </div>
 
       ${mockPreviewModal ? renderMockPreviewModal(mockPreviewModal) : ""}
@@ -1400,7 +1512,8 @@ export function bindRoomBuilderEvents(container, ctx) {
 
   // Room list actions
   container.querySelectorAll("[data-er-copy-pin]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
       const pin = btn.dataset.erCopyPin || "";
       try {
         await navigator.clipboard.writeText(pin);
@@ -1411,100 +1524,165 @@ export function bindRoomBuilderEvents(container, ctx) {
     });
   });
 
-  container.querySelectorAll("[data-er-quick-pub]").forEach((sel) => {
-    sel.addEventListener("change", async () => {
-      const eid = Number(sel.dataset.erQuickPub);
-      try {
-        await api.staffUpdateGradedExam(eid, { publish_mode: sel.value });
-        showToast(`Đã đổi chế độ công bố: ${PUBLISH_MODE_LABELS[sel.value] || sel.value}`, "success");
-        await onReloadRooms(true);
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+  container.querySelectorAll("[data-er-open-live]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      closeRoomActionMenu();
+      onSwitchTab("live", Number(btn.dataset.erOpenLive));
     });
   });
 
-  container.querySelectorAll("[data-er-open-live]").forEach((btn) => {
-    btn.addEventListener("click", () => onSwitchTab("live", Number(btn.dataset.erOpenLive)));
-  });
-  container.querySelectorAll("[data-er-open-att]").forEach((btn) => {
-    btn.addEventListener("click", () => onSwitchTab("attempts", Number(btn.dataset.erOpenAtt)));
-  });
-  container.querySelectorAll("[data-er-open-ana]").forEach((btn) => {
-    btn.addEventListener("click", () => onSwitchTab("analytics", Number(btn.dataset.erOpenAna)));
-  });
-  container.querySelectorAll("[data-er-edit]").forEach((btn) => {
-    btn.addEventListener("click", () => ctx.startEditRoom(Number(btn.dataset.erEdit)));
-  });
-  container.querySelectorAll("[data-er-clone]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const eid = Number(btn.dataset.erClone);
-      try {
-        const res = await api.staffCloneGradedExam(eid, { room_status: "draft" });
-        showToast(res.message || "Đã sao chép cấu hình phòng thi!", "success");
-        await onReloadRooms(true);
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+  container.querySelectorAll("[data-er-pub-menu]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const eid = Number(btn.dataset.erPubMenu);
+      const ex = (ctx.exams || []).find((item) => Number(item.id) === eid);
+      const curMode = ex?.publish_mode || "hidden";
+      openRoomActionMenu(
+        btn,
+        Object.entries(PUBLISH_MODE_LABELS).map(([mode, label]) => ({
+          label,
+          active: curMode === mode,
+          onClick: async () => {
+            if (curMode === mode) return;
+            try {
+              await api.staffUpdateGradedExam(eid, { publish_mode: mode });
+              showToast(`Đã đổi chế độ công bố: ${label}`, "success");
+              await onReloadRooms(true);
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          },
+        }))
+      );
     });
   });
-  container.querySelectorAll("[data-er-extend]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const eid = Number(btn.dataset.erExtend);
-      const minsRaw = window.prompt("Nhập số phút muốn gia hạn thêm cho phòng kiểm tra (1–120 phút):", "10");
-      if (!minsRaw) return;
-      const mins = parseInt(minsRaw, 10);
-      if (!Number.isFinite(mins) || mins < 1 || mins > 120) {
-        showToast("Số phút gia hạn phải từ 1 đến 120.", "error");
-        return;
+
+  container.querySelectorAll("[data-er-room-menu]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const eid = Number(btn.dataset.erRoomMenu);
+      const ex = (ctx.exams || []).find((item) => Number(item.id) === eid);
+      const curStatus = ex?.effective_status || "open";
+      const isRunning = curStatus === "open" || curStatus === "in_progress";
+
+      const items = [
+        { type: "label", text: "Theo dõi & Báo cáo" },
+        {
+          label: "📡 Giám sát trực tiếp",
+          onClick: () => onSwitchTab("live", eid),
+        },
+        {
+          label: "🔁 Quản lý lượt thi & cấp quyền",
+          onClick: () => onSwitchTab("attempts", eid),
+        },
+        {
+          label: "📊 Thống kê, Biểu đồ & Excel",
+          onClick: () => onSwitchTab("analytics", eid),
+        },
+        { type: "divider" },
+        { type: "label", text: "Cấu hình phòng" },
+        {
+          label: "✏️ Chỉnh sửa phòng",
+          onClick: () => ctx.startEditRoom(eid),
+        },
+        {
+          label: "📑 Sao chép cấu hình phòng",
+          onClick: async () => {
+            try {
+              const res = await api.staffCloneGradedExam(eid, { room_status: "draft" });
+              showToast(res.message || "Đã sao chép cấu hình phòng thi!", "success");
+              await onReloadRooms(true);
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          },
+        },
+        {
+          label: "⏱ Gia hạn thời gian",
+          onClick: async () => {
+            const minsRaw = window.prompt("Nhập số phút muốn gia hạn thêm cho phòng kiểm tra (1–120 phút):", "10");
+            if (!minsRaw) return;
+            const mins = parseInt(minsRaw, 10);
+            if (!Number.isFinite(mins) || mins < 1 || mins > 120) {
+              showToast("Số phút gia hạn phải từ 1 đến 120.", "error");
+              return;
+            }
+            try {
+              const res = await api.staffExtendExamTime(eid, { add_minutes: mins, reason: `Gia hạn thêm ${mins} phút` });
+              showToast(res.message || `Đã gia hạn thêm ${mins} phút!`, "success");
+              await onReloadRooms(true);
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          },
+        },
+      ];
+
+      if (ex?.access_pin) {
+        items.push({
+          label: `📋 Sao chép PIN (${ex.access_pin})`,
+          onClick: async () => {
+            try {
+              await navigator.clipboard.writeText(ex.access_pin);
+              showToast(`Đã sao chép Mã PIN: ${ex.access_pin}`, "success");
+            } catch {
+              showToast(`Mã PIN: ${ex.access_pin}`, "info");
+            }
+          },
+        });
       }
-      try {
-        const res = await api.staffExtendExamTime(eid, { add_minutes: mins, reason: `Gia hạn thêm ${mins} phút` });
-        showToast(res.message || `Đã gia hạn thêm ${mins} phút!`, "success");
-        await onReloadRooms(true);
-      } catch (err) {
-        showToast(err.message, "error");
+
+      items.push(
+        { type: "divider" },
+        { type: "label", text: "Trạng thái phòng" },
+        {
+          label: isRunning ? "⏹ Đóng phòng" : "▶ Mở phòng",
+          onClick: async () => {
+            const nextSt = isRunning ? "closed" : "open";
+            try {
+              await api.staffUpdateGradedExam(eid, { room_status: nextSt, is_active: nextSt === "open" });
+              showToast(nextSt === "open" ? "▶ Đã mở phòng kiểm tra." : "⏹ Đã đóng phòng kiểm tra.", "success");
+              await onReloadRooms(true);
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          },
+        }
+      );
+
+      if (curStatus !== "ended") {
+        items.push({
+          label: "🏁 Kết thúc phòng",
+          danger: true,
+          onClick: async () => {
+            if (!window.confirm("Xác nhận KẾT THÚC phòng kiểm tra này?\nHọc sinh sẽ không thể vào thêm lượt mới (dữ liệu điểm và lịch sử được giữ nguyên 100%).")) return;
+            try {
+              await api.staffUpdateGradedExam(eid, { room_status: "ended", is_active: false });
+              showToast("🏁 Đã chuyển phòng sang trạng thái Đã kết thúc.", "success");
+              await onReloadRooms(true);
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          },
+        });
       }
-    });
-  });
-  container.querySelectorAll("[data-er-toggle-status]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const eid = Number(btn.dataset.erToggleStatus);
-      const cur = btn.dataset.curStatus;
-      const nextSt = cur === "open" || cur === "in_progress" ? "closed" : "open";
-      try {
-        await api.staffUpdateGradedExam(eid, { room_status: nextSt, is_active: nextSt === "open" });
-        showToast(nextSt === "open" ? "▶ Đã mở phòng kiểm tra." : "⏹ Đã đóng phòng kiểm tra.", "success");
-        await onReloadRooms(true);
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    });
-  });
-  container.querySelectorAll("[data-er-end-room]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const eid = Number(btn.dataset.erEndRoom);
-      if (!window.confirm("Xác nhận KẾT THÚC phòng kiểm tra này?\nHọc sinh sẽ không thể vào thêm lượt mới (dữ liệu điểm và lịch sử được giữ nguyên 100%).")) return;
-      try {
-        await api.staffUpdateGradedExam(eid, { room_status: "ended", is_active: false });
-        showToast("🏁 Đã chuyển phòng sang trạng thái Đã kết thúc.", "success");
-        await onReloadRooms(true);
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    });
-  });
-  container.querySelectorAll("[data-er-delete]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const eid = Number(btn.dataset.erDelete);
-      if (!window.confirm("Xác nhận xoá/lưu trữ phòng kiểm tra này?\nNếu phòng đã có bài làm, hệ thống sẽ chỉ Kết thúc phòng và bảo toàn 100% điểm & nhật ký.")) return;
-      try {
-        const res = await api.staffDeleteGradedExam(eid);
-        showToast(res.message || "Đã xoá phòng kiểm tra.", "success");
-        await onReloadRooms(true);
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+
+      items.push({
+        label: "🗑 Xoá / Lưu trữ phòng",
+        danger: true,
+        onClick: async () => {
+          if (!window.confirm("Xác nhận xoá/lưu trữ phòng kiểm tra này?\nNếu phòng đã có bài làm, hệ thống sẽ chỉ Kết thúc phòng và bảo toàn 100% điểm & nhật ký.")) return;
+          try {
+            const res = await api.staffDeleteGradedExam(eid);
+            showToast(res.message || "Đã xoá phòng kiểm tra.", "success");
+            await onReloadRooms(true);
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        },
+      });
+
+      openRoomActionMenu(btn, items);
     });
   });
 }

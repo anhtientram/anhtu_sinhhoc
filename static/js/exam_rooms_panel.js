@@ -6,10 +6,11 @@ import { bindAntdPaginationEvents, createPaginationStore } from "./table_paginat
 import {
   bindRoomBuilderEvents,
   buildRoomPayloadFromDraft,
+  closeRoomActionMenu,
   createInitialRoomDraft,
   renderRoomBuilderAndList,
   roomToDraft,
-} from "./exam_room_builder.js?v=20261204-v3";
+} from "./exam_room_builder.js?v=20261206-v43";
 import {
   bindAttemptsMatrixEvents,
   bindLiveMonitorEvents,
@@ -27,6 +28,7 @@ import {
 let _livePollTimer = null;
 
 export function stopExamRoomsTimers() {
+  closeRoomActionMenu();
   if (_livePollTimer) {
     clearInterval(_livePollTimer);
     _livePollTimer = null;
@@ -277,6 +279,7 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
   }
 
   function switchView(view, examId = null) {
+    closeRoomActionMenu();
     if (examId) {
       st.selectedExamId = examId;
       st.liveData = null;
@@ -310,6 +313,7 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
   }
 
   function render() {
+    closeRoomActionMenu();
     if (!isMounted()) return;
     const allClassNames = getMergedClasses();
 
@@ -430,6 +434,7 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
     const commonCtx = {
       activeView: st.activeView,
       selectedExamId: st.selectedExamId,
+      exams: st.exams,
       draft: st.draft,
       poolData: st.poolData,
       liveData: st.liveData,
