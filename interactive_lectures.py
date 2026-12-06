@@ -735,9 +735,6 @@ def _extract_smartart_texts(zf: zipfile.ZipFile, diagram_data_part: str) -> list
     out = []
     try:
         root = ET.fromstring(zf.read(diagram_data_part))
-        for pt in root.iter():
-            if pt.tag.endswith("}t") and pt.text:
-                pass
         # Lấy theo từng node <dgm:pt> để gom đúng từng ô SmartArt
         for pt in root.findall(".//dgm:pt", NS):
             t_node = pt.find("dgm:t", NS)
@@ -750,6 +747,667 @@ def _extract_smartart_texts(zf: zipfile.ZipFile, diagram_data_part: str) -> list
     except Exception:
         pass
     return out
+
+
+# ---------------------- LAYOUT & POWERPOINT ANIMATION (<p:timing>) PARSER ----------------------
+
+_SCHEME_COLOR_FALLBACK = {
+    "lt1": "#ffffff",
+    "bg1": "#ffffff",
+    "lt2": "#f1f5f9",
+    "bg2": "#f8fafc",
+    "dk1": "#0f172a",
+    "tx1": "#0f172a",
+    "dk2": "#1e293b",
+    "tx2": "#334155",
+    "accent1": "#0f766e",
+    "accent2": "#0369a1",
+    "accent3": "#15803d",
+    "accent4": "#b45309",
+    "accent5": "#4f46e5",
+    "accent6": "#be123c",
+}
+
+
+def _extract_color_hex(parent_el) -> str:
+    """Trích mã màu #RRGGBB từ <a:solidFill> bên trong 1 element OOXML."""
+    if parent_el is None:
+        return ""
+    sf = parent_el.find("a:solidFill", NS)
+    if sf is None:
+        return ""
+    srgb = sf.find("a:srgbClr", NS)
+    if srgb is not None and srgb.attrib.get("val"):
+        val = srgb.attrib["val"].strip()
+        if re.fullmatch(r"[0-9a-fA-F]{6}", val):
+            return f"#{val.lower()}"
+    sch = sf.find("a:schemeClr", NS)
+    if sch is not None and sch.attrib.get("val"):
+        key = sch.attrib["val"].strip().lower()
+        return _SCHEME_COLOR_FALLBACK.get(key, "")
+    return ""
+
+
+def _parse_slide_size(pres_root) -> tuple:
+    """Đọc kích thước slide <p:sldSz cx cy> (mặc định widescreen 16:9: 12192000 x 6858000 EMUs)."""
+    cx, cy = 12192000, 6858000
+    if pres_root is not None:
+        sz = pres_root.find("p:sldSz", NS)
+        if sz is not None:
+            try:
+                cx_v = int(sz.attrib.get("cx") or 0)
+                cy_v = int(sz.attrib.get("cy") or 0)
+                if cx_v > 0 and cy_v > 0:
+                    cx, cy = cx_v, cy_v
+            except Exception:
+                pass
+    ratio = round(cx / float(cy), 4)
+    return cx, cy, ratio
+
+
+def _extract_slide_background(
+    zf: zipfile.ZipFile,
+    slide_root,
+    slide_part: str,
+    slide_rels: dict,
+    assets_dir: str,
+    lecture_uid: str,
+    saved_media_cache: dict,
+) -> dict:
+    """Trích màu nền / gradient / ảnh nền của slide (kể cả kế thừa từ slideLayout)."""
+    def _parse_bg_node(bg_el, part_path, rels_map):
+        if bg_el is None:
+            return None
+        bg_pr = bg_el.find("p:bgPr", NS)
+        if bg_pr is None:
+            return None
+        solid = _extract_color_hex(bg_pr)
+        if solid:
+            return {"type": "color", "color": solid}
+        grad = bg_pr.find("a:gradFill", NS)
+        if grad is not None:
+            stops = []
+            for gs in grad.findall(".//a:gs", NS):
+                srgb = gs.find("a:srgbClr", NS)
+                if srgb is not None and srgb.attrib.get("val"):
+                    stops.append("#" + srgb.attrib["val"].strip().lower())
+                else:
+                    sch = gs.find("a:schemeClr", NS)
+                    if sch is not None and sch.attrib.get("val"):
+                        c = _SCHEME_COLOR_FALLBACK.get(sch.attrib["val"].strip().lower(), "")
+                        if c:
+                            stops.append(c)
+            if len(stops) >= 2:
+                return {"type": "gradient", "from": stops[0], "to": stops[-1]}
+            if len(stops) == 1:
+                return {"type": "color", "color": stops[0]}
+        blip_fill = bg_pr.find("a:blipFill", NS)
+        if blip_fill is not None:
+            blip = blip_fill.find(".//a:blip", NS)
+            if blip is not None:
+                rid = blip.attrib.get(f"{{{NS['r']}}}embed") or ""
+                rel = rels_map.get(rid)
+                if rel:
+                    mp = _resolve_zip_target(part_path, rel["target"])
+                    if mp in zf.namelist():
+                        raw_b = zf.read(mp)
+                        img_b, img_ext = _detect_media_image_bytes(raw_b, posixpath.splitext(mp)[1])
+                        if img_b and img_ext:
+                            sha = hashlib.sha1(img_b).hexdigest()[:14]
+                            if sha not in saved_media_cache:
+                                fname = f"bg_{sha}{img_ext}"
+                                with open(os.path.join(assets_dir, fname), "wb") as fb:
+                                    fb.write(img_b)
+                                saved_media_cache[sha] = f"/uploads/lectures/{lecture_uid}/{fname}"
+                            return {"type": "image", "url": saved_media_cache[sha]}
+        return None
+
+    csld = slide_root.find("p:cSld", NS)
+    if csld is not None:
+        res = _parse_bg_node(csld.find("p:bg", NS), slide_part, slide_rels)
+        if res:
+            return res
+
+    # Kế thừa từ slideLayout nếu slide không tự đặt nền
+    for rel in slide_rels.values():
+        if "slidelayout" in (rel.get("type") or "").lower():
+            ly_part = _resolve_zip_target(slide_part, rel["target"])
+            if ly_part in zf.namelist():
+                try:
+                    ly_root = ET.fromstring(zf.read(ly_part))
+                    ly_rels = _parse_rels_xml(
+                        zf,
+                        posixpath.join(posixpath.dirname(ly_part), "_rels", posixpath.basename(ly_part) + ".rels"),
+                    )
+                    ly_csld = ly_root.find("p:cSld", NS)
+                    if ly_csld is not None:
+                        res = _parse_bg_node(ly_csld.find("p:bg", NS), ly_part, ly_rels)
+                        if res:
+                            return res
+                except Exception:
+                    pass
+    return {"type": "default"}
+
+
+def _extract_xfrm_emu(el):
+    """Lấy (x, y, cx, cy) theo đơn vị EMU từ <p:spPr>/<a:xfrm> hoặc <p:xfrm>."""
+    xfrm = None
+    sp_pr = el.find("p:spPr", NS)
+    if sp_pr is not None:
+        xfrm = sp_pr.find("a:xfrm", NS)
+    if xfrm is None:
+        xfrm = el.find("p:xfrm", NS)
+    if xfrm is None:
+        grp_pr = el.find("p:grpSpPr", NS)
+        if grp_pr is not None:
+            xfrm = grp_pr.find("a:xfrm", NS)
+    if xfrm is None:
+        return None
+    off = xfrm.find("a:off", NS)
+    ext = xfrm.find("a:ext", NS)
+    if off is None or ext is None:
+        return None
+    try:
+        return (
+            float(off.attrib.get("x") or 0),
+            float(off.attrib.get("y") or 0),
+            float(ext.attrib.get("cx") or 0),
+            float(ext.attrib.get("cy") or 0),
+        )
+    except Exception:
+        return None
+
+
+def _map_emu_box_to_pct(emu_box, slide_cx: float, slide_cy: float, grp_ctx=None):
+    """Quy đổi tọa độ EMU (kể cả bên trong p:grpSp lồng nhau) sang phần trăm 0..100 trên khung hình 16:9."""
+    if emu_box is None:
+        return None
+    x, y, cx, cy = emu_box
+    if grp_ctx is not None:
+        gx, gy, gcx, gcy, ch_x, ch_y, ch_cx, ch_cy = grp_ctx
+        if ch_cx > 0 and ch_cy > 0:
+            x = gx + ((x - ch_x) / ch_cx) * gcx
+            y = gy + ((y - ch_y) / ch_cy) * gcy
+            cx = (cx / ch_cx) * gcx
+            cy = (cy / ch_cy) * gcy
+    if cx <= 0 or cy <= 0:
+        return None
+    x_pct = round(max(0.0, min(96.0, (x / slide_cx) * 100.0)), 2)
+    y_pct = round(max(0.0, min(94.0, (y / slide_cy) * 100.0)), 2)
+    w_pct = round(max(4.0, min(100.0 - x_pct, (cx / slide_cx) * 100.0)), 2)
+    h_pct = round(max(4.0, min(100.0 - y_pct, (cy / slide_cy) * 100.0)), 2)
+    return {"x": x_pct, "y": y_pct, "w": w_pct, "h": h_pct}
+
+
+def _extract_rich_paragraphs(tx_body, slide_cx: float, is_title: bool = False) -> list:
+    """Trích từng đoạn văn kèm p_idx gốc trong XML (để khớp <p:pRg>), cỡ chữ cqw, in đậm, màu chữ, căn lề."""
+    out = []
+    if tx_body is None:
+        return out
+    slide_width_pt = max(600.0, slide_cx / 12700.0)
+    align_map = {"l": "left", "ctr": "center", "r": "right", "just": "justify"}
+
+    for xml_p_idx, p_el in enumerate(tx_body.findall("a:p", NS)):
+        ppr = p_el.find("a:pPr", NS)
+        lvl = 0
+        align = "left"
+        if ppr is not None:
+            if "lvl" in ppr.attrib:
+                try:
+                    lvl = max(0, min(4, int(ppr.attrib["lvl"])))
+                except Exception:
+                    lvl = 0
+            if "algn" in ppr.attrib:
+                align = align_map.get(ppr.attrib["algn"], "left")
+
+        parts = []
+        font_pt = 0.0
+        bold = is_title
+        italic = False
+        color = ""
+
+        for child in p_el:
+            tag = child.tag.split("}")[-1]
+            if tag in ("r", "fld"):
+                rpr = child.find("a:rPr", NS)
+                if rpr is not None:
+                    if not font_pt and rpr.attrib.get("sz"):
+                        try:
+                            font_pt = int(rpr.attrib["sz"]) / 100.0
+                        except Exception:
+                            pass
+                    if rpr.attrib.get("b") in ("1", "true"):
+                        bold = True
+                    if rpr.attrib.get("i") in ("1", "true"):
+                        italic = True
+                    if not color:
+                        color = _extract_color_hex(rpr)
+                t_el = child.find("a:t", NS)
+                if t_el is not None and t_el.text:
+                    parts.append(t_el.text)
+            elif tag == "br":
+                parts.append("\n")
+
+        cleaned = _clean_slide_text("".join(parts))
+        if not cleaned:
+            continue
+        if font_pt <= 0:
+            font_pt = 32.0 if is_title else (20.0 if lvl == 0 else 17.5)
+        font_cqw = round(max(1.35, min(4.6, (font_pt / slide_width_pt) * 100.0)), 2)
+        out.append(
+            {
+                "p_idx": xml_p_idx,
+                "text": cleaned,
+                "level": lvl,
+                "align": align,
+                "font_cqw": font_cqw,
+                "bold": bold,
+                "italic": italic,
+                "color": color,
+                "enter_step": 0,
+                "enter_effect": "appear",
+            }
+        )
+    return out
+
+
+def _map_pptx_preset_effect(preset_cls: str, preset_id: str, preset_sub: str) -> str:
+    """Chuyển presetClass/presetID/presetSubtype chuẩn OOXML sang tên hiệu ứng CSS mượt mà."""
+    cls = (preset_cls or "").lower()
+    pid = str(preset_id or "")
+    sub = str(preset_sub or "")
+    if cls == "exit":
+        return "exit_fade"
+    if cls == "emph":
+        return "pulse"
+    # Entrance presets chuẩn Microsoft PowerPoint
+    if pid == "1":
+        return "appear"
+    if pid == "10":
+        return "fade"
+    if pid == "2":  # Fly In
+        if sub == "8":
+            return "fly_left"
+        if sub == "2":
+            return "fly_right"
+        if sub == "1":
+            return "fly_down"
+        return "fly_up"
+    if pid in ("22", "53", "23", "18"):  # Zoom / Float / Bounce
+        return "zoom"
+    if pid in ("21", "16", "4"):  # Wipe / Split / Blinds
+        return "wipe"
+    return "fade_up"
+
+
+def _parse_pptx_timing_animations(slide_root) -> dict:
+    """
+    Đọc chính xác cây hiệu ứng <p:timing> của PowerPoint theo trình tự trước → sau:
+    - Nhận diện clickEffect (bước click mới), afterEffect (chạy nối tiếp sau hiệu ứng trước),
+      withEffect (chạy đồng thời cùng bước hiện tại).
+    - Nhận diện cả hiệu ứng trên toàn hình/hộp chữ (spid) LẪN hiệu ứng từng gạch đầu dòng (<p:pRg st end>).
+    """
+    timing = slide_root.find("p:timing", NS)
+    if timing is None:
+        return {"has_pptx_animations": False, "actions": []}
+
+    # Tìm chuỗi mainSeq chính (trình tự bấm chuột trên slide)
+    seq_root = None
+    for seq in timing.findall(".//p:seq", NS):
+        ctn = seq.find("p:cTn", NS)
+        if ctn is not None and (ctn.attrib.get("nodeType") or "") == "mainSeq":
+            seq_root = seq
+            break
+    if seq_root is None:
+        seq_root = timing.find(".//p:seq", NS)
+    if seq_root is None:
+        return {"has_pptx_animations": False, "actions": []}
+
+    actions = []
+    seen_keys = set()
+    step_counter = 0
+
+    def _extract_targets(node):
+        tgts = []
+        for sp_tgt in node.findall(".//p:spTgt", NS):
+            spid = sp_tgt.attrib.get("spid") or ""
+            if not spid:
+                continue
+            p_start = None
+            p_end = None
+            prg = sp_tgt.find(".//p:pRg", NS)
+            if prg is not None:
+                try:
+                    p_start = int(prg.attrib.get("st"))
+                    p_end = int(prg.attrib.get("end"))
+                except Exception:
+                    p_start, p_end = None, None
+            tgts.append((spid, p_start, p_end))
+        return tgts
+
+    def _walk_ctn(el):
+        nonlocal step_counter
+        for child in el:
+            tag = child.tag.split("}")[-1]
+            if tag in ("par", "seq", "excl"):
+                ctn = child.find("p:cTn", NS)
+                if ctn is not None:
+                    ntype = ctn.attrib.get("nodeType") or ""
+                    pcls = ctn.attrib.get("presetClass") or ""
+                    pid = ctn.attrib.get("presetID") or ""
+                    psub = ctn.attrib.get("presetSubtype") or ""
+
+                    if ntype in ("clickEffect", "afterEffect"):
+                        step_counter += 1
+                    elif ntype == "withEffect" and step_counter == 0:
+                        step_counter = 1
+
+                    if pcls in ("entr", "emph", "exit"):
+                        if step_counter == 0:
+                            step_counter = 1
+                        eff = _map_pptx_preset_effect(pcls, pid, psub)
+                        cur_step = step_counter
+                        for spid, pst, pend in _extract_targets(ctn):
+                            key = (cur_step, spid, pst, pend, pcls)
+                            if key not in seen_keys:
+                                seen_keys.add(key)
+                                actions.append(
+                                    {
+                                        "step": cur_step,
+                                        "spid": spid,
+                                        "p_start": pst,
+                                        "p_end": pend,
+                                        "cls": pcls,
+                                        "effect": eff,
+                                    }
+                                )
+                        continue
+
+                    child_lst = ctn.find("p:childTnLst", NS)
+                    if child_lst is not None:
+                        # Hỗ trợ cả file xuất từ Google Slides / Keynote không ghi presetClass
+                        has_nested_preset = any(
+                            (sub_c.attrib.get("presetClass") or "") in ("entr", "emph", "exit")
+                            for sub_c in child_lst.findall(".//p:cTn", NS)
+                        )
+                        if not has_nested_preset and ntype in ("clickEffect", "withEffect", "afterEffect"):
+                            tgts = _extract_targets(child_lst)
+                            if tgts:
+                                cur_step = max(1, step_counter)
+                                for spid, pst, pend in tgts:
+                                    key = (cur_step, spid, pst, pend, "entr")
+                                    if key not in seen_keys:
+                                        seen_keys.add(key)
+                                        actions.append(
+                                            {
+                                                "step": cur_step,
+                                                "spid": spid,
+                                                "p_start": pst,
+                                                "p_end": pend,
+                                                "cls": "entr",
+                                                "effect": "fade_up",
+                                            }
+                                        )
+                                continue
+                        _walk_ctn(child_lst)
+            elif tag == "childTnLst":
+                _walk_ctn(child)
+
+    top_ctn = seq_root.find("p:cTn", NS)
+    if top_ctn is not None:
+        top_lst = top_ctn.find("p:childTnLst", NS)
+        if top_lst is not None:
+            _walk_ctn(top_lst)
+
+    return {
+        "has_pptx_animations": len(actions) > 0,
+        "actions": actions,
+    }
+
+
+def _split_notes_across_steps(notes: str, num_steps: int) -> list:
+    """Chia đều câu trong Speaker Notes theo đúng số bước hiệu ứng của slide."""
+    if num_steps <= 1:
+        return [notes.strip()]
+    sents = [s.strip() for s in re.split(r"(?<=[\.\!\?])\s+", notes.strip()) if s.strip()]
+    if not sents:
+        return [""] * num_steps
+    if len(sents) <= num_steps:
+        out = sents + [""] * (num_steps - len(sents))
+        return out
+    out = []
+    per = len(sents) / float(num_steps)
+    for i in range(num_steps):
+        st = int(round(i * per))
+        ed = int(round((i + 1) * per)) if i < num_steps - 1 else len(sents)
+        out.append(" ".join(sents[st:ed]).strip())
+    return out
+
+
+def _build_slide_animation_timeline(
+    slide_idx: int,
+    total_slides: int,
+    slide_kind: str,
+    title: str,
+    subtitle: str,
+    canvas_elements: list,
+    timing_info: dict,
+    speaker_notes: str = "",
+    lecture_title: str = "",
+) -> tuple:
+    """
+    Gán bước xuất hiện (enter_step) + hiệu ứng cho từng phần tử trên khung 16:9
+    và tạo danh sách `timeline_steps` đồng bộ lời giảng theo đúng trình tự trước-sau.
+    Trả về: (timeline_steps, step_cues_est, full_narration, has_pptx_animations).
+    """
+    has_anim = bool(timing_info.get("has_pptx_animations"))
+    actions = timing_info.get("actions") or []
+
+    # Map spid -> element list
+    by_spid = {}
+    for el in canvas_elements:
+        sid = str(el.get("spid") or "")
+        if sid:
+            by_spid.setdefault(sid, []).append(el)
+
+    max_step = 0
+    if has_anim and actions:
+        for act in actions:
+            stp = int(act["step"])
+            spid = str(act["spid"])
+            p_st = act.get("p_start")
+            p_ed = act.get("p_end")
+            cls = act.get("cls")
+            eff = act.get("effect") or "fade_up"
+            targets = by_spid.get(spid) or []
+            for el in targets:
+                if cls == "entr":
+                    if p_st is not None and el.get("kind") == "text":
+                        matched_p = False
+                        for para in el.get("paragraphs") or []:
+                            pi = int(para.get("p_idx", -1))
+                            if p_st <= pi <= (p_ed if p_ed is not None else p_st):
+                                if para.get("enter_step", 0) == 0:
+                                    para["enter_step"] = stp
+                                    para["enter_effect"] = eff
+                                matched_p = True
+                        if matched_p:
+                            max_step = max(max_step, stp)
+                        elif el.get("enter_step", 0) == 0:
+                            el["enter_step"] = stp
+                            el["enter_effect"] = eff
+                            max_step = max(max_step, stp)
+                    else:
+                        if el.get("enter_step", 0) == 0:
+                            el["enter_step"] = stp
+                            el["enter_effect"] = eff
+                            max_step = max(max_step, stp)
+                elif cls == "emph":
+                    el.setdefault("emph_steps", []).append(stp)
+                    max_step = max(max_step, stp)
+                elif cls == "exit":
+                    el["exit_step"] = stp
+                    max_step = max(max_step, stp)
+
+        # Nén số bước liên tục 0, 1, 2, ... (loại bước rỗng do shape ẩn/trang trí)
+        used_steps = set()
+        for el in canvas_elements:
+            if el.get("enter_step", 0) > 0:
+                used_steps.add(el["enter_step"])
+            if el.get("exit_step"):
+                used_steps.add(el["exit_step"])
+            for es in el.get("emph_steps") or []:
+                used_steps.add(es)
+            for para in el.get("paragraphs") or []:
+                if para.get("enter_step", 0) > 0:
+                    used_steps.add(para["enter_step"])
+        if used_steps:
+            sorted_used = sorted(used_steps)
+            remap = {old: i + 1 for i, old in enumerate(sorted_used)}
+            for el in canvas_elements:
+                if el.get("enter_step", 0) in remap:
+                    el["enter_step"] = remap[el["enter_step"]]
+                if el.get("exit_step") in remap:
+                    el["exit_step"] = remap[el["exit_step"]]
+                if el.get("emph_steps"):
+                    el["emph_steps"] = [remap[s] for s in el["emph_steps"] if s in remap]
+                for para in el.get("paragraphs") or []:
+                    if para.get("enter_step", 0) in remap:
+                        para["enter_step"] = remap[para["enter_step"]]
+            max_step = len(sorted_used)
+        else:
+            has_anim = False
+
+    # Nếu slide chưa gắn hiệu ứng <p:timing> trong PowerPoint -> tự dựng trình tự xuất hiện điện ảnh trước → sau!
+    if not has_anim:
+        # Tiêu đề / bìa hiện ngay ở Bước 0; các hộp nội dung, hình ảnh, bảng xuất hiện lần lượt từ trên xuống dưới
+        anim_candidates = [el for el in canvas_elements if el.get("role") not in ("title", "subtitle")]
+        anim_candidates.sort(key=lambda e: (round((e.get("y") or 0) / 8.0), e.get("x") or 0))
+
+        cur_s = 0
+        # Nếu chỉ có 1 khối text chính nhiều đoạn văn -> tách xuất hiện từng đoạn chính cho sinh động!
+        if len(anim_candidates) == 1 and anim_candidates[0].get("kind") == "text":
+            paras = anim_candidates[0].get("paragraphs") or []
+            if len(paras) >= 2:
+                for p in paras[:8]:
+                    cur_s += 1
+                    p["enter_step"] = cur_s
+                    p["enter_effect"] = "fade_up"
+                for p in paras[8:]:
+                    p["enter_step"] = cur_s
+                    p["enter_effect"] = "fade_up"
+            else:
+                cur_s = 1
+                anim_candidates[0]["enter_step"] = 1
+                anim_candidates[0]["enter_effect"] = "fade_up"
+        else:
+            for el in anim_candidates:
+                cur_s += 1
+                el["enter_step"] = cur_s
+                if el.get("kind") == "image":
+                    el["enter_effect"] = "zoom"
+                elif el.get("kind") == "table":
+                    el["enter_effect"] = "fade_up"
+                else:
+                    el["enter_effect"] = "fly_up"
+        max_step = cur_s
+
+    # Gom nội dung xuất hiện ở từng bước 0..max_step để tạo kịch bản lời giảng khớp từng hiệu ứng!
+    step_texts = {s: [] for s in range(max_step + 1)}
+    step_has_img = {s: False for s in range(max_step + 1)}
+    step_has_tbl = {s: False for s in range(max_step + 1)}
+    step_effects = {s: "fade" for s in range(max_step + 1)}
+
+    for el in canvas_elements:
+        el_stp = int(el.get("enter_step") or 0)
+        if el.get("kind") == "image":
+            step_has_img[el_stp] = True
+            step_effects[el_stp] = el.get("enter_effect") or "zoom"
+        elif el.get("kind") == "table":
+            step_has_tbl[el_stp] = True
+            step_effects[el_stp] = el.get("enter_effect") or "fade_up"
+            rows = el.get("rows") or []
+            if rows and rows[0]:
+                hdrs = [h for h in rows[0] if h][:4]
+                if hdrs:
+                    step_texts[el_stp].append("Bảng tổng hợp gồm các tiêu chí: " + ", ".join(hdrs))
+        elif el.get("kind") == "text":
+            for para in el.get("paragraphs") or []:
+                p_stp = int(para.get("enter_step") or 0) or el_stp
+                txt = (para.get("text") or "").strip()
+                if txt and txt.lower() != (title or "").strip().lower():
+                    step_texts[p_stp].append(txt)
+                if p_stp > 0:
+                    step_effects[p_stp] = para.get("enter_effect") or el.get("enter_effect") or "fade_up"
+
+    notes_clean = _clean_slide_text(speaker_notes)
+    notes_slices = _split_notes_across_steps(notes_clean, max_step + 1) if len(notes_clean) >= 18 else None
+
+    timeline_steps = []
+    for s in range(max_step + 1):
+        if notes_slices is not None and notes_slices[s]:
+            sc = notes_slices[s]
+        elif s == 0:
+            if slide_kind == "cover":
+                heading = title or lecture_title or "bài học Sinh học 12"
+                sc = f"Chào mừng các em học sinh đến với bài giảng tương tác: {heading}."
+                if subtitle:
+                    sc += f" {subtitle}."
+            elif slide_kind == "objectives":
+                sc = f"Đầu tiên, chúng ta cùng xem {title or 'mục tiêu bài học'}."
+            elif slide_kind == "summary":
+                sc = f"Bây giờ, chúng ta cùng tổng kết lại: {title or 'kiến thức trọng tâm'}."
+            elif slide_kind == "question":
+                sc = "Chúng ta cùng dừng lại để trả lời câu hỏi kiểm tra nhanh trên màn hình nhé."
+            else:
+                sc = f"Tiếp theo, mời các em tìm hiểu về {title}." if title else f"Mời các em theo dõi slide số {slide_idx + 1}."
+            if step_texts[0]:
+                sc += " " + ". ".join(step_texts[0][:3]) + "."
+        else:
+            txts = step_texts[s]
+            if txts:
+                sc = ". ".join(txts[:4]) + "."
+                if step_has_img[s]:
+                    sc = "Các em quan sát hình minh họa. " + sc
+            elif step_has_img[s]:
+                sc = "Các em hãy quan sát kỹ hình ảnh và sơ đồ vừa xuất hiện trên màn hình."
+            elif step_has_tbl[s]:
+                sc = "Các em theo dõi bảng dữ liệu so sánh trên màn hình."
+            else:
+                sc = ""
+
+        sc = re.sub(r"\.\.+", ".", re.sub(r"\s+", " ", sc)).strip()
+        if not sc and s == 0:
+            sc = f"Mời các em quan sát nội dung slide số {slide_idx + 1}."
+        label = "Mở đầu slide" if s == 0 else f"Hiệu ứng #{s}"
+        timeline_steps.append(
+            {
+                "step": s,
+                "label": label,
+                "effect": step_effects.get(s, "fade"),
+                "script": sc,
+                "tts_text": normalize_bio12_for_tts(sc) if sc else "",
+            }
+        )
+
+    # Tính mốc thời gian ước lượng ban đầu (sẽ được thay bằng thời lượng audio thật khi tổng hợp giọng!)
+    step_cues = []
+    cursor = 0.0
+    for ts_item in timeline_steps:
+        words = len((ts_item["script"] or "").split())
+        dur = round(max(1.8, (words / 2.3) + 0.8), 2) if words > 0 else 1.5
+        step_cues.append(
+            {
+                "step": ts_item["step"],
+                "start_sec": round(cursor, 2),
+                "end_sec": round(cursor + dur, 2),
+                "text": ts_item["script"],
+            }
+        )
+        cursor += dur
+
+    full_nar = " ".join(x["script"] for x in timeline_steps if x["script"]).strip()
+    return timeline_steps, step_cues, full_nar, has_anim
 
 
 def _detect_media_image_bytes(raw: bytes, orig_ext: str) -> tuple:
@@ -1033,12 +1691,14 @@ def parse_pptx_to_interactive_lecture(
     saved_media_cache = {}      # sha1 -> web_url
 
     with zipfile.ZipFile(zf_input, "r") as zf:
-        # 1. Xác định thứ tự slide chuẩn từ ppt/presentation.xml
+        # 1. Xác định thứ tự slide chuẩn & kích thước khung hình (16:9 / 4:3) từ ppt/presentation.xml
         pres_rels = _parse_rels_xml(zf, "ppt/_rels/presentation.xml.rels")
         slide_parts = []
+        slide_cx, slide_cy, aspect_ratio = 12192000, 6858000, 1.7778
         if "ppt/presentation.xml" in zf.namelist():
             try:
                 pres_root = ET.fromstring(zf.read("ppt/presentation.xml"))
+                slide_cx, slide_cy, aspect_ratio = _parse_slide_size(pres_root)
                 for sld_id in pres_root.findall(".//p:sldIdLst/p:sldId", NS):
                     rid = sld_id.attrib.get(f"{{{NS['r']}}}id") or ""
                     rel = pres_rels.get(rid)
@@ -1058,7 +1718,7 @@ def parse_pptx_to_interactive_lecture(
         if not slide_parts:
             raise ValueError("Không tìm thấy slide nào trong tệp PowerPoint (.pptx).")
 
-        # 2. Đọc từng slide
+        # 2. Đọc từng slide (bố cục khung hình + nội dung + cây hiệu ứng <p:timing>)
         for s_idx, slide_part in enumerate(slide_parts):
             slide_xml_bytes = zf.read(slide_part)
             slide_root = ET.fromstring(slide_xml_bytes)
@@ -1066,17 +1726,23 @@ def parse_pptx_to_interactive_lecture(
                 posixpath.dirname(slide_part), "_rels", posixpath.basename(slide_part) + ".rels"
             )
             slide_rels = _parse_rels_xml(zf, rels_part)
+            slide_bg = _extract_slide_background(
+                zf, slide_root, slide_part, slide_rels, assets_dir, lecture_uid, saved_media_cache
+            )
+            timing_info = _parse_pptx_timing_animations(slide_root)
 
             title = ""
             subtitle = ""
             bullets = []
             tables = []
             slide_img_entries = []  # [(sha1, web_url)]
+            canvas_elements = []
+            z_counter = 1
             embedded_audio_url = ""
 
-            # Thu thập tất cả shape (đệ quy qua cả p:grpSp — nhóm hình khối)
-            def _walk_sp_tree(parent_el):
-                nonlocal title, subtitle
+            # Thu thập tất cả shape (đệ quy qua cả p:grpSp — nhóm hình khối + bảo toàn tọa độ)
+            def _walk_sp_tree(parent_el, grp_ctx=None):
+                nonlocal title, subtitle, z_counter
                 if parent_el is None:
                     return
                 for child in parent_el:
@@ -1084,7 +1750,11 @@ def parse_pptx_to_interactive_lecture(
                     if local == "sp":
                         nv = child.find("p:nvSpPr", NS)
                         ph_type = ""
+                        spid = ""
                         if nv is not None:
+                            cnv = nv.find("p:cNvPr", NS)
+                            if cnv is not None:
+                                spid = cnv.attrib.get("id") or ""
                             ph = nv.find(".//p:ph", NS)
                             if ph is not None:
                                 ph_type = (ph.attrib.get("type") or "").lower()
@@ -1092,36 +1762,183 @@ def parse_pptx_to_interactive_lecture(
                         if ph_type in ("sldnum", "ftr", "dt", "hdr"):
                             continue
                         tx_body = child.find("p:txBody", NS)
-                        paras = _extract_paragraphs_from_txbody(tx_body)
-                        if not paras:
+                        is_title_ph = ph_type in ("title", "ctrtitle")
+                        rich_paras = _extract_rich_paragraphs(tx_body, float(slide_cx), is_title=is_title_ph)
+                        if not rich_paras:
                             continue
-                        if ph_type in ("title", "ctrtitle") and not title:
-                            title = " ".join(p["text"] for p in paras).strip()
+
+                        # Lọc shape chỉ chứa số trang đứng 1 mình
+                        if len(rich_paras) == 1 and re.fullmatch(r"\d{1,3}", rich_paras[0]["text"]):
+                            continue
+
+                        box = _map_emu_box_to_pct(_extract_xfrm_emu(child), float(slide_cx), float(slide_cy), grp_ctx)
+                        if box is None:
+                            if ph_type == "ctrtitle":
+                                box = {"x": 8.0, "y": 24.0, "w": 84.0, "h": 24.0}
+                            elif ph_type == "title":
+                                box = {"x": 5.0, "y": 4.0, "w": 90.0, "h": 14.0}
+                            elif ph_type == "subtitle":
+                                box = {"x": 10.0, "y": 50.0, "w": 80.0, "h": 18.0}
+                            else:
+                                box = {"x": 6.0, "y": 21.0, "w": 88.0, "h": 70.0}
+
+                        sp_pr = child.find("p:spPr", NS)
+                        bg_color = _extract_color_hex(sp_pr)
+                        role = "body"
+                        if is_title_ph and not title:
+                            title = " ".join(p["text"] for p in rich_paras).strip()
+                            role = "title"
                         elif ph_type == "subtitle" and not subtitle:
-                            subtitle = " ".join(p["text"] for p in paras).strip()
+                            subtitle = " ".join(p["text"] for p in rich_paras).strip()
+                            role = "subtitle"
                         else:
-                            for p in paras:
-                                # Lọc số thứ tự slide đơn lẻ ("1", "2", "12")
-                                if re.fullmatch(r"\d{1,3}", p["text"]):
-                                    continue
-                                bullets.append(p)
+                            for p in rich_paras:
+                                for sub_ln in p["text"].split("\n"):
+                                    sub_ln = sub_ln.strip()
+                                    if sub_ln and not re.fullmatch(r"\d{1,3}", sub_ln):
+                                        bullets.append({"text": sub_ln, "level": p["level"]})
+
+                        z_counter += 1
+                        canvas_elements.append(
+                            {
+                                "id": f"el-{z_counter}",
+                                "spid": spid,
+                                "kind": "text",
+                                "role": role,
+                                "x": box["x"],
+                                "y": box["y"],
+                                "w": box["w"],
+                                "h": box["h"],
+                                "z": z_counter,
+                                "bg_color": bg_color,
+                                "paragraphs": rich_paras,
+                                "enter_step": 0,
+                                "enter_effect": "appear",
+                                "emph_steps": [],
+                                "exit_step": None,
+                            }
+                        )
+
                     elif local == "grpSp":
-                        _walk_sp_tree(child)
+                        # Chuyển hệ tọa độ nhóm cha -> con
+                        grp_emu = _extract_xfrm_emu(child)
+                        next_ctx = grp_ctx
+                        grp_pr = child.find("p:grpSpPr", NS)
+                        if grp_emu is not None and grp_pr is not None:
+                            gxf = grp_pr.find("a:xfrm", NS)
+                            if gxf is not None:
+                                choff = gxf.find("a:chOff", NS)
+                                chext = gxf.find("a:chExt", NS)
+                                if choff is not None and chext is not None:
+                                    try:
+                                        gx, gy, gcx, gcy = grp_emu
+                                        if grp_ctx is not None:
+                                            pgx, pgy, pgcx, pgcy, pchx, pchy, pchcx, pchcy = grp_ctx
+                                            if pchcx > 0 and pchcy > 0:
+                                                gx = pgx + ((gx - pchx) / pchcx) * pgcx
+                                                gy = pgy + ((gy - pchy) / pchcy) * pgcy
+                                                gcx = (gcx / pchcx) * pgcx
+                                                gcy = (gcy / pchcy) * pgcy
+                                        next_ctx = (
+                                            gx,
+                                            gy,
+                                            gcx,
+                                            gcy,
+                                            float(choff.attrib.get("x") or 0),
+                                            float(choff.attrib.get("y") or 0),
+                                            float(chext.attrib.get("cx") or 1),
+                                            float(chext.attrib.get("cy") or 1),
+                                        )
+                                    except Exception:
+                                        next_ctx = grp_ctx
+                        _walk_sp_tree(child, next_ctx)
+
                     elif local == "graphicFrame":
+                        nv_gf = child.find("p:nvGraphicFramePr", NS)
+                        spid = ""
+                        if nv_gf is not None:
+                            cnv = nv_gf.find("p:cNvPr", NS)
+                            if cnv is not None:
+                                spid = cnv.attrib.get("id") or ""
+                        box = _map_emu_box_to_pct(_extract_xfrm_emu(child), float(slide_cx), float(slide_cy), grp_ctx)
+                        if box is None:
+                            box = {"x": 6.0, "y": 22.0, "w": 88.0, "h": 64.0}
                         # Bảng (<a:tbl>)
                         for tbl in child.findall(".//a:tbl", NS):
                             parsed_tbl = _extract_table_from_tbl(tbl)
                             if parsed_tbl:
                                 tables.append(parsed_tbl)
+                                z_counter += 1
+                                canvas_elements.append(
+                                    {
+                                        "id": f"el-{z_counter}",
+                                        "spid": spid,
+                                        "kind": "table",
+                                        "role": "table",
+                                        "x": box["x"],
+                                        "y": box["y"],
+                                        "w": box["w"],
+                                        "h": box["h"],
+                                        "z": z_counter,
+                                        "rows": parsed_tbl,
+                                        "enter_step": 0,
+                                        "enter_effect": "fade_up",
+                                        "emph_steps": [],
+                                        "exit_step": None,
+                                    }
+                                )
                         # SmartArt (<dgm:relIds r:dm="..."/>)
                         for rel_ids in child.findall(".//dgm:relIds", NS):
                             dm_rid = rel_ids.attrib.get(f"{{{NS['r']}}}dm") or ""
                             rel = slide_rels.get(dm_rid)
                             if rel:
                                 dm_part = _resolve_zip_target(slide_part, rel["target"])
-                                for stxt in _extract_smartart_texts(zf, dm_part):
-                                    bullets.append({"text": stxt, "level": 0})
+                                stxts = _extract_smartart_texts(zf, dm_part)
+                                if stxts:
+                                    for stxt in stxts:
+                                        bullets.append({"text": stxt, "level": 0})
+                                    z_counter += 1
+                                    canvas_elements.append(
+                                        {
+                                            "id": f"el-{z_counter}",
+                                            "spid": spid,
+                                            "kind": "text",
+                                            "role": "smartart",
+                                            "x": box["x"],
+                                            "y": box["y"],
+                                            "w": box["w"],
+                                            "h": box["h"],
+                                            "z": z_counter,
+                                            "bg_color": "#f0fdfa",
+                                            "paragraphs": [
+                                                {
+                                                    "p_idx": pi,
+                                                    "text": t_item,
+                                                    "level": 0,
+                                                    "align": "left",
+                                                    "font_cqw": 1.75,
+                                                    "bold": pi == 0,
+                                                    "italic": False,
+                                                    "color": "#0f4c46",
+                                                    "enter_step": 0,
+                                                    "enter_effect": "fade_up",
+                                                }
+                                                for pi, t_item in enumerate(stxts[:10])
+                                            ],
+                                            "enter_step": 0,
+                                            "enter_effect": "fade_up",
+                                            "emph_steps": [],
+                                            "exit_step": None,
+                                        }
+                                    )
+
                     elif local == "pic":
+                        nv_pic = child.find("p:nvPicPr", NS)
+                        spid = ""
+                        if nv_pic is not None:
+                            cnv = nv_pic.find("p:cNvPr", NS)
+                            if cnv is not None:
+                                spid = cnv.attrib.get("id") or ""
                         blip = child.find(".//a:blip", NS)
                         if blip is not None:
                             rid = blip.attrib.get(f"{{{NS['r']}}}embed") or ""
@@ -1143,8 +1960,34 @@ def parse_pptx_to_interactive_lecture(
                                                     f_out.write(img_bytes)
                                                 saved_media_cache[sha] = f"/uploads/lectures/{lecture_uid}/{fname}"
                                             image_hash_slide_hits.setdefault(sha, set()).add(s_idx)
+                                            web_u = saved_media_cache[sha]
                                             if all(x[0] != sha for x in slide_img_entries):
-                                                slide_img_entries.append((sha, saved_media_cache[sha]))
+                                                slide_img_entries.append((sha, web_u))
+                                            box = _map_emu_box_to_pct(
+                                                _extract_xfrm_emu(child), float(slide_cx), float(slide_cy), grp_ctx
+                                            )
+                                            if box is None:
+                                                box = {"x": 52.0, "y": 20.0, "w": 42.0, "h": 64.0}
+                                            z_counter += 1
+                                            canvas_elements.append(
+                                                {
+                                                    "id": f"el-{z_counter}",
+                                                    "spid": spid,
+                                                    "kind": "image",
+                                                    "role": "image",
+                                                    "sha": sha,
+                                                    "url": web_u,
+                                                    "x": box["x"],
+                                                    "y": box["y"],
+                                                    "w": box["w"],
+                                                    "h": box["h"],
+                                                    "z": z_counter,
+                                                    "enter_step": 0,
+                                                    "enter_effect": "zoom",
+                                                    "emph_steps": [],
+                                                    "exit_step": None,
+                                                }
+                                            )
 
             sp_tree = slide_root.find(".//p:cSld/p:spTree", NS)
             _walk_sp_tree(sp_tree)
@@ -1155,6 +1998,10 @@ def parse_pptx_to_interactive_lecture(
                 if len(first_txt) <= 130:
                     title = first_txt
                     bullets = bullets[1:]
+                    for el in canvas_elements:
+                        if el.get("kind") == "text" and el.get("role") == "body":
+                            el["role"] = "title"
+                            break
 
             # Khử trùng lặp bullet giống hệt tiêu đề hoặc lặp nhau
             dedup_bullets = []
@@ -1212,6 +2059,10 @@ def parse_pptx_to_interactive_lecture(
                     "bullets": dedup_bullets,
                     "tables": tables,
                     "img_entries": slide_img_entries,
+                    "canvas_elements": canvas_elements,
+                    "slide_bg": slide_bg,
+                    "aspect_ratio": aspect_ratio,
+                    "timing_info": timing_info,
                     "speaker_notes": speaker_notes,
                     "embedded_audio_url": embedded_audio_url,
                 }
@@ -1230,13 +2081,25 @@ def parse_pptx_to_interactive_lecture(
     lecture_title = (title_override or "").strip() or first_title or base_name_title or "Bài giảng tương tác Sinh học 12"
     lecture_subtitle = (subtitle_override or "").strip() or (raw_slides[0]["subtitle"] if raw_slides else "") or f"Chuyển đổi từ {os.path.basename(source_filename)}"
 
-    # 4. Lắp ráp từng slide hoàn chỉnh + sinh kịch bản giảng bài + phân bước hiệu ứng
+    # 4. Lắp ráp từng slide hoàn chỉnh + sinh trình tự hiệu ứng <p:timing> + kịch bản từng bước
     slides_out = []
     audio_ready_count = 0
     existing_cp_count = 0
+    animated_slides_count = 0
 
     for s_idx, rs in enumerate(raw_slides):
         images = [url for sha, url in rs["img_entries"] if sha not in bg_hashes][:6]
+        # Nếu ảnh lặp phủ kín slide (>80% diện tích) thì chuyển nó làm nền slide thay vì phần tử động!
+        filtered_canvas = []
+        slide_bg = dict(rs["slide_bg"] or {"type": "default"})
+        for el in rs["canvas_elements"]:
+            if el.get("kind") == "image" and el.get("sha") in bg_hashes:
+                if (el.get("w", 0) * el.get("h", 0)) >= 5500 and slide_bg.get("type") == "default":
+                    slide_bg = {"type": "image", "url": el["url"]}
+                continue
+            el_clean = {k: v for k, v in el.items() if k != "sha"}
+            filtered_canvas.append(el_clean)
+
         checkpoint = _parse_question_from_slide(rs["title"], rs["bullets"])
         if checkpoint:
             existing_cp_count += 1
@@ -1244,8 +2107,22 @@ def parse_pptx_to_interactive_lecture(
             s_idx, total_slides, rs["title"], rs["bullets"], rs["tables"], images, checkpoint
         )
 
-        # Tạo kịch bản lời giảng
-        narration = generate_slide_narration_script(
+        # Xây dựng timeline hiệu ứng chuẩn PowerPoint + lời giảng theo đúng trình tự trước-sau
+        timeline_steps, step_cues, step_narration, has_pptx_anim = _build_slide_animation_timeline(
+            slide_idx=s_idx,
+            total_slides=total_slides,
+            slide_kind=kind,
+            title=rs["title"],
+            subtitle=rs["subtitle"],
+            canvas_elements=filtered_canvas,
+            timing_info=rs["timing_info"],
+            speaker_notes=rs["speaker_notes"],
+            lecture_title=lecture_title,
+        )
+        if has_pptx_anim:
+            animated_slides_count += 1
+
+        fallback_nar = generate_slide_narration_script(
             slide_idx=s_idx,
             total_slides=total_slides,
             slide_kind=kind,
@@ -1257,8 +2134,10 @@ def parse_pptx_to_interactive_lecture(
             speaker_notes=rs["speaker_notes"],
             lecture_title=lecture_title,
         )
+        narration = step_narration if len(step_narration) >= 15 else fallback_nar
         tts_text = normalize_bio12_for_tts(narration)
-        est_sec = max(5, min(90, int(round(len(narration.split()) / 2.3)) + 2))
+        est_from_cues = step_cues[-1]["end_sec"] if step_cues else 0
+        est_sec = max(5, min(120, int(round(max(est_from_cues, len(narration.split()) / 2.3 + 2)))))
 
         aud_url = rs["embedded_audio_url"]
         aud_src = "pptx_embedded" if aud_url else ""
@@ -1276,12 +2155,19 @@ def parse_pptx_to_interactive_lecture(
                 "bullets": rs["bullets"],
                 "tables": rs["tables"],
                 "images": images,
+                "aspect_ratio": rs["aspect_ratio"],
+                "slide_bg": slide_bg,
+                "canvas_elements": filtered_canvas,
+                "has_pptx_animations": has_pptx_anim,
+                "timeline_steps": timeline_steps,
+                "step_cues": step_cues,
                 "speaker_notes": rs["speaker_notes"],
                 "narration_script": narration,
                 "tts_text": tts_text,
                 "estimated_seconds": est_sec,
+                "audio_duration_sec": 0.0,
                 "audio_url": aud_url,
-                "audio_source": aud_src,  # "" | "pptx_embedded" | "voice_3b" | "recorded"
+                "audio_source": aud_src,  # "" | "pptx_embedded" | "voicestudio" | "edge_tts" | "voice_3b_*" | "recorded"
                 "checkpoint": checkpoint,
                 "hidden": False,
             }
@@ -1321,6 +2207,8 @@ def parse_pptx_to_interactive_lecture(
             "notes_count": sum(1 for s in slides_out if s["speaker_notes"]),
             "embedded_audio_count": audio_ready_count,
             "checkpoint_count": checkpoint_count,
+            "animated_slides_count": animated_slides_count,
+            "total_animation_steps": sum(len(s.get("timeline_steps") or []) for s in slides_out),
             "filtered_bg_images": len(bg_hashes),
         },
     }
@@ -1546,18 +2434,41 @@ def update_lecture(conn, lecture_uid: str, payload: dict, actor: dict = None) ->
         slides = []
 
     if isinstance(payload.get("slides"), list):
+        old_by_id = {str(sl.get("id") or i): sl for i, sl in enumerate(slides)}
         new_slides = []
         for idx, s in enumerate(payload["slides"]):
             if not isinstance(s, dict):
                 continue
+            sid = str(s.get("id") or f"slide-{idx + 1}")
+            prev_s = old_by_id.get(sid) or {}
+
+            raw_steps = s.get("timeline_steps") if isinstance(s.get("timeline_steps"), list) else prev_s.get("timeline_steps")
+            clean_steps = []
+            if isinstance(raw_steps, list) and raw_steps:
+                for st_i, st_obj in enumerate(raw_steps):
+                    if not isinstance(st_obj, dict):
+                        continue
+                    sc_txt = str(st_obj.get("script") or "").strip()
+                    clean_steps.append(
+                        {
+                            "step": int(st_obj.get("step", st_i)),
+                            "label": str(st_obj.get("label") or ("Mở đầu slide" if st_i == 0 else f"Hiệu ứng #{st_i}")),
+                            "effect": str(st_obj.get("effect") or "fade_up"),
+                            "script": sc_txt,
+                            "tts_text": normalize_bio12_for_tts(sc_txt) if (payload.get("recompute_tts") or not st_obj.get("tts_text")) else str(st_obj.get("tts_text")),
+                        }
+                    )
+
             nar = str(s.get("narration_script") or "").strip()
+            if not nar and clean_steps:
+                nar = " ".join(x["script"] for x in clean_steps if x.get("script")).strip()
             tts = str(s.get("tts_text") or "").strip() or normalize_bio12_for_tts(nar)
             if payload.get("recompute_tts"):
                 tts = normalize_bio12_for_tts(nar)
             est_sec = max(4, min(120, int(round(len(nar.split()) / 2.3)) + 2)) if nar else int(s.get("estimated_seconds") or 8)
             new_slides.append(
                 {
-                    "id": str(s.get("id") or f"slide-{idx + 1}"),
+                    "id": sid,
                     "index": idx,
                     "slide_number": idx + 1,
                     "kind": str(s.get("kind") or "content"),
@@ -1566,10 +2477,17 @@ def update_lecture(conn, lecture_uid: str, payload: dict, actor: dict = None) ->
                     "bullets": s.get("bullets") if isinstance(s.get("bullets"), list) else [],
                     "tables": s.get("tables") if isinstance(s.get("tables"), list) else [],
                     "images": s.get("images") if isinstance(s.get("images"), list) else [],
+                    "aspect_ratio": float(s.get("aspect_ratio") or prev_s.get("aspect_ratio") or 1.7778),
+                    "slide_bg": s.get("slide_bg") if isinstance(s.get("slide_bg"), dict) else (prev_s.get("slide_bg") or {"type": "default"}),
+                    "canvas_elements": s.get("canvas_elements") if isinstance(s.get("canvas_elements"), list) else (prev_s.get("canvas_elements") or []),
+                    "has_pptx_animations": bool(s.get("has_pptx_animations") if "has_pptx_animations" in s else prev_s.get("has_pptx_animations")),
+                    "timeline_steps": clean_steps,
+                    "step_cues": s.get("step_cues") if isinstance(s.get("step_cues"), list) else (prev_s.get("step_cues") or []),
                     "speaker_notes": str(s.get("speaker_notes") or "").strip(),
                     "narration_script": nar,
                     "tts_text": tts,
                     "estimated_seconds": est_sec,
+                    "audio_duration_sec": float(s.get("audio_duration_sec") or prev_s.get("audio_duration_sec") or 0.0),
                     "audio_url": str(s.get("audio_url") or "").strip(),
                     "audio_source": str(s.get("audio_source") or "").strip(),
                     "checkpoint": s.get("checkpoint") if isinstance(s.get("checkpoint"), dict) else None,

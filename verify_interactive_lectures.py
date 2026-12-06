@@ -65,6 +65,7 @@ def build_synthetic_pptx_bytes() -> bytes:
     pres_xml = """<?xml version="1.0" encoding="UTF-8"?>
 <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:sldSz cx="12192000" cy="6858000"/>
   <p:sldIdLst>
     <p:sldId id="256" r:id="rId1"/>
     <p:sldId id="257" r:id="rId2"/>
@@ -111,19 +112,47 @@ def build_synthetic_pptx_bytes() -> bytes:
 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <p:cSld><p:spTree>
-    <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
-      <p:txBody><a:p><a:r><a:t>Cấu trúc phân tử DNA &amp; mRNA</a:t></a:r></a:p></p:txBody>
-    </p:sp>
-    <p:sp><p:nvSpPr><p:nvPr/></p:nvSpPr>
-      <p:txBody>
-        <a:p><a:pPr lvl="0"/><a:r><a:t>DNA gồm 2 mạch polynucleotide xoắn kép song song ngược chiều 5' → 3'.</a:t></a:r></a:p>
-        <a:p><a:pPr lvl="1"/><a:r><a:t>Các nucleotide liên kết bổ sung A-T và G-C nhờ enzyme DNA polymerase.</a:t></a:r></a:p>
-        <a:p><a:pPr lvl="0"/><a:r><a:t>Quá trình phiên mã tổng hợp mRNA sử dụng năng lượng ATP trong tế bào NST.</a:t></a:r></a:p>
-      </p:txBody>
-    </p:sp>
-    <p:pic><p:blipFill><a:blip r:embed="rIdImg1"/></p:blipFill></p:pic>
-  </p:spTree></p:cSld>
+  <p:cSld>
+    <p:bg><p:bgPr><a:solidFill><a:srgbClr val="F0FDFA"/></a:solidFill></p:bgPr></p:bg>
+    <p:spTree>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="600000" y="300000"/><a:ext cx="10900000" cy="900000"/></a:xfrm></p:spPr>
+        <p:txBody><a:p><a:r><a:t>Cấu trúc phân tử DNA &amp; mRNA</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="3" name="Content 2"/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="600000" y="1400000"/><a:ext cx="5800000" cy="4600000"/></a:xfrm></p:spPr>
+        <p:txBody>
+          <a:p><a:pPr lvl="0"/><a:r><a:t>DNA gồm 2 mạch polynucleotide xoắn kép song song ngược chiều 5' → 3'.</a:t></a:r></a:p>
+          <a:p><a:pPr lvl="1"/><a:r><a:t>Các nucleotide liên kết bổ sung A-T và G-C nhờ enzyme DNA polymerase.</a:t></a:r></a:p>
+          <a:p><a:pPr lvl="0"/><a:r><a:t>Quá trình phiên mã tổng hợp mRNA sử dụng năng lượng ATP trong tế bào NST.</a:t></a:r></a:p>
+        </p:txBody>
+      </p:sp>
+      <p:pic>
+        <p:nvPicPr><p:cNvPr id="4" name="Diagram 1"/><p:nvPr/></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="rIdImg1"/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="6700000" y="1400000"/><a:ext cx="4800000" cy="4200000"/></a:xfrm></p:spPr>
+      </p:pic>
+    </p:spTree>
+  </p:cSld>
+  <p:timing>
+    <p:tnLst>
+      <p:par><p:cTn id="1" nodeType="tmRoot"><p:childTnLst>
+        <p:seq><p:cTn id="2" nodeType="mainSeq"><p:childTnLst>
+          <p:par><p:cTn id="3" nodeType="clickEffect" presetClass="entr" presetID="2" presetSubtype="4">
+            <p:childTnLst><p:set><p:cBhvr><p:tgtEl><p:spTgt spid="3"><p:txEl><p:pRg st="0" end="0"/></p:txEl></p:spTgt></p:tgtEl></p:cBhvr></p:set></p:childTnLst>
+          </p:cTn></p:par>
+          <p:par><p:cTn id="4" nodeType="clickEffect" presetClass="entr" presetID="22" presetSubtype="0">
+            <p:childTnLst><p:set><p:cBhvr><p:tgtEl><p:spTgt spid="4"/></p:tgtEl></p:cBhvr></p:set></p:childTnLst>
+          </p:cTn></p:par>
+          <p:par><p:cTn id="5" nodeType="clickEffect" presetClass="entr" presetID="10" presetSubtype="0">
+            <p:childTnLst><p:set><p:cBhvr><p:tgtEl><p:spTgt spid="3"><p:txEl><p:pRg st="1" end="2"/></p:txEl></p:spTgt></p:tgtEl></p:cBhvr></p:set></p:childTnLst>
+          </p:cTn></p:par>
+        </p:childTnLst></p:cTn></p:seq>
+      </p:childTnLst></p:cTn></p:par>
+    </p:tnLst>
+  </p:timing>
 </p:sld>"""
 
     slide2_rels = """<?xml version="1.0" encoding="UTF-8"?>
@@ -222,9 +251,16 @@ def main():
         assert st["notes_count"] == 1
         assert st["embedded_audio_count"] == 1
         assert "Xin chào các em lớp 12" in lec["slides"][0]["narration_script"]
+        assert lec["slides"][1]["has_pptx_animations"] is True
+        assert lec["slides"][1]["slide_bg"].get("color") == "#f0fdfa"
+        assert len(lec["slides"][1]["canvas_elements"]) == 3
+        assert len(lec["slides"][1]["timeline_steps"]) == 4  # Step 0 + 3 bước hiệu ứng <p:timing>!
+        assert lec["slides"][1]["canvas_elements"][2]["enter_step"] == 2  # Diagram 1 hiện ở click #2 (sau đoạn 1, trước đoạn 2-3)!
+        assert lec["slides"][1]["canvas_elements"][2]["enter_effect"] == "zoom"
         assert lec["slides"][2]["audio_source"] == "pptx_embedded"
         assert lec["slides"][3]["checkpoint"] is not None
         assert lec["slides"][3]["checkpoint"]["correct_index"] == 1
+        print("   ✓ Phân tích bố cục 16:9 & trình tự hiệu ứng PowerPoint (<p:timing>) chính xác 100%!")
 
         print("=== 4. Kiểm tra cập nhật slide, thu âm slide & tiến độ học sinh ===")
         lec["slides"][1]["narration_script"] = "Thầy đã biên tập lại lời giảng cho slide số 2."
@@ -267,7 +303,11 @@ def main():
         for f in (local_scan.get("files") or [])[:10]:
             print(f"     - {f['filename']} ({f['size_mb']} MB) -> gợi ý: {f['suggested_topic_id']}")
         env = vc.check_3b_environment()
-        print(f"   Môi trường 3B Offline: ready={env['ready']} | engines={env['available_engines']} | Apple Silicon={env['apple_silicon']} | MPS={env['mps_available']} | afconvert={env['has_afconvert']}")
+        print(
+            f"   Môi trường Phương án C: ready={env['ready']} | engines={env['available_engines']} | "
+            f"VoiceStudio={env['voicestudio']['online']} ({env['voicestudio']['url']}) | "
+            f"Apple Silicon={env['apple_silicon']} | MPS={env['mps_available']} | afconvert={env['has_afconvert']}"
+        )
 
         conn.close()
         print("\n✅ TẤT CẢ KIỂM THỬ BÀI GIẢNG TƯƠNG TÁC ĐỀU PASS!")

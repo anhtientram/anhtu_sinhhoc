@@ -35,16 +35,16 @@ import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
 import { mountQuizSection } from "./quiz.js?v=20261130-v35";
 import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261204-v36";
 import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261206-v39";
-import { mountTeacherDashboard } from "./teacher.js?v=20261206-v39";
+import { mountTeacherDashboard } from "./teacher.js?v=20261206-v40";
 import { stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261204-v3";
 import {
   mountInteractiveLectureView,
   stopInteractiveLectureAudio,
-} from "./interactive_lecture_player.js?v=20261206-v39";
+} from "./interactive_lecture_player.js?v=20261206-v40";
 import {
   mountInteractiveLectureStudio,
   stopInteractiveStudioTimers,
-} from "./interactive_lecture_studio.js?v=20261206-v39";
+} from "./interactive_lecture_studio.js?v=20261206-v40";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");

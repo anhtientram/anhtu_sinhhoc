@@ -11488,3 +11488,502 @@ body.sh12-protected img {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================================
+   KHUNG VIDEO 16:9 ĐỒNG BỘ HIỆU ỨNG POWERPOINT (<p:timing>) & PHƯƠNG ÁN C
+   ============================================================================ */
+.ilp-video-cinema-box {
+  background: #091318;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1.5px solid #163740;
+  box-shadow: 0 18px 40px rgba(9, 19, 24, 0.28);
+  display: flex;
+  flex-direction: column;
+}
+
+.ilp-video-cinema-box:fullscreen {
+  border-radius: 0;
+  border: none;
+  justify-content: center;
+  background: #000000;
+}
+
+.ilp-video-cinema-box:fullscreen .ilp-video-frame {
+  max-height: calc(100vh - 96px);
+  width: auto;
+  margin: 0 auto;
+}
+
+.ilp-video-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  container-type: inline-size;
+  overflow: hidden;
+  background: #0f172a;
+  user-select: none;
+}
+
+.ilp-video-slide-surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: #0f172a;
+}
+
+.ilp-video-slide-surface.is-slide-entering {
+  animation: ilpSlideFadeIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ilpSlideFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(1.015);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Các phần tử định vị chuẩn tọa độ PowerPoint (% trên khung 16:9) */
+.ilp-v-el {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+              clip-path 0.52s ease;
+}
+
+.ilp-v-el.is-v-visible {
+  opacity: 1;
+  transform: none !important;
+  clip-path: inset(0 0 0 0) !important;
+  pointer-events: auto;
+}
+
+.ilp-v-el.is-v-exited {
+  opacity: 0 !important;
+  transform: scale(0.95) !important;
+  pointer-events: none;
+}
+
+.ilp-v-el.is-v-emph {
+  animation: ilpEmphPulse 0.85s ease;
+}
+
+@keyframes ilpEmphPulse {
+  0%, 100% { transform: scale(1); }
+  45% { transform: scale(1.045); box-shadow: 0 0 0 4px rgba(20, 184, 166, 0.35); }
+}
+
+/* Hiệu ứng xuất hiện chuẩn PowerPoint */
+.eff-appear { opacity: 0; transition-duration: 0.12s; }
+.eff-fade { opacity: 0; }
+.eff-fade_up { opacity: 0; transform: translateY(14px); }
+.eff-fly_up { opacity: 0; transform: translateY(36px); }
+.eff-fly_down { opacity: 0; transform: translateY(-36px); }
+.eff-fly_left { opacity: 0; transform: translateX(48px); }
+.eff-fly_right { opacity: 0; transform: translateX(-48px); }
+.eff-zoom { opacity: 0; transform: scale(0.78); }
+.eff-wipe { opacity: 0; clip-path: inset(0 100% 0 0); }
+
+.ilp-v-text-el {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55cqw;
+  line-height: 1.32;
+}
+
+.ilp-v-text-el.is-role-title {
+  justify-content: center;
+}
+
+.ilp-v-para {
+  transition: opacity 0.42s ease, transform 0.46s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ilp-v-para.is-v-visible {
+  opacity: 1;
+  transform: none !important;
+  clip-path: inset(0 0 0 0) !important;
+}
+
+.ilp-v-img-el {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: zoom-in;
+}
+
+.ilp-v-img-el img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 0.8cqw;
+  filter: drop-shadow(0 4px 12px rgba(15, 23, 42, 0.14));
+}
+
+.ilp-v-table-el {
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 0.8cqw;
+  padding: 0.6cqw;
+  border: 1px solid #cbd5e1;
+  overflow: auto;
+}
+
+.ilp-v-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 1.35cqw;
+}
+
+.ilp-v-table th {
+  background: #0f766e;
+  color: #ffffff;
+  padding: 0.55cqw 0.8cqw;
+  text-align: left;
+  font-weight: 700;
+}
+
+.ilp-v-table td {
+  padding: 0.45cqw 0.8cqw;
+  border-top: 1px solid #e2e8f0;
+  color: #0f172a;
+}
+
+/* Fallback đẹp cho slide cũ trong khung 16:9 */
+.ilp-v-legacy-layout {
+  padding: 4cqw 5cqw 7cqw;
+  display: flex;
+  flex-direction: column;
+  gap: 1.8cqw;
+}
+
+.ilp-v-legacy-title {
+  font-size: 3cqw;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.ilp-v-legacy-sub {
+  font-size: 1.85cqw;
+  opacity: 0.85;
+}
+
+.ilp-v-legacy-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2.2cqw;
+  min-height: 0;
+}
+
+.ilp-v-legacy-body.has-media {
+  grid-template-columns: 1.15fr 0.95fr;
+  align-items: center;
+}
+
+.ilp-v-legacy-points {
+  display: flex;
+  flex-direction: column;
+  gap: 1cqw;
+}
+
+.ilp-legacy-step-item {
+  font-size: 1.75cqw;
+  line-height: 1.4;
+  padding: 0.9cqw 1.3cqw;
+  border-radius: 0.8cqw;
+  background: rgba(15, 118, 110, 0.08);
+  border-left: 0.4cqw solid #0f766e;
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 0.4s ease, transform 0.42s ease;
+}
+
+.ilp-legacy-step-item.is-v-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.ilp-v-legacy-media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+
+.ilp-v-legacy-media img {
+  max-width: 100%;
+  max-height: 36cqw;
+  object-fit: contain;
+  border-radius: 1cqw;
+  cursor: zoom-in;
+}
+
+/* HUD góc trên, nút Play lớn, phụ đề CC nổi & Checkpoint overlay trong khung Video */
+.ilp-video-hud-top {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  z-index: 40;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+
+.ilp-video-step-pill,
+.ilp-video-anim-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: rgba(9, 19, 24, 0.72);
+  color: #e2f5f2;
+  backdrop-filter: blur(6px);
+}
+
+.ilp-video-anim-pill {
+  background: rgba(15, 118, 110, 0.85);
+  color: #ffffff;
+}
+
+.ilp-big-play-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  border: none;
+  background: rgba(9, 19, 24, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.ilp-big-play-overlay:hover {
+  background: rgba(9, 19, 24, 0.34);
+}
+
+.ilp-big-play-circle {
+  width: 72px;
+  height: 72px;
+  border-radius: 999px;
+  background: rgba(15, 118, 110, 0.94);
+  color: #ffffff;
+  font-size: 1.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-left: 5px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+  transition: transform 0.18s ease;
+}
+
+.ilp-big-play-overlay:hover .ilp-big-play-circle {
+  transform: scale(1.08);
+}
+
+.ilp-video-cc-overlay {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: 12px;
+  z-index: 42;
+  text-align: center;
+  pointer-events: none;
+}
+
+.ilp-video-cc-overlay span {
+  display: inline-block;
+  max-width: 92%;
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: rgba(9, 19, 24, 0.82);
+  color: #ffffff;
+  font-size: clamp(0.75rem, 1.45cqw, 0.96rem);
+  line-height: 1.45;
+  backdrop-filter: blur(4px);
+}
+
+.ilp-video-cp-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: rgba(9, 19, 24, 0.78);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  overflow-y: auto;
+}
+
+.ilp-video-cp-box {
+  width: 100%;
+  max-width: 640px;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 14px;
+  padding: 18px 20px;
+  border: 2px solid #f59e0b;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.4);
+}
+
+.ilp-video-cp-box.is-correct { border-color: #22c55e; }
+.ilp-video-cp-box.is-wrong { border-color: #ef4444; }
+
+/* Thanh điều khiển rạp Video dưới khung 16:9 */
+.ilp-video-dock {
+  background: #0d1d24;
+  color: #e2e8f0;
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ilp-seek-track.is-video-track {
+  height: 9px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: visible;
+}
+
+.ilp-seek-track.is-video-track .ilp-seek-fill {
+  border-radius: 999px;
+}
+
+.ilp-chapter-tick {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.65);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ilp-cp-marker {
+  position: absolute;
+  top: -3px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 999px;
+  background: #f59e0b;
+  border: 2px solid #0d1d24;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.ilp-time-display.is-dark {
+  color: #cbd5e1;
+}
+
+.ilp-vbtn {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  padding: 5px 11px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ilp-vbtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.ilp-vbtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ilp-vbtn.is-primary {
+  background: #0f766e;
+  border-color: #14b8a6;
+  min-width: 120px;
+}
+
+.ilp-vbtn.is-primary:hover {
+  background: #0d9488;
+}
+
+.ilp-vbtn.is-on {
+  background: #14b8a6;
+  color: #091318;
+  border-color: #2dd4bf;
+}
+
+.ilp-vbtn.is-amber {
+  background: #d97706;
+  border-color: #f59e0b;
+}
+
+.ilp-vselect {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+/* Studio Phương án C: Thẻ trạng thái 3 Engine & Trình tự hiệu ứng từng bước */
+.ils-engine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.ils-engine-chip {
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+}
+
+.ils-engine-chip.is-ok {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.ils-steps-timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.ils-step-edit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed #cbd5e1;
+}
+
+.ils-step-edit-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.ils-step-edit-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}

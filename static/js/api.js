@@ -910,7 +910,13 @@ export const api = {
 
   staffListLocalPptx: () => apiRequest("/api/staff/lectures/local-pptx"),
 
-  staffVoiceStatus: () => apiRequest("/api/staff/lectures/voice-status"),
+  staffVoiceStatus: ({ voicestudio_url = "", voicestudio_api_key = "" } = {}) => {
+    const p = new URLSearchParams();
+    if (voicestudio_url) p.set("voicestudio_url", voicestudio_url);
+    if (voicestudio_api_key) p.set("voicestudio_api_key", voicestudio_api_key);
+    const qs = p.toString();
+    return apiRequest(`/api/staff/lectures/voice-status${qs ? `?${qs}` : ""}`);
+  },
 
   staffUploadVoiceProfile: (file, { name = "", transcript = "", duration_seconds = 0, set_default = true } = {}, onProgress = null) => {
     const q = new URLSearchParams({
@@ -941,7 +947,23 @@ export const api = {
       body: JSON.stringify({}),
     }),
 
-  staffImportPptxUpload: (file, { topic_id = "chu-de-1", lesson_id = "", title = "", subtitle = "", auto_checkpoints = true } = {}, onProgress = null) => {
+  staffImportPptxUpload: (
+    file,
+    {
+      topic_id = "chu-de-1",
+      lesson_id = "",
+      title = "",
+      subtitle = "",
+      auto_checkpoints = true,
+      auto_voice = false,
+      engine = "auto",
+      voice_id = "",
+      voicestudio_url = "",
+      voicestudio_api_key = "",
+      profile_uid = "",
+    } = {},
+    onProgress = null
+  ) => {
     const q = new URLSearchParams({
       filename: file?.name || "bai_giang.pptx",
       topic_id: topic_id || "chu-de-1",
@@ -949,6 +971,12 @@ export const api = {
       title: title || "",
       subtitle: subtitle || "",
       auto_checkpoints: auto_checkpoints ? "1" : "0",
+      auto_voice: auto_voice ? "1" : "0",
+      engine: engine || "auto",
+      voice_id: voice_id || "",
+      voicestudio_url: voicestudio_url || "",
+      voicestudio_api_key: voicestudio_api_key || "",
+      profile_uid: profile_uid || "",
     });
     return apiBinaryUpload(`/api/staff/lectures/import-upload?${q.toString()}`, file, onProgress);
   },

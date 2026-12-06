@@ -2096,10 +2096,12 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     seed_preloaded_voice_profiles(conn)
                 except Exception:
                     pass
+                vs_url = (qs.get("voicestudio_url", [""])[0] or "").strip()
+                vs_key = (qs.get("voicestudio_api_key", [""])[0] or "").strip()
                 return self.send_json(
                     200,
                     {
-                        "env": check_3b_environment(),
+                        "env": check_3b_environment(voicestudio_url=vs_url, voicestudio_api_key=vs_key),
                         "profiles": list_voice_profiles(conn),
                     },
                 )
@@ -2266,13 +2268,19 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 conn.close()
 
     def _handle_import_pptx_upload(self, meta, file_bytes: bytes, qs):
-        """Admin & Giáo viên: Tải lên tệp PowerPoint (.pptx) để tạo Bài giảng tương tác tự động."""
+        """Admin & Giáo viên: Tải lên tệp PowerPoint (.pptx) để tạo Bài giảng tương tác (hiệu ứng + tự động lồng tiếng đồng nhất)."""
         filename = (meta.get("filename") or qs.get("filename", [""])[0] or "bai_giang.pptx").strip()
         topic_id = (meta.get("topic_id") or qs.get("topic_id", [""])[0] or "chu-de-1").strip()
         lesson_id = (meta.get("lesson_id") or qs.get("lesson_id", [""])[0] or "").strip()
         title_ov = (meta.get("title") or qs.get("title", [""])[0] or "").strip()
         subtitle_ov = (meta.get("subtitle") or qs.get("subtitle", [""])[0] or "").strip()
         auto_cp = (qs.get("auto_checkpoints", ["1"])[0] not in ("0", "false", "False")) if "auto_checkpoints" not in meta else bool(meta.get("auto_checkpoints", True))
+        auto_voice = (qs.get("auto_voice", ["0"])[0] in ("1", "true", "True")) if "auto_voice" not in meta else bool(meta.get("auto_voice"))
+        req_engine = (meta.get("engine") or qs.get("engine", ["auto"])[0] or "auto").strip()
+        req_voice_id = (meta.get("voice_id") or qs.get("voice_id", [""])[0] or "").strip()
+        vs_url = (meta.get("voicestudio_url") or qs.get("voicestudio_url", [""])[0] or "").strip()
+        vs_key = (meta.get("voicestudio_api_key") or qs.get("voicestudio_api_key", [""])[0] or "").strip()
+        req_profile = (meta.get("profile_uid") or qs.get("profile_uid", [""])[0] or "").strip()
 
         if not file_bytes:
             return self.send_json(400, {"error": "Vui lòng chọn tệp PowerPoint (.pptx)."})
@@ -2284,6 +2292,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 },
             )
 
+        res = None
         with DB_LOCK:
             conn = get_conn()
             try:
@@ -2307,16 +2316,33 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     return self.send_json(400, {"error": str(ve)})
                 except Exception as exc:
                     return self.send_json(400, {"error": f"Không thể phân tích file PowerPoint: {exc}"})
-                return self.send_json(
-                    201,
-                    {
-                        "ok": True,
-                        **res,
-                        "message": f"Đã tạo bài giảng tương tác '{res['lecture']['title']}' ({res['stats']['slides_count']} slide)!",
-                    },
-                )
             finally:
                 conn.close()
+
+        voice_job = None
+        voice_msg = ""
+        if auto_voice and res and res.get("lecture", {}).get("lecture_uid"):
+            v_code, v_res = start_lecture_voice_synthesis(
+                lecture_uid=res["lecture"]["lecture_uid"],
+                profile_uid=req_profile,
+                engine=req_engine,
+                voice_id=req_voice_id,
+                voicestudio_url=vs_url,
+                voicestudio_api_key=vs_key,
+            )
+            if v_code == 202:
+                voice_job = v_res.get("job")
+                voice_msg = " Đang tự động tạo giọng đọc đồng nhất cho toàn bộ slide!"
+
+        return self.send_json(
+            201,
+            {
+                "ok": True,
+                **res,
+                "voice_job": voice_job,
+                "message": f"Đã tạo bài giảng tương tác '{res['lecture']['title']}' ({res['stats']['slides_count']} slide · {res['stats'].get('total_animation_steps', 0)} bước hiệu ứng)!{voice_msg}",
+            },
+        )
 
     def _handle_import_pptx_local(self, body, qs):
         """Admin & Giáo viên: Nhập trực tiếp tệp PowerPoint (.pptx) từ thư mục 'GIÁO ÁN ĐIỆN TỬ' (không cần upload qua mạng)."""
@@ -2326,6 +2352,12 @@ class Bio12Handler(BaseHTTPRequestHandler):
         title_ov = (body.get("title") or "").strip()
         subtitle_ov = (body.get("subtitle") or "").strip()
         auto_cp = bool(body.get("auto_checkpoints", True))
+        auto_voice = bool(body.get("auto_voice", False))
+        req_engine = str(body.get("engine") or "auto").strip()
+        req_voice_id = str(body.get("voice_id") or "").strip()
+        vs_url = str(body.get("voicestudio_url") or "").strip()
+        vs_key = str(body.get("voicestudio_api_key") or "").strip()
+        req_profile = str(body.get("profile_uid") or "").strip()
 
         if not filename:
             return self.send_json(400, {"error": "Vui lòng chọn tệp PowerPoint trong thư mục 'GIÁO ÁN ĐIỆN TỬ'."})
@@ -2340,6 +2372,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 },
             )
 
+        res = None
         with DB_LOCK:
             conn = get_conn()
             try:
@@ -2363,16 +2396,33 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     return self.send_json(400, {"error": str(ve)})
                 except Exception as exc:
                     return self.send_json(400, {"error": f"Lỗi khi chuyển đổi PowerPoint: {exc}"})
-                return self.send_json(
-                    201,
-                    {
-                        "ok": True,
-                        **res,
-                        "message": f"Đã tạo tức thì bài giảng tương tác '{res['lecture']['title']}' ({res['stats']['slides_count']} slide) từ GIÁO ÁN ĐIỆN TỬ!",
-                    },
-                )
             finally:
                 conn.close()
+
+        voice_job = None
+        voice_msg = ""
+        if auto_voice and res and res.get("lecture", {}).get("lecture_uid"):
+            v_code, v_res = start_lecture_voice_synthesis(
+                lecture_uid=res["lecture"]["lecture_uid"],
+                profile_uid=req_profile,
+                engine=req_engine,
+                voice_id=req_voice_id,
+                voicestudio_url=vs_url,
+                voicestudio_api_key=vs_key,
+            )
+            if v_code == 202:
+                voice_job = v_res.get("job")
+                voice_msg = " Đang tự động tạo giọng đọc đồng nhất theo từng hiệu ứng slide!"
+
+        return self.send_json(
+            201,
+            {
+                "ok": True,
+                **res,
+                "voice_job": voice_job,
+                "message": f"Đã tạo tức thì bài giảng '{res['lecture']['title']}' ({res['stats']['slides_count']} slide · {res['stats'].get('total_animation_steps', 0)} bước hiệu ứng)!{voice_msg}",
+            },
+        )
 
     def _handle_upload_voice_profile(self, meta, file_bytes: bytes, qs):
         """Admin & Giáo viên: Tải lên bản thu âm mẫu giọng Thầy cho Phương án 3B."""
@@ -2428,7 +2478,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 conn.close()
 
     def _handle_synthesize_lecture_voice(self, lecture_uid: str, body, qs):
-        """Admin & Giáo viên: Kích hoạt tiến trình lồng tiếng giọng Thầy Offline (3B) ngoài DB_LOCK."""
+        """Admin & Giáo viên: Kích hoạt tiến trình lồng tiếng đồng nhất theo từng hiệu ứng slide (Phương án C) ngoài DB_LOCK."""
         conn = get_conn()
         try:
             staff = self.require_teacher(conn, qs, body)
@@ -2444,6 +2494,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
             profile_uid=str(body.get("profile_uid") or "").strip(),
             slide_index=sidx,
             engine=str(body.get("engine") or "auto").strip(),
+            voice_id=str(body.get("voice_id") or "").strip(),
+            voicestudio_url=str(body.get("voicestudio_url") or "").strip(),
+            voicestudio_api_key=str(body.get("voicestudio_api_key") or "").strip(),
+            speech_rate=str(body.get("speech_rate") or "+0%").strip(),
             force_regenerate=bool(body.get("force_regenerate")),
         )
         return self.send_json(code, res_s)

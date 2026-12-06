@@ -1,10 +1,8 @@
-// Xưởng tạo Bài giảng tương tác từ PowerPoint (.pptx) & Lồng tiếng Giọng Thầy Offline (Phương án 3B)
-// Hỗ trợ:
-//  1) Tải file PowerPoint (.pptx) từ máy tính (có thanh tiến độ, lên tới 250 MB)
-//  2) Quét & nhập tức thì từ thư mục "GIÁO ÁN ĐIỆN TỬ" trên máy Mac (không cần upload qua mạng)
-//  3) Quản lý hồ sơ giọng nói Thầy (2 bản thu sẵn + tải thêm + sửa văn bản đối chiếu)
-//  4) Biên tập kịch bản từng slide, chuẩn hóa phát âm thuật ngữ Sinh học 12,
-//     chạy lồng tiếng giọng Thầy 3B theo thời gian thực HOẶC thu âm trực tiếp từng slide bằng micro.
+// Xưởng tạo Video Bài giảng tương tác 16:9 từ PowerPoint (.pptx) — PHƯƠNG ÁN C
+// - Kết nối VoiceStudio (https://github.com/debpalash/VoiceStudio · OmniVoice tại localhost:3900)
+// - Tích hợp Giọng Việt chuẩn đồng nhất miễn phí (Edge Neural: Nam Minh / Hoài My)
+// - Giữ nguyên Giọng Thầy Offline 3B (VieNeu-TTS / F5-TTS) & Thu âm trực tiếp từng slide bằng micro
+// - Tự động đồng bộ giọng đọc theo đúng trình tự hiệu ứng <p:timing> của PowerPoint (trước → sau)
 
 import { api, withBase } from "./api.js";
 import { escapeHtml, formatBioHtml } from "./format.js";
@@ -12,6 +10,24 @@ import { escapeHtml, formatBioHtml } from "./format.js";
 let _ttsPollTimer = null;
 let _mediaRecorder = null;
 let _mediaStream = null;
+
+const VS_STORAGE_KEY = "sh12_voicestudio_cfg_v1";
+
+function loadSavedVoiceCfg() {
+  try {
+    const raw = localStorage.getItem(VS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveVoiceCfg(partial) {
+  try {
+    const cur = loadSavedVoiceCfg();
+    localStorage.setItem(VS_STORAGE_KEY, JSON.stringify({ ...cur, ...partial }));
+  } catch {}
+}
 
 export function stopInteractiveStudioTimers() {
   if (_ttsPollTimer) {
@@ -46,6 +62,8 @@ export function mountInteractiveLectureStudio(
   if (!container) return;
   stopInteractiveStudioTimers();
 
+  const savedCfg = loadSavedVoiceCfg();
+
   const state = {
     sourceTab: "local", // "local" | "upload"
     voiceStatusLoading: true,
@@ -54,6 +72,14 @@ export function mountInteractiveLectureStudio(
     uploadingVoice: false,
     newVoiceName: "",
     newVoiceTranscript: "",
+
+    voicestudioUrl: savedCfg.voicestudioUrl || "http://127.0.0.1:3900",
+    voicestudioApiKey: savedCfg.voicestudioApiKey || "",
+    selectedEngine: savedCfg.selectedEngine || "auto",
+    selectedVoiceId: savedCfg.selectedVoiceId || "",
+    selectedProfileUid: "",
+    speechRate: savedCfg.speechRate || "+0%",
+    autoVoiceOnImport: true,
 
     localLoading: true,
     localData: null,
@@ -77,8 +103,6 @@ export function mountInteractiveLectureStudio(
     editingLecture: null,
     loadingEditor: false,
     savingEditor: false,
-    selectedProfileUid: "",
-    selectedEngine: "auto",
     forceRegenerate: false,
     ttsJob: null,
     recordingSlideIdx: -1,
@@ -88,6 +112,40 @@ export function mountInteractiveLectureStudio(
 
   if (activeTopic?.id && Array.isArray(activeTopic.lessons)) {
     state.topicLessonsCache[activeTopic.id] = activeTopic.lessons;
+  }
+
+  function resolveEffectiveEngine() {
+    const avail = state.voiceEnv?.available_engines || [];
+    if (state.selectedEngine !== "auto" && avail.includes(state.selectedEngine)) {
+      return state.selectedEngine;
+    }
+    if (state.selectedEngine === "auto") {
+      return state.voiceEnv?.recommended_engine || (avail[0] || "edge_tts");
+    }
+    return state.selectedEngine;
+  }
+
+  function getVoiceOptionsForEngine(eng) {
+    if (eng === "voicestudio") {
+      return state.voiceEnv?.voicestudio?.voices || [
+        { id: "default", name: "Giọng mặc định VoiceStudio (OmniVoice Tiếng Việt)" },
+      ];
+    }
+    if (eng === "edge_tts") {
+      return state.voiceEnv?.edge_voices || [
+        { id: "vi-VN-NamMinhNeural", name: "Nam Minh (Giọng Nam giảng bài chuẩn · Khuyến nghị)" },
+        { id: "vi-VN-HoaiMyNeural", name: "Hoài My (Giọng Nữ giảng bài chuẩn · Tự nhiên)" },
+      ];
+    }
+    return [];
+  }
+
+  function ensureValidVoiceSelection() {
+    const eff = resolveEffectiveEngine();
+    const opts = getVoiceOptionsForEngine(eff);
+    if (opts.length && !opts.some((o) => o.id === state.selectedVoiceId)) {
+      state.selectedVoiceId = opts[0].id;
+    }
   }
 
   async function ensureLessonsForTopic(topicId) {
@@ -103,15 +161,19 @@ export function mountInteractiveLectureStudio(
   async function loadVoiceStatus() {
     state.voiceStatusLoading = true;
     try {
-      const res = await api.staffVoiceStatus();
+      const res = await api.staffVoiceStatus({
+        voicestudio_url: state.voicestudioUrl,
+        voicestudio_api_key: state.voicestudioApiKey,
+      });
       state.voiceEnv = res.env || null;
       state.voiceProfiles = res.profiles || [];
       if (!state.selectedProfileUid && state.voiceProfiles.length) {
         const def = state.voiceProfiles.find((p) => p.is_default) || state.voiceProfiles[0];
         state.selectedProfileUid = def.profile_uid;
       }
+      ensureValidVoiceSelection();
     } catch (err) {
-      showToast(err.message || "Không kiểm tra được trạng thái giọng nói 3B.", "error");
+      showToast(err.message || "Không kiểm tra được trạng thái hệ thống giọng nói.", "error");
     } finally {
       state.voiceStatusLoading = false;
       render();
@@ -126,7 +188,7 @@ export function mountInteractiveLectureStudio(
       if (!res?.found || !(res.files || []).length) {
         state.sourceTab = "upload";
       }
-    } catch (err) {
+    } catch {
       state.localData = { found: false, files: [] };
       state.sourceTab = "upload";
     } finally {
@@ -156,10 +218,6 @@ export function mountInteractiveLectureStudio(
     try {
       const res = await api.getLecture(lectureUid);
       state.editingLecture = res.lecture;
-      if (res.lecture?.voice_profile_uid) {
-        state.selectedProfileUid = res.lecture.voice_profile_uid;
-      }
-      // Kiểm tra xem bài này có đang chạy tiến trình lồng tiếng nền không
       const stRes = await api.staffLectureTtsStatus(lectureUid);
       state.ttsJob = stRes.job || null;
       if (state.ttsJob && (state.ttsJob.status === "starting" || state.ttsJob.status === "running")) {
@@ -180,12 +238,15 @@ export function mountInteractiveLectureStudio(
         const res = await api.staffLectureTtsStatus(lectureUid);
         state.ttsJob = res.job || null;
         if (res.lecture && state.editingLecture && state.editingLecture.lecture_uid === lectureUid) {
-          // Bảo toàn các văn bản đang nhập nhưng cập nhật audio_url & audio_ready_count realtime!
           const freshSlides = res.lecture.slides || [];
           (state.editingLecture.slides || []).forEach((sl, i) => {
             if (freshSlides[i]?.audio_url) {
               sl.audio_url = freshSlides[i].audio_url;
               sl.audio_source = freshSlides[i].audio_source;
+              sl.audio_duration_sec = freshSlides[i].audio_duration_sec;
+              if (Array.isArray(freshSlides[i].step_cues) && freshSlides[i].step_cues.length) {
+                sl.step_cues = freshSlides[i].step_cues;
+              }
             }
           });
           state.editingLecture.audio_ready_count = res.lecture.audio_ready_count;
@@ -194,10 +255,10 @@ export function mountInteractiveLectureStudio(
           clearInterval(_ttsPollTimer);
           _ttsPollTimer = null;
           if (state.ttsJob?.status === "done") {
-            showToast(state.ttsJob.message || "Hoàn tất lồng tiếng giọng Thầy!", "success");
+            showToast(state.ttsJob.message || "Hoàn tất tạo giọng nói đồng nhất!", "success");
             loadLectures();
           } else if (state.ttsJob?.status === "error") {
-            showToast(state.ttsJob.message || "Lồng tiếng gặp lỗi.", "error");
+            showToast(state.ttsJob.message || "Tạo giọng nói gặp lỗi.", "error");
           }
         }
         render();
@@ -205,13 +266,12 @@ export function mountInteractiveLectureStudio(
         clearInterval(_ttsPollTimer);
         _ttsPollTimer = null;
       }
-    }, 1800);
+    }, 1600);
   }
 
   async function triggerSynthesis(slideIndex = null) {
     if (!state.editingLecture) return;
     const uid = state.editingLecture.lecture_uid;
-    // Lưu chỉnh sửa kịch bản trước khi tổng hợp giọng
     try {
       await api.staffUpdateLecture(uid, {
         title: state.editingLecture.title,
@@ -221,17 +281,23 @@ export function mountInteractiveLectureStudio(
         status: state.editingLecture.status,
         voice_profile_uid: state.selectedProfileUid,
         slides: state.editingLecture.slides,
+        recompute_tts: true,
       });
     } catch (err) {
-      showToast(`Chưa lưu được kịch bản trước khi lồng tiếng: ${err.message}`, "error");
+      showToast(`Chưa lưu được kịch bản trước khi tạo giọng: ${err.message}`, "error");
       return;
     }
 
     try {
+      const eff = resolveEffectiveEngine();
       const res = await api.staffSynthesizeLectureVoice(uid, {
         profile_uid: state.selectedProfileUid,
         slide_index: slideIndex,
         engine: state.selectedEngine,
+        voice_id: eff === "voicestudio" || eff === "edge_tts" ? state.selectedVoiceId : "",
+        voicestudio_url: state.voicestudioUrl,
+        voicestudio_api_key: state.voicestudioApiKey,
+        speech_rate: state.speechRate,
         force_regenerate: slideIndex !== null ? true : state.forceRegenerate,
       });
       if (res.already_done) {
@@ -239,25 +305,23 @@ export function mountInteractiveLectureStudio(
         return;
       }
       state.ttsJob = res.job || null;
-      showToast(res.message || "Đang lồng tiếng giọng Thầy...", "info");
+      showToast(res.message || "Đang xuất giọng đọc đồng nhất theo từng hiệu ứng slide...", "info");
       render();
       startPollingTts(uid);
     } catch (err) {
-      showToast(err.message || "Không thể bắt đầu lồng tiếng 3B.", "error");
+      showToast(err.message || "Không thể khởi chạy bộ tạo giọng.", "error");
       render();
     }
   }
 
   async function toggleMicRecording(slideIdx) {
     if (!state.editingLecture) return;
-    // Nếu đang thu âm slide này -> Dừng & lưu
     if (state.recordingSlideIdx === slideIdx && _mediaRecorder) {
       try {
         _mediaRecorder.stop();
       } catch {}
       return;
     }
-    // Dừng bản thu khác nếu có
     if (_mediaRecorder && _mediaRecorder.state !== "inactive") {
       try {
         _mediaRecorder.stop();
@@ -319,129 +383,202 @@ export function mountInteractiveLectureStudio(
       _mediaRecorder = rec;
       state.recordingSlideIdx = slideIdx;
       rec.start();
-      showToast(`🔴 Đang ghi âm giọng Thầy cho Slide ${slideIdx + 1}... Bấm lại nút Dừng để lưu.`, "info");
+      showToast(`🔴 Đang ghi âm trực tiếp cho Slide ${slideIdx + 1}... Bấm lại nút Dừng để lưu.`, "info");
       render();
     } catch (err) {
-      showToast("Không thể truy cập Micro: " + (err.message || "Vui lòng cấp quyền Microphone cho trình duyệt."), "error");
+      showToast("Không thể truy cập Micro: " + (err.message || "Vui lòng cấp quyền Microphone."), "error");
     }
+  }
+
+  function renderVoiceSelectorFields(prefixId) {
+    const eff = resolveEffectiveEngine();
+    const avail = state.voiceEnv?.available_engines || [];
+    const vsOnline = Boolean(state.voiceEnv?.voicestudio?.online);
+    const voiceOpts = getVoiceOptionsForEngine(eff);
+
+    return `
+      <div class="ils-tts-controls">
+        <div class="form-group" style="margin:0;min-width:220px;flex:1;">
+          <label>Nguồn giọng đọc đồng nhất (Phương án C)</label>
+          <select class="form-control form-control-sm" id="${prefixId}-engine">
+            <option value="auto" ${state.selectedEngine === "auto" ? "selected" : ""}>
+              ⚡ Tự động (${vsOnline ? "VoiceStudio → Edge Việt" : avail.includes("edge_tts") ? "Giọng Việt chuẩn Edge-TTS" : "Tự chọn"})
+            </option>
+            <option value="voicestudio" ${state.selectedEngine === "voicestudio" ? "selected" : ""}>
+              🎙 VoiceStudio (OmniVoice Tiếng Việt) ${vsOnline ? "✓ Đang bật" : "· Chưa mở app"}
+            </option>
+            <option value="edge_tts" ${state.selectedEngine === "edge_tts" ? "selected" : ""}>
+              🇻🇳 Giọng Việt chuẩn đồng nhất (Edge Neural) ${avail.includes("edge_tts") ? "✓ Sẵn sàng" : "· Chưa cài"}
+            </option>
+            <option value="vieneu" ${state.selectedEngine === "vieneu" ? "selected" : ""}>
+              🎤 Giọng Thầy 3B (VieNeu-TTS Offline) ${avail.includes("vieneu") ? "✓ Sẵn sàng" : "· Chưa cài"}
+            </option>
+            <option value="f5_tts" ${state.selectedEngine === "f5_tts" ? "selected" : ""}>
+              🎤 Giọng Thầy 3B (F5-TTS-Vietnamese) ${avail.includes("f5_tts") ? "✓ Sẵn sàng" : "· Chưa cài"}
+            </option>
+          </select>
+        </div>
+
+        ${eff === "voicestudio" || eff === "edge_tts"
+          ? `<div class="form-group" style="margin:0;min-width:230px;flex:1;">
+               <label>${eff === "voicestudio" ? "Giọng Tiếng Việt trong VoiceStudio" : "Chọn giọng đọc tiếng Việt chuẩn"}</label>
+               <select class="form-control form-control-sm" id="${prefixId}-voice-id">
+                 ${voiceOpts
+                   .map((v) => `<option value="${escapeHtml(v.id)}" ${v.id === state.selectedVoiceId ? "selected" : ""}>${escapeHtml(v.name)}</option>`)
+                   .join("")}
+               </select>
+             </div>`
+          : `<div class="form-group" style="margin:0;min-width:220px;flex:1;">
+               <label>Chọn mẫu thu âm giọng Thầy (3B)</label>
+               <select class="form-control form-control-sm" id="${prefixId}-vp">
+                 ${state.voiceProfiles.length
+                   ? state.voiceProfiles
+                       .map((vp) => `<option value="${escapeHtml(vp.profile_uid)}" ${vp.profile_uid === state.selectedProfileUid ? "selected" : ""}>${escapeHtml(vp.name)}</option>`)
+                       .join("")
+                   : `<option value="">-- Chưa có bản thu âm mẫu --</option>`
+                 }
+               </select>
+             </div>`
+        }
+
+        ${eff === "edge_tts"
+          ? `<div class="form-group" style="margin:0;min-width:120px;">
+               <label>Nhịp đọc</label>
+               <select class="form-control form-control-sm" id="${prefixId}-rate">
+                 <option value="-10%" ${state.speechRate === "-10%" ? "selected" : ""}>Chậm (-10%)</option>
+                 <option value="+0%" ${state.speechRate === "+0%" ? "selected" : ""}>Chuẩn (0%)</option>
+                 <option value="+8%" ${state.speechRate === "+8%" ? "selected" : ""}>Nhanh nhẹ (+8%)</option>
+               </select>
+             </div>`
+          : ""
+        }
+      </div>
+    `;
   }
 
   function renderVoiceCard() {
     const env = state.voiceEnv;
+    const vs = env?.voicestudio || {};
+    const avail = env?.available_engines || [];
     const profiles = state.voiceProfiles || [];
+
     return `
       <div class="card ils-card">
         <div class="ils-card-head">
           <div>
-            <h3 class="card-title" style="margin:0 0 4px;">🎙 Bước 1: Hồ sơ Giọng nói Thầy (Phương án 3B — Offline miễn phí trên macOS)</h3>
+            <h3 class="card-title" style="margin:0 0 4px;">🎙 Bước 1: Hệ thống Giọng Tiếng Việt Đồng Nhất Mọi Thiết Bị (Phương án C)</h3>
             <p style="margin:0;font-size:0.83rem;color:var(--text-muted);">
-              Nhân bản giọng nói trực tiếp trên máy Mac (VieNeu-TTS / F5-TTS-Vietnamese) từ đoạn thu âm mẫu 10–25 giây, không tốn phí API đám mây.
+              Mọi slide đều được xuất sẵn thành tệp âm thanh <code>.m4a/.mp3</code> đồng bộ từng bước hiệu ứng PowerPoint → <strong>100% học sinh trên iPhone, Android, Windows, Mac đều nghe cùng 1 giọng chuẩn duy nhất</strong>.
             </p>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="ils-btn-recheck-3b">↻ Kiểm tra lại môi trường 3B</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="ils-btn-recheck-3b">↻ Kiểm tra kết nối giọng nói</button>
         </div>
 
-        ${state.voiceStatusLoading
-          ? `<div style="font-size:0.84rem;color:var(--text-muted);">Đang kiểm tra môi trường lồng tiếng 3B trên máy...</div>`
-          : env?.ready
-          ? `<div class="ils-env-banner is-ready">
-               <div>
-                 <strong>✓ Bộ lồng tiếng Giọng Thầy Offline (3B) đã sẵn sàng!</strong>
-                 <div style="font-size:0.81rem;margin-top:2px;">
-                   Engine phát hiện: <strong>${escapeHtml((env.available_engines || []).join(", "))}</strong>
-                   ${env.apple_silicon ? " · Chip Apple Silicon" : ""}
-                   ${env.mps_available ? " (Tăng tốc GPU MPS ✓)" : ""}
-                   ${env.has_afconvert ? " · Nén M4A tự động ✓" : ""}
-                 </div>
-               </div>
-             </div>`
-          : `<div class="ils-env-banner is-setup">
+        <!-- 3 thẻ trạng thái Phương án C -->
+        <div class="ils-engine-grid">
+          <div class="ils-engine-chip ${vs.online ? "is-ok" : "is-idle"}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <strong>🎙 VoiceStudio (OmniVoice)</strong>
+              <span class="pill ${vs.online ? "pill-green" : "pill-muted"}">${vs.online ? "✓ Đang kết nối" : "Chưa bật app"}</span>
+            </div>
+            <p style="margin:4px 0 6px;font-size:0.78rem;color:var(--text-secondary);">
+              Tích hợp trực tiếp <a href="https://github.com/debpalash/VoiceStudio" target="_blank" rel="noopener">debpalash/VoiceStudio</a> tại <code>${escapeHtml(state.voicestudioUrl)}</code> (${(vs.voices || []).length} giọng).
+            </p>
+            <details>
+              <summary style="cursor:pointer;font-size:0.76rem;color:var(--primary);font-weight:600;">Cấu hình địa chỉ VoiceStudio</summary>
+              <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+                <input type="text" class="form-control form-control-sm" id="ils-vs-url" value="${escapeHtml(state.voicestudioUrl)}" placeholder="http://127.0.0.1:3900" />
+                <input type="password" class="form-control form-control-sm" id="ils-vs-key" value="${escapeHtml(state.voicestudioApiKey)}" placeholder="API Key (để trống nếu chạy cùng máy)" />
+                <button type="button" class="btn btn-soft btn-sm" id="ils-btn-save-vs">Lưu &amp; kết nối lại</button>
+              </div>
+            </details>
+          </div>
+
+          <div class="ils-engine-chip ${avail.includes("edge_tts") ? "is-ok" : "is-idle"}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <strong>🇻🇳 Giọng Việt Chuẩn (Edge Neural)</strong>
+              <span class="pill ${avail.includes("edge_tts") ? "pill-green" : "pill-amber"}">${avail.includes("edge_tts") ? "✓ Sẵn sàng" : "Cần cài nhanh"}</span>
+            </div>
+            <p style="margin:4px 0 0;font-size:0.78rem;color:var(--text-secondary);">
+              Giọng <strong>Nam Minh</strong> &amp; <strong>Hoài My</strong> chuẩn phòng thu, miễn phí, chạy siêu nhanh trên cả Mac lẫn Wasmer Edge (~5 giây/bài).
+            </p>
+          </div>
+
+          <div class="ils-engine-chip ${avail.includes("vieneu") || avail.includes("f5_tts") ? "is-ok" : "is-idle"}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <strong>🎤 Nhân bản Giọng Thầy (3B)</strong>
+              <span class="pill ${avail.includes("vieneu") || avail.includes("f5_tts") ? "pill-green" : "pill-muted"}">${avail.includes("vieneu") || avail.includes("f5_tts") ? "✓ Sẵn sàng" : "Tuỳ chọn"}</span>
+            </div>
+            <p style="margin:4px 0 0;font-size:0.78rem;color:var(--text-secondary);">
+              VieNeu-TTS / F5-TTS chạy offline trên macOS với ${profiles.length} mẫu thu âm của Thầy.
+            </p>
+          </div>
+        </div>
+
+        ${!state.voiceStatusLoading && !env?.ready
+          ? `<div class="ils-env-banner is-setup" style="margin-top:12px;">
                <div style="flex:1;min-width:240px;">
-                 <strong>⚙️ Cần chạy 1 lệnh cài đặt duy nhất để kích hoạt lồng tiếng Giọng Thầy Offline (3B):</strong>
-                 <p style="margin:4px 0 8px;font-size:0.81rem;color:#475569;">
-                   (Lưu ý: Thầy vẫn có thể tạo Bài giảng tương tác từ PowerPoint &amp; ghi âm trực tiếp từng slide ngay bây giờ — lệnh dưới đây giúp tự động hóa lồng giọng AI 3B cho cả bài!)
-                 </p>
-                 <div class="ils-cmd-box">
+                 <strong>⚙️ Để kích hoạt ngay Giọng Việt chuẩn (Edge-TTS) &amp; 3B Offline, chạy 1 lệnh trong Terminal (hoặc mở ứng dụng VoiceStudio):</strong>
+                 <div class="ils-cmd-box" style="margin-top:6px;">
                    <code id="ils-setup-cmd">${escapeHtml(env?.setup_command || 'cd "/Users/bachanhtu/Desktop/APP-SINH HỌC 12" && bash setup_voice_3b.sh')}</code>
                    <button type="button" class="btn btn-primary btn-sm" id="ils-btn-copy-cmd">📋 Sao chép lệnh</button>
                  </div>
                </div>
              </div>`
+          : ""
         }
 
-        <!-- Danh sách mẫu giọng đã lưu -->
-        <div style="margin-top:14px;">
-          <div style="font-size:0.84rem;font-weight:700;margin-bottom:8px;">
-            Bản thu âm mẫu giọng nói của Thầy (${profiles.length} mẫu)
-          </div>
-          ${profiles.length
-            ? `<div class="ils-voice-list">
-                 ${profiles
-                   .map(
-                     (vp) => `
-                       <div class="ils-voice-item ${vp.is_default ? "is-default" : ""}">
-                         <div class="ils-voice-item-top">
-                           <div>
-                             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                               <strong>${escapeHtml(vp.name)}</strong>
-                               ${vp.is_default ? `<span class="pill pill-green">★ Giọng mặc định</span>` : ""}
-                               ${vp.duration_seconds ? `<span class="pill pill-muted">${Math.round(vp.duration_seconds)}s</span>` : ""}
-                               ${!vp.audio_available ? `<span class="pill pill-red">⚠ Thiếu tệp gốc</span>` : ""}
-                             </div>
-                             ${vp.audio_url
-                               ? `<audio controls preload="none" src="${escapeHtml(withBase(vp.audio_url))}" style="height:32px;margin-top:6px;max-width:340px;width:100%;"></audio>`
-                               : ""
-                             }
-                           </div>
-                           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                             ${!vp.is_default
-                               ? `<button type="button" class="btn btn-soft btn-sm" data-vp-default="${escapeHtml(vp.profile_uid)}">★ Đặt mặc định</button>`
-                               : ""
-                             }
-                             <button type="button" class="btn btn-ghost btn-sm" data-vp-delete="${escapeHtml(vp.profile_uid)}" style="color:#dc2626;">Xoá</button>
-                           </div>
-                         </div>
-                         <details style="margin-top:6px;">
-                           <summary style="cursor:pointer;font-size:0.78rem;color:var(--primary);font-weight:600;">Xem / sửa nội dung văn bản đối chiếu (Transcript)</summary>
-                           <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
-                             <textarea class="form-control form-control-sm" rows="2" data-vp-tr-input="${escapeHtml(vp.profile_uid)}">${escapeHtml(vp.transcript || "")}</textarea>
-                             <div>
-                               <button type="button" class="btn btn-secondary btn-sm" data-vp-save-tr="${escapeHtml(vp.profile_uid)}">💾 Lưu văn bản mẫu</button>
-                             </div>
-                           </div>
-                         </details>
-                       </div>
-                     `
-                   )
-                   .join("")}
-               </div>`
-            : `<div style="font-size:0.82rem;color:var(--text-muted);padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px dashed var(--border);">
-                 Chưa có bản thu âm mẫu nào. Hãy tải lên 1 tệp thu âm (.m4a, .mp3, .wav) khoảng 15–25 giây giọng Thầy đọc rõ ràng bên dưới.
-               </div>`
-          }
+        <!-- Bộ chọn giọng mặc định khi chuyển thể PowerPoint -->
+        <div class="ils-tts-console" style="margin-top:12px;">
+          ${renderVoiceSelectorFields("ils-def")}
         </div>
 
-        <!-- Tải thêm mẫu giọng mới -->
+        <!-- Quản lý mẫu giọng Thầy (gọn gàng trong details) -->
         <details style="margin-top:12px;">
-          <summary style="cursor:pointer;font-size:0.84rem;font-weight:700;color:var(--primary);">+ Tải thêm bản thu âm mẫu giọng nói mới (.m4a / .mp3 / .wav)</summary>
-          <div style="margin-top:10px;padding:12px;border-radius:10px;border:1px solid var(--border);background:#f8fafc;">
-            <div class="form-row-2">
-              <div class="form-group" style="margin-bottom:8px;">
-                <label>Tên mẫu giọng</label>
-                <input type="text" class="form-control form-control-sm" id="ils-vp-name" value="${escapeHtml(state.newVoiceName)}" placeholder="VD: Giọng Thầy phòng yên tĩnh (20s)" />
+          <summary style="cursor:pointer;font-size:0.83rem;font-weight:700;color:var(--primary);">
+            🎤 Quản lý bản thu âm mẫu giọng nói của Thầy (${profiles.length} mẫu sẵn có cho chế độ nhân bản 3B)
+          </summary>
+          <div style="margin-top:10px;display:flex;flex-direction:column;gap:10px;">
+            ${profiles
+              .map(
+                (vp) => `
+                  <div class="ils-voice-item ${vp.is_default ? "is-default" : ""}">
+                    <div class="ils-voice-item-top">
+                      <div>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <strong>${escapeHtml(vp.name)}</strong>
+                          ${vp.is_default ? `<span class="pill pill-green">★ Mặc định</span>` : ""}
+                        </div>
+                        ${vp.audio_url ? `<audio controls preload="none" src="${escapeHtml(withBase(vp.audio_url))}" style="height:30px;margin-top:6px;max-width:340px;width:100%;"></audio>` : ""}
+                      </div>
+                      <div style="display:flex;gap:6px;">
+                        ${!vp.is_default ? `<button type="button" class="btn btn-soft btn-sm" data-vp-default="${escapeHtml(vp.profile_uid)}">★ Mặc định</button>` : ""}
+                        <button type="button" class="btn btn-ghost btn-sm" data-vp-delete="${escapeHtml(vp.profile_uid)}" style="color:#dc2626;">Xoá</button>
+                      </div>
+                    </div>
+                  </div>
+                `
+              )
+              .join("")}
+            <div style="padding:12px;border-radius:10px;border:1px solid var(--border);background:#f8fafc;">
+              <div class="form-row-2">
+                <div class="form-group" style="margin-bottom:8px;">
+                  <label>Tên mẫu giọng mới</label>
+                  <input type="text" class="form-control form-control-sm" id="ils-vp-name" value="${escapeHtml(state.newVoiceName)}" placeholder="VD: Giọng Thầy phòng yên tĩnh (20s)" />
+                </div>
+                <div class="form-group" style="margin-bottom:8px;">
+                  <label>Tệp âm thanh mẫu (.m4a/.mp3/.wav)</label>
+                  <input type="file" class="form-control form-control-sm" id="ils-vp-file" accept=".m4a,.mp3,.wav,.ogg,.webm,audio/*" ${state.uploadingVoice ? "disabled" : ""} />
+                </div>
               </div>
               <div class="form-group" style="margin-bottom:8px;">
-                <label>Chọn tệp âm thanh mẫu *</label>
-                <input type="file" class="form-control form-control-sm" id="ils-vp-file" accept=".m4a,.mp3,.wav,.ogg,.webm,audio/*" ${state.uploadingVoice ? "disabled" : ""} />
+                <label>Văn bản đối chiếu của đoạn thu âm</label>
+                <textarea class="form-control form-control-sm" rows="2" id="ils-vp-transcript" placeholder="Nhập đúng từng chữ trong đoạn thu âm...">${escapeHtml(state.newVoiceTranscript)}</textarea>
               </div>
+              <button type="button" class="btn btn-primary btn-sm" id="ils-btn-upload-vp" ${state.uploadingVoice ? "disabled" : ""}>
+                ${state.uploadingVoice ? "Đang tải lên..." : "📤 Lưu mẫu giọng mới"}
+              </button>
             </div>
-            <div class="form-group" style="margin-bottom:8px;">
-              <label>Nội dung văn bản chính xác của đoạn thu âm (giúp F5-TTS &amp; VieNeu-TTS nhân bản chuẩn từng thanh điệu)</label>
-              <textarea class="form-control form-control-sm" rows="2" id="ils-vp-transcript" placeholder="Nhập đúng từng chữ Thầy đọc trong tệp ghi âm mẫu...">${escapeHtml(state.newVoiceTranscript)}</textarea>
-            </div>
-            <button type="button" class="btn btn-primary btn-sm" id="ils-btn-upload-vp" ${state.uploadingVoice ? "disabled" : ""}>
-              ${state.uploadingVoice ? "Đang tải lên mẫu giọng..." : "📤 Lưu mẫu giọng nói này"}
-            </button>
           </div>
         </details>
       </div>
@@ -460,9 +597,9 @@ export function mountInteractiveLectureStudio(
       <div class="card ils-card">
         <div class="ils-card-head">
           <div>
-            <h3 class="card-title" style="margin:0 0 4px;">📤 Bước 2: Chuyển đổi PowerPoint (.pptx) thành Bài giảng tương tác</h3>
+            <h3 class="card-title" style="margin:0 0 4px;">📤 Bước 2: Chuyển đổi PowerPoint (.pptx) → Video 16:9 có Hiệu ứng &amp; Giọng đồng nhất</h3>
             <p style="margin:0;font-size:0.83rem;color:var(--text-muted);">
-              Chọn tải file từ máy tính HOẶC lấy trực tiếp từ thư mục <strong>GIÁO ÁN ĐIỆN TỬ</strong> (xử lý tức thì cả file 100–250 MB không cần chờ upload!).
+              Hệ thống tự động giữ nguyên vị trí bố cục 16:9, đọc trình tự hiệu ứng xuất hiện trước → sau trên PowerPoint (<code>&lt;p:timing&gt;</code>) và tự đồng bộ giọng đọc vào chung 1 khung video.
             </p>
           </div>
           <div class="segmented">
@@ -475,7 +612,6 @@ export function mountInteractiveLectureStudio(
           </div>
         </div>
 
-        <!-- Cấu hình Chủ đề / Bài học đích -->
         <div class="ils-config-grid">
           <div class="form-group" style="margin:0;">
             <label>Gắn vào Chủ đề *</label>
@@ -500,10 +636,16 @@ export function mountInteractiveLectureStudio(
           </div>
         </div>
 
-        <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.83rem;margin:10px 0 14px;cursor:pointer;">
-          <input type="checkbox" id="ils-auto-cp" ${state.autoCheckpoints ? "checked" : ""} />
-          <span>Tự động chèn câu hỏi tương tác <strong>Checkpoint</strong> (từ slide câu hỏi trong PPTX &amp; ngân hàng câu hỏi của Chủ đề)</span>
-        </label>
+        <div style="display:flex;flex-direction:column;gap:6px;margin:10px 0 14px;">
+          <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.83rem;cursor:pointer;">
+            <input type="checkbox" id="ils-auto-voice" ${state.autoVoiceOnImport ? "checked" : ""} />
+            <span><strong>⚡ Tự động tạo giọng Tiếng Việt đồng nhất theo từng bước hiệu ứng</strong> ngay sau khi chuyển thể PowerPoint</span>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.83rem;cursor:pointer;">
+            <input type="checkbox" id="ils-auto-cp" ${state.autoCheckpoints ? "checked" : ""} />
+            <span>Tự động chèn câu hỏi tương tác <strong>Checkpoint</strong> ngay trong video</span>
+          </label>
+        </div>
 
         ${state.sourceTab === "local"
           ? `
@@ -512,7 +654,7 @@ export function mountInteractiveLectureStudio(
                 <div style="font-size:0.82rem;color:var(--text-secondary);">
                   ${state.localData?.found
                     ? `📁 Đang quét thư mục: <strong>${escapeHtml(state.localData.folder_name)}</strong> (${state.localData.pptx_count} file <code>.pptx</code>${state.localData.legacy_ppt_count ? ` · ${state.localData.legacy_ppt_count} file <code>.ppt</code> cũ` : ""})`
-                    : `⚠ Không tìm thấy thư mục <strong>GIÁO ÁN ĐIỆN TỬ</strong> trong dự án.`
+                    : `⚠ Không tìm thấy thư mục <strong>GIÁO ÁN ĐIỆN TỬ</strong> trên máy chủ này (hãy dùng tab Tải file PowerPoint).`
                   }
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;">
@@ -525,7 +667,7 @@ export function mountInteractiveLectureStudio(
                 ? `<div style="padding:18px;text-align:center;color:var(--text-muted);">Đang quét thư mục GIÁO ÁN ĐIỆN TỬ...</div>`
                 : !filteredLocal.length
                 ? `<div style="padding:20px;text-align:center;color:var(--text-muted);background:#f8fafc;border-radius:10px;">
-                     Chưa thấy tệp <code>.pptx</code> nào khớp bộ lọc trong thư mục <strong>GIÁO ÁN ĐIỆN TỬ</strong>. Thầy có thể đặt file <code>.pptx</code> vào thư mục này rồi bấm Quét lại, hoặc chuyển sang tab <strong>Tải file PowerPoint</strong>.
+                     Chưa thấy tệp <code>.pptx</code> nào trong thư mục <strong>GIÁO ÁN ĐIỆN TỬ</strong>.
                    </div>`
                 : `<div class="ils-local-list">
                      ${filteredLocal
@@ -535,24 +677,21 @@ export function mountInteractiveLectureStudio(
                            <div class="ils-local-row ${f.supported ? "" : "is-legacy"}">
                              <div class="ils-local-info">
                                <div class="ils-local-name">
-                                 <span>${f.supported ? "📊" : "⚠️"}</span>
+                                 <span>${f.supported ? "🎬" : "⚠️"}</span>
                                  <strong>${escapeHtml(f.basename)}</strong>
                                  <span class="pill pill-muted">${f.size_mb} MB</span>
                                  ${f.folder ? `<span class="pill pill-primary">📁 ${escapeHtml(f.folder)}</span>` : ""}
                                  ${f.imported ? `<span class="pill pill-green">✓ Đã tạo (${f.imported.slide_count} slide)</span>` : ""}
                                </div>
                                ${!f.supported
-                                 ? `<div style="font-size:0.77rem;color:#b45309;margin-top:3px;">Định dạng .ppt đời cũ — mở trong PowerPoint trên máy Mac -> File -> Save As -> chọn <strong>.pptx</strong> để nhập.</div>`
+                                 ? `<div style="font-size:0.77rem;color:#b45309;margin-top:3px;">File .ppt cũ — mở bằng PowerPoint chọn Save As → <strong>.pptx</strong> để nhập.</div>`
                                  : ""
                                }
                              </div>
                              <div style="display:flex;gap:6px;flex-shrink:0;">
-                               ${f.imported
-                                 ? `<button type="button" class="btn btn-soft btn-sm" data-open-edit="${escapeHtml(f.imported.lecture_uid)}">✏️ Biên tập</button>`
-                                 : ""
-                               }
+                               ${f.imported ? `<button type="button" class="btn btn-soft btn-sm" data-open-edit="${escapeHtml(f.imported.lecture_uid)}">✏️ Biên tập</button>` : ""}
                                <button type="button" class="btn btn-primary btn-sm" data-import-local="${escapeHtml(f.filename)}" ${!f.supported || Boolean(state.importingFile) ? "disabled" : ""}>
-                                 ${isBusy ? "Đang chuyển đổi..." : f.imported ? "⚡ Tạo bản mới" : "⚡ Tạo bài giảng tương tác"}
+                                 ${isBusy ? "Đang chuyển đổi..." : f.imported ? "⚡ Tạo bản mới (16:9)" : "⚡ Tạo Video tương tác"}
                                </button>
                              </div>
                            </div>
@@ -565,13 +704,13 @@ export function mountInteractiveLectureStudio(
           `
           : `
             <div class="ils-upload-dropzone">
-              <div style="font-size:2rem;margin-bottom:6px;">📊</div>
-              <div style="font-weight:700;margin-bottom:4px;">Tải lên bài giảng điện tử PowerPoint (.pptx)</div>
+              <div style="font-size:2rem;margin-bottom:6px;">🎬</div>
+              <div style="font-weight:700;margin-bottom:4px;">Tải lên bài giảng PowerPoint (.pptx) → Video tương tác 16:9</div>
               <p style="margin:0 0 12px;font-size:0.82rem;color:var(--text-muted);">
-                Tự động trích xuất từng slide, hình ảnh, bảng, SmartArt, ghi chú giảng bài &amp; tạo kịch bản lồng tiếng (hỗ trợ tối đa 250 MB).
+                Tự đọc trình tự hiệu ứng xuất hiện, bố cục hình/chữ, bảng, SmartArt &amp; tự xuất giọng đọc đồng nhất trên mọi thiết bị (tối đa 250 MB).
               </p>
               <label class="btn btn-primary" style="cursor:pointer;">
-                ${state.uploadLoading ? "Đang tải lên & chuyển đổi PowerPoint..." : "📤 Chọn tệp PowerPoint (.pptx) từ máy tính"}
+                ${state.uploadLoading ? "Đang tải lên & dựng hiệu ứng Video..." : "📤 Chọn tệp PowerPoint (.pptx) từ máy tính"}
                 <input type="file" id="ils-pptx-file-input" accept=".pptx" style="display:none;" ${state.uploadLoading ? "disabled" : ""} />
               </label>
               ${state.uploadLoading
@@ -594,9 +733,9 @@ export function mountInteractiveLectureStudio(
       <div class="card ils-card">
         <div class="ils-card-head">
           <div>
-            <h3 class="card-title" style="margin:0 0 4px;">🎬 Bước 3: Danh sách Bài giảng tương tác đã tạo (${state.lectures.length})</h3>
+            <h3 class="card-title" style="margin:0 0 4px;">🎬 Bước 3: Danh sách Video Bài giảng tương tác (${state.lectures.length})</h3>
             <p style="margin:0;font-size:0.83rem;color:var(--text-muted);">
-              Bấm <strong>Biên tập &amp; Lồng tiếng</strong> để chỉnh kịch bản từng slide và bấm 1 nút lồng giọng Thầy (3B) cho cả bài!
+              Bấm <strong>Biên tập &amp; Tạo giọng đồng nhất</strong> để chỉnh kịch bản từng bước hiệu ứng hoặc đồng bộ lại giọng đọc cho cả bài.
             </p>
           </div>
           <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;cursor:pointer;">
@@ -621,7 +760,7 @@ export function mountInteractiveLectureStudio(
                            <span class="pill pill-primary">${escapeHtml(topicMap[lec.topic_id] || lec.topic_id)}</span>
                            <span class="pill pill-muted">${lec.slide_count} slide</span>
                            <span class="pill ${lec.audio_ready_count >= lec.slide_count && lec.slide_count > 0 ? "pill-green" : lec.audio_ready_count > 0 ? "pill-amber" : "pill-muted"}">
-                             🎙 Lồng tiếng: ${lec.audio_ready_count}/${lec.slide_count}
+                             🎙 Giọng đồng nhất: ${lec.audio_ready_count}/${lec.slide_count}
                            </span>
                            ${lec.checkpoint_count > 0 ? `<span class="pill pill-amber">💡 ${lec.checkpoint_count} Checkpoint</span>` : ""}
                          </div>
@@ -630,10 +769,10 @@ export function mountInteractiveLectureStudio(
                        </div>
                        <div class="ils-lec-actions">
                          ${typeof onOpenPlayerLecture === "function"
-                           ? `<button type="button" class="btn btn-soft btn-sm" data-preview-lec="${escapeHtml(lec.lecture_uid)}">▶ Xem thử</button>`
+                           ? `<button type="button" class="btn btn-soft btn-sm" data-preview-lec="${escapeHtml(lec.lecture_uid)}">▶ Xem Video</button>`
                            : ""
                          }
-                         <button type="button" class="btn btn-primary btn-sm" data-open-edit="${escapeHtml(lec.lecture_uid)}">✏️ Biên tập &amp; Lồng tiếng</button>
+                         <button type="button" class="btn btn-primary btn-sm" data-open-edit="${escapeHtml(lec.lecture_uid)}">✏️ Biên tập &amp; Giọng nói</button>
                          <button type="button" class="btn btn-ghost btn-sm" data-del-lec="${escapeHtml(lec.lecture_uid)}" style="color:#dc2626;">🗑</button>
                        </div>
                      </div>
@@ -658,16 +797,16 @@ export function mountInteractiveLectureStudio(
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
             <div>
               <button type="button" class="btn btn-secondary btn-sm" id="ils-btn-close-editor" style="margin-bottom:8px;">← Quay lại Xưởng PowerPoint</button>
-              <h3 class="card-title" style="margin:0 0 4px;">✏️ Biên tập &amp; Lồng tiếng: ${formatBioHtml(lec.title)}</h3>
+              <h3 class="card-title" style="margin:0 0 4px;">✏️ Biên tập Hiệu ứng &amp; Giọng nói: ${formatBioHtml(lec.title)}</h3>
               <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:0.8rem;">
-                <span class="pill pill-primary">${slides.length} slide</span>
-                <span class="pill ${lec.audio_ready_count >= slides.length ? "pill-green" : "pill-amber"}">🎙 Đã lồng tiếng: ${lec.audio_ready_count}/${slides.length} slide</span>
-                <span class="pill pill-muted">💡 ${lec.checkpoint_count} câu hỏi Checkpoint</span>
+                <span class="pill pill-primary">${slides.length} phân cảnh</span>
+                <span class="pill ${lec.audio_ready_count >= slides.length ? "pill-green" : "pill-amber"}">🎙 Giọng đồng nhất: ${lec.audio_ready_count}/${slides.length} slide</span>
+                <span class="pill pill-muted">💡 ${lec.checkpoint_count} Checkpoint</span>
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${typeof onOpenPlayerLecture === "function"
-                ? `<button type="button" class="btn btn-soft" id="ils-ed-preview">▶ Mở trình phát xem thử</button>`
+                ? `<button type="button" class="btn btn-soft" id="ils-ed-preview">▶ Xem khung Video 16:9</button>`
                 : ""
               }
               <button type="button" class="btn btn-primary" id="ils-ed-save" ${state.savingEditor ? "disabled" : ""}>
@@ -676,7 +815,6 @@ export function mountInteractiveLectureStudio(
             </div>
           </div>
 
-          <!-- Thông tin chung bài giảng -->
           <div class="form-row-2" style="margin-top:12px;">
             <div class="form-group" style="margin:0;">
               <label>Tiêu đề bài giảng</label>
@@ -692,34 +830,16 @@ export function mountInteractiveLectureStudio(
             </div>
           </div>
 
-          <!-- Bảng điều khiển Lồng tiếng Giọng Thầy 3B toàn bài -->
+          <!-- Bảng điều khiển Phương án C toàn bài -->
           <div class="ils-tts-console">
-            <div class="ils-tts-controls">
-              <div class="form-group" style="margin:0;min-width:210px;flex:1;">
-                <label>Chọn mẫu giọng Thầy (3B)</label>
-                <select class="form-control form-control-sm" id="ils-ed-vp">
-                  ${state.voiceProfiles.length
-                    ? state.voiceProfiles
-                        .map((vp) => `<option value="${escapeHtml(vp.profile_uid)}" ${vp.profile_uid === state.selectedProfileUid ? "selected" : ""}>${escapeHtml(vp.name)}</option>`)
-                        .join("")
-                    : `<option value="">-- Chưa có bản thu âm mẫu --</option>`
-                  }
-                </select>
-              </div>
-              <div class="form-group" style="margin:0;min-width:170px;">
-                <label>Engine Offline 3B</label>
-                <select class="form-control form-control-sm" id="ils-ed-engine">
-                  <option value="auto" ${state.selectedEngine === "auto" ? "selected" : ""}>Tự động (Khuyến nghị)</option>
-                  <option value="vieneu" ${state.selectedEngine === "vieneu" ? "selected" : ""}>VieNeu-TTS (Nhanh)</option>
-                  <option value="f5_tts" ${state.selectedEngine === "f5_tts" ? "selected" : ""}>F5-TTS-Vietnamese</option>
-                </select>
-              </div>
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.81rem;cursor:pointer;padding-bottom:6px;">
+            ${renderVoiceSelectorFields("ils-ed")}
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.81rem;cursor:pointer;">
                 <input type="checkbox" id="ils-ed-force" ${state.forceRegenerate ? "checked" : ""} />
-                <span>Tạo lại cả slide đã có giọng</span>
+                <span>Ghi đè tạo lại toàn bộ các slide (kể cả slide đã có giọng)</span>
               </label>
               <button type="button" class="btn btn-primary" id="ils-ed-synth-all" ${jobRunning ? "disabled" : ""}>
-                ${jobRunning ? "⏳ Đang lồng tiếng giọng Thầy..." : "🎙 Lồng tiếng toàn bài (Giọng Thầy 3B)"}
+                ${jobRunning ? "⏳ Đang xuất giọng & đồng bộ hiệu ứng..." : "🎙 Xuất giọng đồng nhất toàn bài (khớp hiệu ứng PPTX)"}
               </button>
             </div>
 
@@ -736,7 +856,7 @@ export function mountInteractiveLectureStudio(
           </div>
         </div>
 
-        <!-- Danh sách thẻ biên tập từng Slide -->
+        <!-- Danh sách thẻ biên tập từng Slide + Trình tự hiệu ứng -->
         <div class="ils-slides-stack">
           ${slides
             .map((sl, idx) => {
@@ -744,63 +864,68 @@ export function mountInteractiveLectureStudio(
               const isUp = state.uploadingSlideIdx === idx;
               const cpOpen = state.editingCheckpointIdx === idx;
               const cp = sl.checkpoint;
+              const steps = Array.isArray(sl.timeline_steps) ? sl.timeline_steps : [];
+              const cues = Array.isArray(sl.step_cues) ? sl.step_cues : [];
+
               return `
                 <div class="card ils-slide-card ${sl.hidden ? "is-hidden" : ""}">
                   <div class="ils-slide-card-head">
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                       <span class="rt-num-badge is-teal">Slide ${idx + 1}</span>
                       <input type="text" class="form-control form-control-sm ils-sl-title-inp" data-sl-title="${idx}" value="${escapeHtml(sl.title || "")}" style="min-width:220px;font-weight:700;" />
-                      ${(sl.images || []).length ? `<span class="pill pill-muted">🖼 ${sl.images.length} ảnh</span>` : ""}
-                      ${(sl.tables || []).length ? `<span class="pill pill-muted">📊 ${sl.tables.length} bảng</span>` : ""}
-                      ${sl.audio_url ? `<span class="pill pill-green">🎙 Đã có âm thanh</span>` : `<span class="pill pill-muted">Chưa có giọng 3B</span>`}
-                      ${cp ? `<span class="pill pill-amber">💡 Có Checkpoint</span>` : ""}
+                      <span class="pill ${sl.has_pptx_animations ? "pill-primary" : "pill-muted"}">
+                        ✨ ${sl.has_pptx_animations ? "Hiệu ứng gốc PPTX" : "Trình tự tự động"} (${Math.max(1, steps.length)} bước)
+                      </span>
+                      ${sl.audio_url ? `<span class="pill pill-green">🎙 Đã đồng bộ (${sl.audio_duration_sec ? `${sl.audio_duration_sec}s` : sl.audio_source})</span>` : `<span class="pill pill-muted">Chưa tạo giọng</span>`}
+                      ${cp ? `<span class="pill pill-amber">💡 Checkpoint</span>` : ""}
                     </div>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
                       <button type="button" class="btn btn-soft btn-sm" data-sl-synth="${idx}" ${jobRunning ? "disabled" : ""}>🎙 Tạo giọng slide này</button>
                       <button type="button" class="btn ${isRec ? "btn-primary" : "btn-secondary"} btn-sm" data-sl-rec="${idx}" ${isUp ? "disabled" : ""} style="${isRec ? "background:#dc2626;border-color:#dc2626;" : ""}">
-                        ${isRec ? "⏹ Dừng & Lưu ghi âm" : isUp ? "Đang lưu..." : "🔴 Thu âm trực tiếp"}
+                        ${isRec ? "⏹ Dừng & Lưu" : isUp ? "Đang lưu..." : "🔴 Thu âm mic"}
                       </button>
                       <button type="button" class="btn btn-secondary btn-sm" data-sl-cp-toggle="${idx}">
                         ${cp ? "💡 Sửa Checkpoint" : "+ Checkpoint"}
                       </button>
                       <button type="button" class="btn btn-ghost btn-sm" data-sl-hide="${idx}">
-                        ${sl.hidden ? "👁 Hiện lại" : "Ẩn slide"}
+                        ${sl.hidden ? "👁 Hiện lại" : "Ẩn"}
                       </button>
                     </div>
                   </div>
 
                   <div class="ils-slide-card-body">
-                    ${(sl.images || []).length
-                      ? `<div class="ils-sl-thumbs">
-                           ${sl.images
-                             .slice(0, 3)
-                             .map((src) => `<img src="${escapeHtml(withBase(src))}" alt="Ảnh slide ${idx + 1}" loading="lazy" />`)
+                    ${steps.length > 0
+                      ? `<div class="ils-steps-timeline-list">
+                           <div style="font-size:0.79rem;font-weight:700;color:#0f4c46;margin-bottom:6px;">
+                             Trình tự hiệu ứng &amp; lời giảng đồng bộ từng bước (trước → sau):
+                           </div>
+                           ${steps
+                             .map((st, si) => {
+                               const cue = cues.find((c) => Number(c.step) === Number(st.step));
+                               const cueTag = cue ? `${Number(cue.start_sec || 0).toFixed(1)}s → ${Number(cue.end_sec || 0).toFixed(1)}s` : "";
+                               return `
+                                 <div class="ils-step-edit-row">
+                                   <div class="ils-step-edit-meta">
+                                     <span class="pill pill-primary" style="font-size:0.71rem;">${escapeHtml(st.label || `Bước ${st.step}`)}</span>
+                                     <span style="font-size:0.71rem;color:var(--text-muted);">${escapeHtml(st.effect || "fade_up")}</span>
+                                     ${cueTag ? `<span class="pill pill-green" style="font-size:0.7rem;">⏱ ${cueTag}</span>` : ""}
+                                   </div>
+                                   <textarea class="form-control form-control-sm" rows="2" data-sl-step-script="${idx}" data-st-i="${si}" placeholder="Lời giảng khi hiệu ứng này xuất hiện...">${escapeHtml(st.script || "")}</textarea>
+                                 </div>
+                               `;
+                             })
                              .join("")}
                          </div>`
-                      : ""
+                      : `<div class="form-group" style="margin:0 0 8px;">
+                           <label style="font-size:0.8rem;">Kịch bản lời giảng tiếng Việt:</label>
+                           <textarea class="form-control form-control-sm" rows="3" data-sl-script="${idx}">${escapeHtml(sl.narration_script || "")}</textarea>
+                         </div>`
                     }
-
-                    <div class="form-group" style="margin:0 0 8px;">
-                      <label style="font-size:0.8rem;">Kịch bản lời giảng tiếng Việt (hiển thị phụ đề CC &amp; nguồn để đọc):</label>
-                      <textarea class="form-control form-control-sm" rows="3" data-sl-script="${idx}">${escapeHtml(sl.narration_script || "")}</textarea>
-                    </div>
-
-                    <details>
-                      <summary style="cursor:pointer;font-size:0.78rem;color:var(--text-secondary);font-weight:600;">
-                        Bản chuẩn hóa phát âm Sinh học 12 cho AI 3B (DNA → đê en a, NST → nhiễm sắc thể...)
-                      </summary>
-                      <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
-                        <textarea class="form-control form-control-sm" rows="2" data-sl-tts="${idx}">${escapeHtml(sl.tts_text || "")}</textarea>
-                        <div>
-                          <button type="button" class="btn btn-secondary btn-sm" data-sl-norm="${idx}">⚡ Tự chuẩn hóa thuật ngữ Sinh học 12 từ lời giảng</button>
-                        </div>
-                      </div>
-                    </details>
 
                     ${sl.audio_url
                       ? `<div style="margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                            <audio controls preload="none" src="${escapeHtml(withBase(sl.audio_url))}" style="height:34px;max-width:380px;width:100%;"></audio>
-                           <span style="font-size:0.76rem;color:var(--text-muted);">Nguồn: ${escapeHtml(sl.audio_source || "audio")}</span>
+                           <span style="font-size:0.76rem;color:var(--text-muted);">Nguồn âm thanh đồng nhất: <strong>${escapeHtml(sl.audio_source || "audio")}</strong></span>
                          </div>`
                       : ""
                     }
@@ -808,24 +933,21 @@ export function mountInteractiveLectureStudio(
                     ${cpOpen
                       ? `<div class="ils-cp-editor">
                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                             <strong>💡 Câu hỏi tương tác (Checkpoint) cho Slide ${idx + 1}</strong>
+                             <strong>💡 Câu hỏi tương tác (Checkpoint) cuối Slide ${idx + 1}</strong>
                              ${cp ? `<button type="button" class="btn btn-ghost btn-sm" data-sl-cp-remove="${idx}" style="color:#dc2626;">Xoá Checkpoint</button>` : ""}
                            </div>
                            <div class="form-group" style="margin-bottom:8px;">
                              <label>Câu hỏi</label>
-                             <input type="text" class="form-control form-control-sm" id="ils-cp-q-${idx}" value="${escapeHtml(cp?.question || "")}" placeholder="Nhập câu hỏi kiểm tra nhanh kiến thức slide này..." />
+                             <input type="text" class="form-control form-control-sm" id="ils-cp-q-${idx}" value="${escapeHtml(cp?.question || "")}" />
                            </div>
                            <div class="form-row-2" style="gap:8px;margin-bottom:8px;">
                              ${[0, 1, 2, 3]
-                               .map((oi) => {
-                                 const letter = String.fromCharCode(65 + oi);
-                                 return `
-                                   <div class="form-group" style="margin:0;">
-                                     <label>Đáp án ${letter}</label>
-                                     <input type="text" class="form-control form-control-sm" id="ils-cp-opt-${idx}-${oi}" value="${escapeHtml((cp?.options || [])[oi] || "")}" />
-                                   </div>
-                                 `;
-                               })
+                               .map((oi) => `
+                                 <div class="form-group" style="margin:0;">
+                                   <label>Đáp án ${String.fromCharCode(65 + oi)}</label>
+                                   <input type="text" class="form-control form-control-sm" id="ils-cp-opt-${idx}-${oi}" value="${escapeHtml((cp?.options || [])[oi] || "")}" />
+                                 </div>
+                               `)
                                .join("")}
                            </div>
                            <div class="form-row-2" style="gap:8px;margin-bottom:8px;">
@@ -856,9 +978,29 @@ export function mountInteractiveLectureStudio(
     `;
   }
 
+  function bindVoiceSelectorEvents(prefixId) {
+    container.querySelector(`#${prefixId}-engine`)?.addEventListener("change", (e) => {
+      state.selectedEngine = e.target.value;
+      ensureValidVoiceSelection();
+      saveVoiceCfg({ selectedEngine: state.selectedEngine, selectedVoiceId: state.selectedVoiceId });
+      render();
+    });
+    container.querySelector(`#${prefixId}-voice-id`)?.addEventListener("change", (e) => {
+      state.selectedVoiceId = e.target.value;
+      saveVoiceCfg({ selectedVoiceId: state.selectedVoiceId });
+    });
+    container.querySelector(`#${prefixId}-vp`)?.addEventListener("change", (e) => {
+      state.selectedProfileUid = e.target.value;
+    });
+    container.querySelector(`#${prefixId}-rate`)?.addEventListener("change", (e) => {
+      state.speechRate = e.target.value;
+      saveVoiceCfg({ speechRate: state.speechRate });
+    });
+  }
+
   function render() {
     if (state.loadingEditor) {
-      container.innerHTML = `<div class="card" style="text-align:center;padding:36px;"><div class="spinner" style="margin:0 auto 10px;"></div><p style="margin:0;color:var(--text-muted);">Đang mở trình biên tập bài giảng...</p></div>`;
+      container.innerHTML = `<div class="card" style="text-align:center;padding:36px;"><div class="spinner" style="margin:0 auto 10px;"></div><p style="margin:0;color:var(--text-muted);">Đang mở trình biên tập Video bài giảng...</p></div>`;
       return;
     }
 
@@ -872,7 +1014,7 @@ export function mountInteractiveLectureStudio(
       <div class="ils-studio-wrap">
         ${typeof onBackToPlayer === "function"
           ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-               <button type="button" class="btn btn-secondary btn-sm" id="ils-btn-back-player">← Quay lại danh sách Bài giảng tương tác</button>
+               <button type="button" class="btn btn-secondary btn-sm" id="ils-btn-back-player">← Quay lại danh sách Video Bài giảng</button>
              </div>`
           : ""
         }
@@ -890,12 +1032,20 @@ export function mountInteractiveLectureStudio(
       onBackToPlayer?.();
     });
 
+    bindVoiceSelectorEvents("ils-def");
+
     container.querySelector("#ils-btn-recheck-3b")?.addEventListener("click", loadVoiceStatus);
+    container.querySelector("#ils-btn-save-vs")?.addEventListener("click", () => {
+      state.voicestudioUrl = (container.querySelector("#ils-vs-url")?.value || "http://127.0.0.1:3900").trim();
+      state.voicestudioApiKey = (container.querySelector("#ils-vs-key")?.value || "").trim();
+      saveVoiceCfg({ voicestudioUrl: state.voicestudioUrl, voicestudioApiKey: state.voicestudioApiKey });
+      loadVoiceStatus();
+    });
     container.querySelector("#ils-btn-copy-cmd")?.addEventListener("click", async () => {
       const cmd = container.querySelector("#ils-setup-cmd")?.textContent || "";
       try {
         await navigator.clipboard.writeText(cmd);
-        showToast("Đã sao chép lệnh cài đặt 3B! Hãy dán vào Terminal trên máy Mac để chạy.", "success");
+        showToast("Đã sao chép lệnh cài đặt! Hãy dán vào Terminal trên máy Mac.", "success");
       } catch {
         showToast("Lệnh cài đặt: " + cmd, "info");
       }
@@ -929,21 +1079,6 @@ export function mountInteractiveLectureStudio(
       });
     });
 
-    container.querySelectorAll("[data-vp-save-tr]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const puid = btn.dataset.vpSaveTr;
-        const ta = container.querySelector(`[data-vp-tr-input="${CSS.escape(puid)}"]`);
-        try {
-          const res = await api.staffUpdateVoiceProfile(puid, { transcript: ta?.value || "" });
-          state.voiceProfiles = res.profiles || [];
-          showToast(res.message || "Đã lưu văn bản đối chiếu.", "success");
-          render();
-        } catch (err) {
-          showToast(err.message, "error");
-        }
-      });
-    });
-
     container.querySelector("#ils-vp-name")?.addEventListener("input", (e) => {
       state.newVoiceName = e.target.value;
     });
@@ -951,10 +1086,9 @@ export function mountInteractiveLectureStudio(
       state.newVoiceTranscript = e.target.value;
     });
     container.querySelector("#ils-btn-upload-vp")?.addEventListener("click", async () => {
-      const fileInput = container.querySelector("#ils-vp-file");
-      const file = fileInput?.files?.[0];
+      const file = container.querySelector("#ils-vp-file")?.files?.[0];
       if (!file) {
-        showToast("Vui lòng chọn tệp âm thanh thu âm mẫu giọng trước.", "warning");
+        showToast("Vui lòng chọn tệp âm thanh mẫu giọng.", "warning");
         return;
       }
       state.uploadingVoice = true;
@@ -969,7 +1103,7 @@ export function mountInteractiveLectureStudio(
         state.selectedProfileUid = res.profile_uid || state.selectedProfileUid;
         state.newVoiceName = "";
         state.newVoiceTranscript = "";
-        showToast(res.message || "Đã lưu mẫu giọng Thầy!", "success");
+        showToast(res.message || "Đã lưu mẫu giọng!", "success");
       } catch (err) {
         showToast(err.message || "Không tải lên được mẫu giọng.", "error");
       } finally {
@@ -978,7 +1112,6 @@ export function mountInteractiveLectureStudio(
       }
     });
 
-    // Source tab switch
     container.querySelectorAll("[data-src-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.sourceTab = btn.dataset.srcTab;
@@ -1002,6 +1135,9 @@ export function mountInteractiveLectureStudio(
     container.querySelector("#ils-auto-cp")?.addEventListener("change", (e) => {
       state.autoCheckpoints = e.target.checked;
     });
+    container.querySelector("#ils-auto-voice")?.addEventListener("change", (e) => {
+      state.autoVoiceOnImport = e.target.checked;
+    });
 
     container.querySelector("#ils-local-search")?.addEventListener("input", (e) => {
       state.localSearch = e.target.value;
@@ -1014,7 +1150,7 @@ export function mountInteractiveLectureStudio(
     });
     container.querySelector("#ils-btn-refresh-local")?.addEventListener("click", loadLocalPptx);
 
-    // 1-Click import from GIÁO ÁN ĐIỆN TỬ
+    // 1-Click import from GIÁO ÁN ĐIỆN TỬ (kèm tự động tạo giọng đồng nhất!)
     container.querySelectorAll("[data-import-local]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const fname = btn.dataset.importLocal;
@@ -1022,18 +1158,25 @@ export function mountInteractiveLectureStudio(
         state.importingFile = fname;
         render();
         try {
+          const eff = resolveEffectiveEngine();
           const res = await api.staffImportLocalPptx({
             filename: fname,
             topic_id: state.targetTopicId,
             lesson_id: state.targetLessonId,
             title: state.customTitle,
             auto_checkpoints: state.autoCheckpoints,
+            auto_voice: state.autoVoiceOnImport,
+            engine: state.selectedEngine,
+            voice_id: eff === "voicestudio" || eff === "edge_tts" ? state.selectedVoiceId : "",
+            voicestudio_url: state.voicestudioUrl,
+            voicestudio_api_key: state.voicestudioApiKey,
+            profile_uid: state.selectedProfileUid,
           });
-          showToast(res.message || "Đã tạo bài giảng tương tác thành công!", "success");
+          showToast(res.message || "Đã tạo Video bài giảng tương tác!", "success");
           state.customTitle = "";
           await Promise.all([loadLocalPptx(), loadLectures()]);
           if (res.lecture?.lecture_uid) {
-            openLectureEditor(res.lecture.lecture_uid);
+            await openLectureEditor(res.lecture.lecture_uid);
           }
         } catch (err) {
           showToast(err.message || "Lỗi khi nhập file PowerPoint.", "error");
@@ -1044,7 +1187,7 @@ export function mountInteractiveLectureStudio(
       });
     });
 
-    // Upload PPTX from browser
+    // Upload PPTX from browser (kèm tự động tạo giọng đồng nhất!)
     container.querySelector("#ils-pptx-file-input")?.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
@@ -1053,6 +1196,7 @@ export function mountInteractiveLectureStudio(
       state.uploadProgressText = `Đang tải lên "${file.name}"...`;
       render();
       try {
+        const eff = resolveEffectiveEngine();
         const res = await api.staffImportPptxUpload(
           file,
           {
@@ -1060,6 +1204,12 @@ export function mountInteractiveLectureStudio(
             lesson_id: state.targetLessonId,
             title: state.customTitle,
             auto_checkpoints: state.autoCheckpoints,
+            auto_voice: state.autoVoiceOnImport,
+            engine: state.selectedEngine,
+            voice_id: eff === "voicestudio" || eff === "edge_tts" ? state.selectedVoiceId : "",
+            voicestudio_url: state.voicestudioUrl,
+            voicestudio_api_key: state.voicestudioApiKey,
+            profile_uid: state.selectedProfileUid,
           },
           (p) => {
             state.uploadProgressPct = p.percent || 10;
@@ -1068,17 +1218,17 @@ export function mountInteractiveLectureStudio(
               const mbTot = (p.total / (1024 * 1024)).toFixed(1);
               state.uploadProgressText = `Đang tải lên: ${p.percent}% (${mbDone} / ${mbTot} MB)...`;
             } else {
-              state.uploadProgressText = "Đã tải lên 100% — Hệ thống đang phân tích slide & hình ảnh PowerPoint...";
+              state.uploadProgressText = "Đã tải lên 100% — Đang phân tích bố cục 16:9 & hiệu ứng PowerPoint...";
             }
             const bar = container.querySelector(".ils-upload-dropzone .progress-bar-fill");
             if (bar) bar.style.width = `${state.uploadProgressPct}%`;
           }
         );
-        showToast(res.message || "Đã tạo bài giảng tương tác!", "success");
+        showToast(res.message || "Đã tạo Video bài giảng tương tác!", "success");
         state.customTitle = "";
         await loadLectures();
         if (res.lecture?.lecture_uid) {
-          openLectureEditor(res.lecture.lecture_uid);
+          await openLectureEditor(res.lecture.lecture_uid);
         }
       } catch (err) {
         showToast(err.message || "Lỗi tải lên tệp PowerPoint.", "error");
@@ -1105,7 +1255,7 @@ export function mountInteractiveLectureStudio(
     });
     container.querySelectorAll("[data-del-lec]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        if (!window.confirm("Xác nhận xoá bài giảng tương tác này cùng toàn bộ hình ảnh/âm thanh của nó?")) return;
+        if (!window.confirm("Xác nhận xoá bài giảng tương tác này?")) return;
         try {
           const res = await api.staffDeleteLecture(btn.dataset.delLec);
           showToast(res.message || "Đã xoá bài giảng.", "success");
@@ -1120,6 +1270,8 @@ export function mountInteractiveLectureStudio(
   function bindEditorEvents() {
     const lec = state.editingLecture;
     if (!lec) return;
+
+    bindVoiceSelectorEvents("ils-ed");
 
     container.querySelector("#ils-btn-close-editor")?.addEventListener("click", () => {
       stopInteractiveStudioTimers();
@@ -1139,13 +1291,6 @@ export function mountInteractiveLectureStudio(
     container.querySelector("#ils-ed-topic")?.addEventListener("change", (e) => {
       lec.topic_id = e.target.value;
     });
-    container.querySelector("#ils-ed-vp")?.addEventListener("change", (e) => {
-      state.selectedProfileUid = e.target.value;
-      lec.voice_profile_uid = e.target.value;
-    });
-    container.querySelector("#ils-ed-engine")?.addEventListener("change", (e) => {
-      state.selectedEngine = e.target.value;
-    });
     container.querySelector("#ils-ed-force")?.addEventListener("change", (e) => {
       state.forceRegenerate = e.target.checked;
     });
@@ -1162,9 +1307,10 @@ export function mountInteractiveLectureStudio(
           status: lec.status,
           voice_profile_uid: state.selectedProfileUid,
           slides: lec.slides,
+          recompute_tts: true,
         });
         state.editingLecture = res.lecture;
-        showToast(res.message || "Đã lưu tất cả chỉnh sửa!", "success");
+        showToast(res.message || "Đã lưu tất cả thay đổi!", "success");
         loadLectures();
       } catch (err) {
         showToast(err.message || "Không lưu được chỉnh sửa.", "error");
@@ -1183,34 +1329,23 @@ export function mountInteractiveLectureStudio(
       });
     });
 
+    container.querySelectorAll("[data-sl-step-script]").forEach((ta) => {
+      ta.addEventListener("input", () => {
+        const i = Number(ta.dataset.slStepScript);
+        const si = Number(ta.dataset.stI);
+        const sl = lec.slides[i];
+        if (sl && Array.isArray(sl.timeline_steps) && sl.timeline_steps[si]) {
+          sl.timeline_steps[si].script = ta.value;
+          sl.timeline_steps[si].tts_text = "";
+          sl.narration_script = sl.timeline_steps.map((x) => x.script || "").filter(Boolean).join(" ").trim();
+        }
+      });
+    });
+
     container.querySelectorAll("[data-sl-script]").forEach((ta) => {
       ta.addEventListener("input", () => {
         const i = Number(ta.dataset.slScript);
         if (lec.slides[i]) lec.slides[i].narration_script = ta.value;
-      });
-    });
-
-    container.querySelectorAll("[data-sl-tts]").forEach((ta) => {
-      ta.addEventListener("input", () => {
-        const i = Number(ta.dataset.slTts);
-        if (lec.slides[i]) lec.slides[i].tts_text = ta.value;
-      });
-    });
-
-    container.querySelectorAll("[data-sl-norm]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const i = Number(btn.dataset.slNorm);
-        const sl = lec.slides[i];
-        if (!sl) return;
-        try {
-          const res = await api.staffPreviewTtsText(sl.narration_script || "");
-          sl.tts_text = res.tts_text || "";
-          const ta = container.querySelector(`[data-sl-tts="${i}"]`);
-          if (ta) ta.value = sl.tts_text;
-          showToast(`Đã chuẩn hóa thuật ngữ Sinh học 12 cho Slide ${i + 1}.`, "success");
-        } catch (err) {
-          showToast(err.message, "error");
-        }
       });
     });
 
@@ -1279,7 +1414,6 @@ export function mountInteractiveLectureStudio(
     });
   }
 
-  // Khởi tạo tải song song
   ensureLessonsForTopic(state.targetTopicId);
   loadVoiceStatus();
   loadLocalPptx();

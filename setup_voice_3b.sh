@@ -102,8 +102,8 @@ if [[ "$USE_UV" -eq 1 ]]; then
   fi
   VENV_PY="$SCRIPT_DIR/.venv_voice/bin/python"
   echo "✓ Python trong .venv_voice: $($VENV_PY --version)"
-  echo "-> Đang cài đặt VieNeu-TTS, soundfile & espeakng-loader (tích hợp sẵn espeak-ng cho macOS)..."
-  uv pip install --python "$VENV_PY" --upgrade vieneu soundfile espeakng-loader
+  echo "-> Đang cài đặt Edge-TTS (giọng Việt chuẩn đồng nhất), VieNeu-TTS, soundfile & espeakng-loader..."
+  uv pip install --python "$VENV_PY" --upgrade edge-tts vieneu soundfile espeakng-loader
   if [[ "$INSTALL_F5" -eq 1 ]]; then
     echo "-> Đang cài đặt thêm F5-TTS-Vietnamese & huggingface_hub..."
     uv pip install --python "$VENV_PY" --upgrade f5-tts huggingface_hub
@@ -117,8 +117,8 @@ else
   VENV_PIP="$SCRIPT_DIR/.venv_voice/bin/pip"
   echo "-> Cập nhật pip & wheel..."
   "$VENV_PIP" install --upgrade pip setuptools wheel
-  echo "-> Đang cài đặt VieNeu-TTS, soundfile & espeakng-loader (tích hợp sẵn espeak-ng cho macOS)..."
-  "$VENV_PIP" install --upgrade vieneu soundfile espeakng-loader
+  echo "-> Đang cài đặt Edge-TTS (giọng Việt chuẩn đồng nhất), VieNeu-TTS, soundfile & espeakng-loader..."
+  "$VENV_PIP" install --upgrade edge-tts vieneu soundfile espeakng-loader
   if [[ "$INSTALL_F5" -eq 1 ]]; then
     echo "-> Đang cài đặt thêm F5-TTS-Vietnamese & huggingface_hub..."
     "$VENV_PIP" install --upgrade f5-tts huggingface_hub

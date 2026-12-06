@@ -29,7 +29,9 @@ from voice_cloner import (
 def main():
     parser = argparse.ArgumentParser(description="Nhập hàng loạt PowerPoint từ 'GIÁO ÁN ĐIỆN TỬ'")
     parser.add_argument("--topic", default="", help="Ép tất cả file vào 1 topic_id cụ thể (mặc định tự nhận diện)")
-    parser.add_argument("--voice", action="store_true", help="Tự động chạy lồng tiếng giọng Thầy 3B sau khi nhập")
+    parser.add_argument("--voice", action="store_true", help="Tự động chạy lồng tiếng đồng nhất (Phương án C) sau khi nhập")
+    parser.add_argument("--engine", default="auto", choices=["auto", "voicestudio", "edge_tts", "vieneu", "f5_tts"], help="Engine giọng nói")
+    parser.add_argument("--voice-id", default="", help="ID giọng nói (VD: vi-VN-NamMinhNeural hoặc voice trong VoiceStudio)")
     parser.add_argument("--reimport", action="store_true", help="Nhập lại cả file đã từng nhập trước đó")
     args = parser.parse_args()
 
@@ -84,9 +86,9 @@ def main():
         if not env["ready"]:
             print("\n⚠ Chưa cài bộ lồng tiếng 3B. Hãy chạy: bash setup_voice_3b.sh")
             return
-        print(f"\n🎙 Bắt đầu lồng tiếng giọng Thầy ({env['recommended_engine']}) cho {len(imported_uids)} bài giảng...")
+        print(f"\n🎙 Bắt đầu lồng tiếng đồng nhất ({args.engine if args.engine != 'auto' else env['recommended_engine']}) cho {len(imported_uids)} bài giảng...")
         for uid in imported_uids:
-            code, res = start_lecture_voice_synthesis(uid)
+            code, res = start_lecture_voice_synthesis(uid, engine=args.engine, voice_id=args.voice_id)
             if code != 202:
                 print(f"   • {uid}: {res.get('message') or res.get('error')}")
                 continue

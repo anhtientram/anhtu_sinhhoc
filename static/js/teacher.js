@@ -15,7 +15,7 @@ import { mountExamRoomsPanel, stopExamRoomsTimers } from "./exam_rooms_panel.js?
 import {
   mountInteractiveLectureStudio,
   stopInteractiveStudioTimers,
-} from "./interactive_lecture_studio.js?v=20261206-v39";
+} from "./interactive_lecture_studio.js?v=20261206-v40";
 
 const AVATAR_PALETTE = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"];
 
