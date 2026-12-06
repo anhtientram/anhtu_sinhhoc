@@ -14,6 +14,7 @@ export const VALID_CONTENT_SUBMODES = new Set([
   "add_topic",
   "add_question",
   "edit_lesson",
+  "interactive_ppt",
   "youtube",
   "import",
 ]);
@@ -98,7 +99,12 @@ export function parseRoute(
 
     if (tab === "theory") {
       const modeParam = (params.get("mode") || "").toLowerCase();
-      route.theoryMode = modeParam === "youtube" ? "youtube" : "lessons";
+      route.theoryMode =
+        modeParam === "youtube"
+          ? "youtube"
+          : modeParam === "interactive"
+          ? "interactive"
+          : "lessons";
       route.lessonId = params.get("lesson") || "";
     } else if (tab === "knowledge") {
       const modeParam = (params.get("mode") || "").toLowerCase();
@@ -208,6 +214,8 @@ export function buildRouteUrl(routeState = {}, basePath = BASE_PATH) {
   if (tab === "theory") {
     if (routeState.theoryMode === "youtube") {
       q.set("mode", "youtube");
+    } else if (routeState.theoryMode === "interactive") {
+      q.set("mode", "interactive");
     } else if (routeState.lessonId) {
       q.set("lesson", routeState.lessonId);
     }

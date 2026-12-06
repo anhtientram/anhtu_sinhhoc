@@ -889,6 +889,113 @@ export const api = {
 
   staffProctorSessionTimeline: (sessionUid) =>
     apiRequest(`/api/staff/proctor-sessions/${encodeURIComponent(sessionUid)}`),
+
+  // ---- BÀI GIẢNG TƯƠNG TÁC POWERPOINT & LỒNG TIẾNG GIỌNG THẦY (3B) ----
+  listLectures: (topicId = "", includeDrafts = false) => {
+    const p = new URLSearchParams();
+    if (topicId) p.set("topic_id", topicId);
+    if (includeDrafts) p.set("include_drafts", "1");
+    const qs = p.toString();
+    return apiRequest(`/api/lectures${qs ? `?${qs}` : ""}`);
+  },
+
+  getLecture: (lectureUid) =>
+    apiRequest(`/api/lectures/${encodeURIComponent(lectureUid)}`),
+
+  saveLectureProgress: (lectureUid, payload) =>
+    apiRequest(`/api/lectures/${encodeURIComponent(lectureUid)}/progress`, {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    }),
+
+  staffListLocalPptx: () => apiRequest("/api/staff/lectures/local-pptx"),
+
+  staffVoiceStatus: () => apiRequest("/api/staff/lectures/voice-status"),
+
+  staffUploadVoiceProfile: (file, { name = "", transcript = "", duration_seconds = 0, set_default = true } = {}, onProgress = null) => {
+    const q = new URLSearchParams({
+      filename: file?.name || "voice_sample.m4a",
+      name: name || "",
+      transcript: transcript || "",
+      duration_seconds: String(duration_seconds || 0),
+      set_default: set_default ? "1" : "0",
+    });
+    return apiBinaryUpload(`/api/staff/lectures/voice-profiles?${q.toString()}`, file, onProgress);
+  },
+
+  staffUpdateVoiceProfile: (profileUid, payload) =>
+    apiRequest(`/api/staff/lectures/voice-profiles/${encodeURIComponent(profileUid)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload || {}),
+    }),
+
+  staffSetDefaultVoiceProfile: (profileUid) =>
+    apiRequest(`/api/staff/lectures/voice-profiles/${encodeURIComponent(profileUid)}/default`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  staffDeleteVoiceProfile: (profileUid) =>
+    apiRequest(`/api/staff/lectures/voice-profiles/${encodeURIComponent(profileUid)}/delete`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  staffImportPptxUpload: (file, { topic_id = "chu-de-1", lesson_id = "", title = "", subtitle = "", auto_checkpoints = true } = {}, onProgress = null) => {
+    const q = new URLSearchParams({
+      filename: file?.name || "bai_giang.pptx",
+      topic_id: topic_id || "chu-de-1",
+      lesson_id: lesson_id || "",
+      title: title || "",
+      subtitle: subtitle || "",
+      auto_checkpoints: auto_checkpoints ? "1" : "0",
+    });
+    return apiBinaryUpload(`/api/staff/lectures/import-upload?${q.toString()}`, file, onProgress);
+  },
+
+  staffImportLocalPptx: (payload) =>
+    apiRequest("/api/staff/lectures/import-local", {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    }),
+
+  staffUpdateLecture: (lectureUid, payload) =>
+    apiRequest(`/api/staff/lectures/${encodeURIComponent(lectureUid)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload || {}),
+    }),
+
+  staffDeleteLecture: (lectureUid) =>
+    apiRequest(`/api/staff/lectures/${encodeURIComponent(lectureUid)}/delete`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  staffSynthesizeLectureVoice: (lectureUid, payload = {}) =>
+    apiRequest(`/api/staff/lectures/${encodeURIComponent(lectureUid)}/synthesize-voice`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  staffLectureTtsStatus: (lectureUid) =>
+    apiRequest(`/api/staff/lectures/${encodeURIComponent(lectureUid)}/tts-status`),
+
+  staffUploadSlideAudio: (lectureUid, slideIndex, blobOrFile, filename = "slide_record.webm", audioSource = "recorded") => {
+    const q = new URLSearchParams({
+      filename: filename || "slide_record.webm",
+      audio_source: audioSource || "recorded",
+    });
+    return apiBinaryUpload(
+      `/api/staff/lectures/${encodeURIComponent(lectureUid)}/slides/${encodeURIComponent(slideIndex)}/audio?${q.toString()}`,
+      blobOrFile
+    );
+  },
+
+  staffPreviewTtsText: (text) =>
+    apiRequest("/api/staff/lectures/preview-tts-text", {
+      method: "POST",
+      body: JSON.stringify({ text: text || "" }),
+    }),
 };
 
 /**

@@ -14,3 +14,12 @@ tools/crop_img_bin
 # Không bỏ qua static/uploads/ để Wasmer Edge đóng gói đủ toàn bộ ảnh chuẩn của Chủ đề 1..7
 /static/uploads/draft-*
 /uploads/
+
+# Bỏ qua môi trường AI lồng tiếng 3B, trọng số model & file PowerPoint gốc dung lượng lớn
+.venv_voice/
+data/voice_models/
+data/voice_samples/
+GIÁO ÁN ĐIỆN TỬ/
+GIAO AN DIEN TU/
+*.pptx
+*.ppt

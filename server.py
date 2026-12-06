@@ -128,6 +128,36 @@ from exam_analytics import (
     search_graded_exam_history,
     set_manual_official_attempt,
 )
+from interactive_lectures import (
+    create_lecture_from_pptx,
+    create_voice_profile,
+    delete_lecture,
+    delete_voice_profile,
+    get_lecture_detail,
+    list_lectures,
+    list_local_pptx_files,
+    list_voice_profiles,
+    normalize_bio12_for_tts,
+    resolve_local_pptx_path,
+    save_slide_audio_bytes,
+    save_student_lecture_progress,
+    seed_preloaded_voice_profiles,
+    set_default_voice_profile,
+    update_lecture,
+    update_voice_profile_transcript,
+)
+from voice_cloner import (
+    check_3b_environment,
+    get_synthesis_job_status,
+    start_lecture_voice_synthesis,
+)
+
+# Đảm bảo MIME chuẩn cho tệp âm thanh bài giảng tương tác trên mọi trình duyệt (đặc biệt Safari macOS/iOS)
+mimetypes.add_type("audio/mp4", ".m4a")
+mimetypes.add_type("audio/mpeg", ".mp3")
+mimetypes.add_type("audio/wav", ".wav")
+mimetypes.add_type("audio/webm", ".webm")
+mimetypes.add_type("audio/ogg", ".ogg")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -136,7 +166,7 @@ _raw_base = os.environ.get("BASE_PATH", "sinhhoc12").strip("/")
 BASE_PATH = f"/{_raw_base}" if _raw_base else "/"
 PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "lms.bachanhtu")
 EXTRA_UPLOADS_DIR = os.environ.get("UPLOADS_DIR", "").strip()
-MAX_BODY_BYTES = int(os.environ.get("MAX_BODY_BYTES", str(100 * 1024 * 1024)))
+MAX_BODY_BYTES = int(os.environ.get("MAX_BODY_BYTES", str(250 * 1024 * 1024)))
 
 
 class _PayloadTooLargeError(Exception):
@@ -2031,6 +2061,82 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     },
                 )
 
+            # ------------------ BÀI GIẢNG TƯƠNG TÁC POWERPOINT & LỒNG TIẾNG 3B (GET) ------------------
+            if path == "/api/lectures":
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                if user["role"] == "student":
+                    lock_st = get_student_active_graded_lock(conn, int(user["id"]))
+                    if lock_st and lock_st.get("lock_study_content"):
+                        return self.send_json(
+                            200,
+                            {
+                                "lectures": [],
+                                "study_locked_during_exam": True,
+                                "locked_exam_title": lock_st.get("exam_title") or "",
+                            },
+                        )
+                topic_id = (qs.get("topic_id", [""])[0] or "").strip()
+                include_drafts = (qs.get("include_drafts", ["0"])[0] == "1") and user["role"] in ("admin", "teacher")
+                items = list_lectures(conn, topic_id=topic_id, user=user, include_drafts=include_drafts)
+                return self.send_json(200, {"lectures": items})
+
+            if path == "/api/staff/lectures/local-pptx":
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                return self.send_json(200, list_local_pptx_files(conn))
+
+            if path == "/api/staff/lectures/voice-status":
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                try:
+                    seed_preloaded_voice_profiles(conn)
+                except Exception:
+                    pass
+                return self.send_json(
+                    200,
+                    {
+                        "env": check_3b_environment(),
+                        "profiles": list_voice_profiles(conn),
+                    },
+                )
+
+            m_lec_tts = re.match(r"^/api/staff/lectures/([a-zA-Z0-9_-]+)/tts-status$", path)
+            if m_lec_tts:
+                staff = self.require_teacher(conn, qs)
+                if not staff:
+                    return
+                luid = m_lec_tts.group(1)
+                job = get_synthesis_job_status(luid)
+                detail = get_lecture_detail(conn, luid, user=staff)
+                return self.send_json(
+                    200,
+                    {
+                        "job": job,
+                        "lecture": detail,
+                    },
+                )
+
+            m_lec_one = re.match(r"^/api/lectures/([a-zA-Z0-9_-]+)$", path)
+            if m_lec_one:
+                user = self.require_user(conn, qs)
+                if not user:
+                    return
+                if user["role"] == "student":
+                    lock_st = get_student_active_graded_lock(conn, int(user["id"]))
+                    if lock_st and lock_st.get("lock_study_content"):
+                        return self.send_json(
+                            423,
+                            {"error": "Nội dung bài giảng đang tạm khóa trong khi em làm bài Kiểm tra lấy điểm."},
+                        )
+                detail = get_lecture_detail(conn, m_lec_one.group(1), user=user)
+                if not detail:
+                    return self.send_json(404, {"error": "Không tìm thấy bài giảng tương tác."})
+                return self.send_json(200, {"lecture": detail})
+
             return self.send_json(404, {"error": "API endpoint không tồn tại."})
         finally:
             conn.close()
@@ -2040,7 +2146,13 @@ class Bio12Handler(BaseHTTPRequestHandler):
         try:
             self._handle_post()
         except _PayloadTooLargeError:
-            self.send_json(413, {"error": "File vượt quá giới hạn dung lượng cho phép (tối đa 100 MB)."})
+            max_mb = int(MAX_BODY_BYTES // (1024 * 1024))
+            self.send_json(
+                413,
+                {
+                    "error": f"File vượt quá giới hạn dung lượng tải qua web ({max_mb} MB). Với file PowerPoint rất nặng, hãy đặt vào thư mục 'GIÁO ÁN ĐIỆN TỬ' và chọn Nhập trực tiếp!"
+                },
+            )
         except _IncompleteUploadError as e:
             self.send_json(400, {"error": str(e)})
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -2121,6 +2233,29 @@ class Bio12Handler(BaseHTTPRequestHandler):
             meta, file_bytes = self._parse_upload_request(qs)
             return self._handle_parse_review_questions_file(m_qparse.group(1), meta, file_bytes, qs)
 
+        # ---- BÀI GIẢNG TƯƠNG TÁC: UPLOAD PPTX / NHẬP TỪ GIÁO ÁN ĐIỆN TỬ / VOICE PROFILE / THU ÂM SLIDE ----
+        if path == "/api/staff/lectures/import-upload":
+            meta, file_bytes = self._parse_upload_request(qs)
+            return self._handle_import_pptx_upload(meta, file_bytes, qs)
+
+        if path == "/api/staff/lectures/import-local":
+            body = self.read_json_body()
+            return self._handle_import_pptx_local(body, qs)
+
+        if path == "/api/staff/lectures/voice-profiles":
+            meta, file_bytes = self._parse_upload_request(qs)
+            return self._handle_upload_voice_profile(meta, file_bytes, qs)
+
+        m_slide_aud = re.match(r"^/api/staff/lectures/([a-zA-Z0-9_-]+)/slides/(\d+)/audio$", path)
+        if m_slide_aud:
+            meta, file_bytes = self._parse_upload_request(qs)
+            return self._handle_upload_slide_audio(m_slide_aud.group(1), int(m_slide_aud.group(2)), meta, file_bytes, qs)
+
+        m_lec_synth = re.match(r"^/api/staff/lectures/([a-zA-Z0-9_-]+)/synthesize-voice$", path)
+        if m_lec_synth:
+            body = self.read_json_body()
+            return self._handle_synthesize_lecture_voice(m_lec_synth.group(1), body, qs)
+
         body = self.read_json_body()
 
         with DB_LOCK:
@@ -2129,6 +2264,189 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 self._dispatch_post(conn, path, qs, body)
             finally:
                 conn.close()
+
+    def _handle_import_pptx_upload(self, meta, file_bytes: bytes, qs):
+        """Admin & Giáo viên: Tải lên tệp PowerPoint (.pptx) để tạo Bài giảng tương tác tự động."""
+        filename = (meta.get("filename") or qs.get("filename", [""])[0] or "bai_giang.pptx").strip()
+        topic_id = (meta.get("topic_id") or qs.get("topic_id", [""])[0] or "chu-de-1").strip()
+        lesson_id = (meta.get("lesson_id") or qs.get("lesson_id", [""])[0] or "").strip()
+        title_ov = (meta.get("title") or qs.get("title", [""])[0] or "").strip()
+        subtitle_ov = (meta.get("subtitle") or qs.get("subtitle", [""])[0] or "").strip()
+        auto_cp = (qs.get("auto_checkpoints", ["1"])[0] not in ("0", "false", "False")) if "auto_checkpoints" not in meta else bool(meta.get("auto_checkpoints", True))
+
+        if not file_bytes:
+            return self.send_json(400, {"error": "Vui lòng chọn tệp PowerPoint (.pptx)."})
+        if filename.lower().endswith(".ppt") and not filename.lower().endswith(".pptx"):
+            return self.send_json(
+                400,
+                {
+                    "error": "Tệp đang ở định dạng .ppt đời cũ. Vui lòng mở bằng PowerPoint -> Save As -> chọn .pptx rồi tải lại."
+                },
+            )
+
+        with DB_LOCK:
+            conn = get_conn()
+            try:
+                staff = self.require_teacher(conn, qs, meta)
+                if not staff:
+                    return
+                try:
+                    res = create_lecture_from_pptx(
+                        conn=conn,
+                        pptx_source=file_bytes,
+                        source_filename=filename,
+                        topic_id=topic_id,
+                        lesson_id=lesson_id,
+                        title_override=title_ov,
+                        subtitle_override=subtitle_ov,
+                        source_type="upload",
+                        auto_checkpoints=auto_cp,
+                        actor=staff,
+                    )
+                except ValueError as ve:
+                    return self.send_json(400, {"error": str(ve)})
+                except Exception as exc:
+                    return self.send_json(400, {"error": f"Không thể phân tích file PowerPoint: {exc}"})
+                return self.send_json(
+                    201,
+                    {
+                        "ok": True,
+                        **res,
+                        "message": f"Đã tạo bài giảng tương tác '{res['lecture']['title']}' ({res['stats']['slides_count']} slide)!",
+                    },
+                )
+            finally:
+                conn.close()
+
+    def _handle_import_pptx_local(self, body, qs):
+        """Admin & Giáo viên: Nhập trực tiếp tệp PowerPoint (.pptx) từ thư mục 'GIÁO ÁN ĐIỆN TỬ' (không cần upload qua mạng)."""
+        filename = (body.get("filename") or "").strip()
+        topic_id = (body.get("topic_id") or "chu-de-1").strip()
+        lesson_id = (body.get("lesson_id") or "").strip()
+        title_ov = (body.get("title") or "").strip()
+        subtitle_ov = (body.get("subtitle") or "").strip()
+        auto_cp = bool(body.get("auto_checkpoints", True))
+
+        if not filename:
+            return self.send_json(400, {"error": "Vui lòng chọn tệp PowerPoint trong thư mục 'GIÁO ÁN ĐIỆN TỬ'."})
+        fpath = resolve_local_pptx_path(filename)
+        if not fpath:
+            return self.send_json(404, {"error": f"Không tìm thấy tệp '{filename}' trong thư mục 'GIÁO ÁN ĐIỆN TỬ'."})
+        if fpath.lower().endswith(".ppt") and not fpath.lower().endswith(".pptx"):
+            return self.send_json(
+                400,
+                {
+                    "error": "Tệp này ở định dạng .ppt đời cũ. Hãy mở bằng PowerPoint trên máy Mac -> File -> Save As -> .pptx."
+                },
+            )
+
+        with DB_LOCK:
+            conn = get_conn()
+            try:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                try:
+                    res = create_lecture_from_pptx(
+                        conn=conn,
+                        pptx_source=fpath,
+                        source_filename=filename,
+                        topic_id=topic_id,
+                        lesson_id=lesson_id,
+                        title_override=title_ov,
+                        subtitle_override=subtitle_ov,
+                        source_type="local_folder",
+                        auto_checkpoints=auto_cp,
+                        actor=staff,
+                    )
+                except ValueError as ve:
+                    return self.send_json(400, {"error": str(ve)})
+                except Exception as exc:
+                    return self.send_json(400, {"error": f"Lỗi khi chuyển đổi PowerPoint: {exc}"})
+                return self.send_json(
+                    201,
+                    {
+                        "ok": True,
+                        **res,
+                        "message": f"Đã tạo tức thì bài giảng tương tác '{res['lecture']['title']}' ({res['stats']['slides_count']} slide) từ GIÁO ÁN ĐIỆN TỬ!",
+                    },
+                )
+            finally:
+                conn.close()
+
+    def _handle_upload_voice_profile(self, meta, file_bytes: bytes, qs):
+        """Admin & Giáo viên: Tải lên bản thu âm mẫu giọng Thầy cho Phương án 3B."""
+        filename = (meta.get("filename") or qs.get("filename", [""])[0] or "voice_sample.m4a").strip()
+        name = (meta.get("name") or qs.get("name", [""])[0] or "").strip()
+        transcript = (meta.get("transcript") or qs.get("transcript", [""])[0] or "").strip()
+        try:
+            dur = float(meta.get("duration_seconds") or qs.get("duration_seconds", ["0"])[0] or 0)
+        except Exception:
+            dur = 0.0
+        set_def = (qs.get("set_default", ["1"])[0] not in ("0", "false", "False")) if "set_default" not in meta else bool(meta.get("set_default", True))
+
+        with DB_LOCK:
+            conn = get_conn()
+            try:
+                staff = self.require_teacher(conn, qs, meta)
+                if not staff:
+                    return
+                code, res = create_voice_profile(
+                    conn=conn,
+                    audio_bytes=file_bytes,
+                    filename=filename,
+                    name=name,
+                    transcript=transcript,
+                    duration_seconds=dur,
+                    set_default=set_def,
+                    actor=staff,
+                )
+                return self.send_json(code, res)
+            finally:
+                conn.close()
+
+    def _handle_upload_slide_audio(self, lecture_uid: str, slide_index: int, meta, file_bytes: bytes, qs):
+        """Admin & Giáo viên: Lưu bản ghi âm trực tiếp bằng micro hoặc tải file âm thanh riêng cho 1 slide."""
+        filename = (meta.get("filename") or qs.get("filename", [""])[0] or "slide_record.webm").strip()
+        source = (meta.get("audio_source") or qs.get("audio_source", ["recorded"])[0] or "recorded").strip()
+        with DB_LOCK:
+            conn = get_conn()
+            try:
+                staff = self.require_teacher(conn, qs, meta)
+                if not staff:
+                    return
+                code, res = save_slide_audio_bytes(
+                    conn=conn,
+                    lecture_uid=lecture_uid,
+                    slide_index=slide_index,
+                    audio_bytes=file_bytes,
+                    filename=filename,
+                    audio_source=source,
+                )
+                return self.send_json(code, res)
+            finally:
+                conn.close()
+
+    def _handle_synthesize_lecture_voice(self, lecture_uid: str, body, qs):
+        """Admin & Giáo viên: Kích hoạt tiến trình lồng tiếng giọng Thầy Offline (3B) ngoài DB_LOCK."""
+        conn = get_conn()
+        try:
+            staff = self.require_teacher(conn, qs, body)
+            if not staff:
+                return
+        finally:
+            conn.close()
+
+        raw_sidx = body.get("slide_index")
+        sidx = int(raw_sidx) if raw_sidx is not None and str(raw_sidx) != "" else None
+        code, res_s = start_lecture_voice_synthesis(
+            lecture_uid=lecture_uid,
+            profile_uid=str(body.get("profile_uid") or "").strip(),
+            slide_index=sidx,
+            engine=str(body.get("engine") or "auto").strip(),
+            force_regenerate=bool(body.get("force_regenerate")),
+        )
+        return self.send_json(code, res_s)
 
     def _handle_upload_topic_banner(self, tid: str, body, file_bytes: bytes, qs):
         filename = (body.get("filename") or "banner.png").strip()
@@ -4727,6 +5045,48 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     },
                 )
 
+            # ------------------ BÀI GIẢNG TƯƠNG TÁC & LỒNG TIẾNG 3B (POST) ------------------
+            m_lec_prog = re.match(r"^/api/lectures/([a-zA-Z0-9_-]+)/progress$", path)
+            if m_lec_prog:
+                user = self.require_user(conn, qs, body)
+                if not user:
+                    return
+                if user["role"] != "student":
+                    return self.send_json(200, {"ok": True, "preview_mode": True})
+                code, res_p = save_student_lecture_progress(conn, int(user["id"]), m_lec_prog.group(1), body)
+                return self.send_json(code, res_p)
+
+            m_lec_del = re.match(r"^/api/staff/lectures/([a-zA-Z0-9_-]+)/delete$", path)
+            if m_lec_del:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_d = delete_lecture(conn, m_lec_del.group(1))
+                return self.send_json(code, res_d)
+
+            m_vp_def = re.match(r"^/api/staff/lectures/voice-profiles/([a-zA-Z0-9_-]+)/default$", path)
+            if m_vp_def:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_vd = set_default_voice_profile(conn, m_vp_def.group(1))
+                return self.send_json(code, res_vd)
+
+            m_vp_del = re.match(r"^/api/staff/lectures/voice-profiles/([a-zA-Z0-9_-]+)/delete$", path)
+            if m_vp_del:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_vx = delete_voice_profile(conn, m_vp_del.group(1))
+                return self.send_json(code, res_vx)
+
+            if path == "/api/staff/lectures/preview-tts-text":
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                raw_txt = str(body.get("text") or "")
+                return self.send_json(200, {"ok": True, "tts_text": normalize_bio12_for_tts(raw_txt)})
+
             return self.send_json(404, {"error": "API endpoint không tồn tại."})
 
     # ---------------------- PUT ROUTES ----------------------
@@ -4765,6 +5125,28 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     return
                 code, res_gu = update_graded_exam(conn, int(m_ge_put.group(1)), body, actor=staff)
                 return self.send_json(code, res_gu)
+
+            # Giáo viên & Quản trị viên: Lưu chỉnh sửa Bài giảng tương tác & Hồ sơ giọng nói
+            m_vp_put = re.match(r"^/api/staff/lectures/voice-profiles/([a-zA-Z0-9_-]+)$", path)
+            if m_vp_put:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_vpu = update_voice_profile_transcript(
+                    conn,
+                    m_vp_put.group(1),
+                    name=body.get("name"),
+                    transcript=body.get("transcript"),
+                )
+                return self.send_json(code, res_vpu)
+
+            m_lec_put = re.match(r"^/api/staff/lectures/([a-zA-Z0-9_-]+)$", path)
+            if m_lec_put:
+                staff = self.require_teacher(conn, qs, body)
+                if not staff:
+                    return
+                code, res_lu = update_lecture(conn, m_lec_put.group(1), body, actor=staff)
+                return self.send_json(code, res_lu)
 
             # Lưu nháp bài tập Lý thuyết / Hệ thống kiến thức (CHẶN Giáo viên 403)
             if path == "/api/progress/exercise-draft":
@@ -5479,17 +5861,49 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 cache_hdr = "public, max-age=60, must-revalidate"
 
             req_etag = (self.headers.get("If-None-Match") or "").strip()
-            if req_etag and req_etag == etag:
+            if req_etag and req_etag == etag and not self.headers.get("Range"):
                 self.send_response(304)
                 self.send_header("ETag", etag)
                 self.send_header("Cache-Control", cache_hdr)
                 self.end_headers()
                 return
 
-            use_gz = self._client_accepts_gzip() and bool(gz)
+            # Hỗ trợ HTTP Range (206 Partial Content) cho âm thanh/video để Safari macOS & iOS tua mượt mà
+            range_hdr = (self.headers.get("Range") or "").strip()
+            is_media = mime_out.startswith("audio/") or mime_out.startswith("video/")
+            if is_media and range_hdr.startswith("bytes="):
+                total_len = len(raw)
+                m_rng = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr)
+                if m_rng and total_len > 0:
+                    start_s, end_s = m_rng.group(1), m_rng.group(2)
+                    if start_s == "" and end_s != "":
+                        suffix_len = int(end_s)
+                        start = max(0, total_len - suffix_len)
+                        end = total_len - 1
+                    else:
+                        start = int(start_s) if start_s else 0
+                        end = int(end_s) if end_s else total_len - 1
+                    end = min(end, total_len - 1)
+                    if 0 <= start <= end:
+                        part = raw[start : end + 1]
+                        self.send_response(206)
+                        self.send_header("Content-Type", mime_out)
+                        self.send_header("Accept-Ranges", "bytes")
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{total_len}")
+                        self.send_header("Content-Length", str(len(part)))
+                        self.send_header("ETag", etag)
+                        self.send_header("Cache-Control", cache_hdr)
+                        self.end_headers()
+                        if self.command != "HEAD":
+                            self._safe_write(part)
+                        return
+
+            use_gz = (not is_media) and self._client_accepts_gzip() and bool(gz)
             body = gz if use_gz else raw
             self.send_response(200)
             self.send_header("Content-Type", mime_out)
+            if is_media:
+                self.send_header("Accept-Ranges", "bytes")
             if use_gz:
                 self.send_header("Content-Encoding", "gzip")
                 self.send_header("Vary", "Accept-Encoding")

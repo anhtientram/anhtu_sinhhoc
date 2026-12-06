@@ -1123,6 +1123,8 @@ def init_db():
                 ensure_user_rbac_columns(conn)
                 from proctoring import ensure_proctor_schema
                 ensure_proctor_schema(conn)
+                from interactive_lectures import ensure_interactive_lectures_schema
+                ensure_interactive_lectures_schema(conn)
                 seed_initial_data(conn)
             finally:
                 conn.close()
@@ -1153,6 +1155,8 @@ def init_db():
                 ensure_user_rbac_columns(conn)
                 from proctoring import ensure_proctor_schema
                 ensure_proctor_schema(conn, existing_tables=existing_tables)
+                from interactive_lectures import ensure_interactive_lectures_schema
+                ensure_interactive_lectures_schema(conn, existing_tables=existing_tables)
                 seed_initial_data(conn)
                 return
             except Exception as exc:

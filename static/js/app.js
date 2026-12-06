@@ -34,9 +34,17 @@ import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261
 import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
 import { mountQuizSection } from "./quiz.js?v=20261130-v35";
 import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261204-v36";
-import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261130-v33";
-import { mountTeacherDashboard } from "./teacher.js?v=20261204-v38";
+import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261206-v39";
+import { mountTeacherDashboard } from "./teacher.js?v=20261206-v39";
 import { stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261204-v3";
+import {
+  mountInteractiveLectureView,
+  stopInteractiveLectureAudio,
+} from "./interactive_lecture_player.js?v=20261206-v39";
+import {
+  mountInteractiveLectureStudio,
+  stopInteractiveStudioTimers,
+} from "./interactive_lecture_studio.js?v=20261206-v39";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 
 const appEl = document.getElementById("app");
@@ -87,7 +95,10 @@ const state = {
   activeTopicId: "chu-de-1",
   activeTopic: null,
   activeTab: "theory", // 'theory' | 'knowledge' | 'review' | 'mock_exam' | 'teacher' | 'profile'
-  theoryMode: "lessons", // 'lessons' | 'youtube'
+  theoryMode: "lessons", // 'lessons' | 'interactive' | 'youtube'
+  interactiveStudioOpen: false,
+  interactiveEditUid: "",
+  interactivePlayUid: "",
   activeLessonId: "",
   knowledgeMode: "source", // 'source' | 'mindmap'
   knowledgeUnitIdx: 0,
@@ -287,6 +298,8 @@ async function handleLeaveClass(shouldLogout = false) {
     stopMockExamTimers();
     stopControlledReviewTimer();
     stopExamRoomsTimers();
+    stopInteractiveLectureAudio();
+    stopInteractiveStudioTimers();
     clearExerciseState();
     try {
       await api.logout();
@@ -1158,7 +1171,7 @@ function renderMainShell() {
         <div class="drawer-section">
           <div class="drawer-section-title">Các thẻ nội dung</div>
           <nav class="drawer-nav">
-            <button class="drawer-item ${state.activeTab === "theory" ? "active" : ""}" data-drawer-tab="theory">${ICONS.book}<span>1. Lý thuyết &amp; Video YouTube</span></button>
+            <button class="drawer-item ${state.activeTab === "theory" ? "active" : ""}" data-drawer-tab="theory">${ICONS.book}<span>1. Lý thuyết &amp; Bài giảng tương tác</span></button>
             <button class="drawer-item ${state.activeTab === "knowledge" ? "active" : ""}" data-drawer-tab="knowledge">${ICONS.layers}<span>2. Hệ thống kiến thức</span></button>
             <button class="drawer-item ${state.activeTab === "review" ? "active" : ""}" data-drawer-tab="review">${ICONS.checkSquare}<span>${user.role === "teacher" ? "3. Ngân hàng câu hỏi & Sửa ĐA" : "3. Hệ thống ôn tập (3 phần)"}</span></button>
             <button class="drawer-item ${state.activeTab === "mock_exam" ? "active" : ""}" data-drawer-tab="mock_exam">${ICONS.award}<span>${user.role === "teacher" ? "Quản lý Đề thi thử THPT" : "Thi thử Tốt nghiệp THPT"}</span></button>
@@ -1422,6 +1435,8 @@ function renderMainShell() {
     stopMockExamTimers();
     stopControlledReviewTimer();
     stopExamRoomsTimers();
+    stopInteractiveLectureAudio();
+    stopInteractiveStudioTimers();
     state.activeTab = "theory";
     syncCurrentUrl(false);
     render();
@@ -1433,6 +1448,11 @@ function renderMainShell() {
       stopMockExamTimers();
       stopControlledReviewTimer();
       stopExamRoomsTimers();
+      stopInteractiveLectureAudio();
+      stopInteractiveStudioTimers();
+      state.interactiveStudioOpen = false;
+      state.interactiveEditUid = "";
+      state.interactivePlayUid = "";
       if (
         state.activeTab === "mock_exam" ||
         state.activeTab === "honor_board" ||
@@ -1452,9 +1472,12 @@ function renderMainShell() {
       stopMockExamTimers();
       stopControlledReviewTimer();
       stopExamRoomsTimers();
+      stopInteractiveLectureAudio();
+      stopInteractiveStudioTimers();
       state.mobileMenuOpen = false;
       state.activeTab = "theory";
       state.theoryMode = "lessons";
+      state.interactiveStudioOpen = false;
       state.activeLessonId = btn.dataset.drawerLesson;
       syncCurrentUrl(false);
       render();
@@ -1473,9 +1496,12 @@ function renderMainShell() {
       }
       if (state.activeTab === "teacher" && nextTab !== "teacher") {
         stopExamRoomsTimers();
+        stopInteractiveStudioTimers();
       }
       if (state.activeTab === "theory" && nextTab !== "theory") {
         cleanupTheoryObserver();
+        stopInteractiveLectureAudio();
+        stopInteractiveStudioTimers();
       }
       state.mobileMenuOpen = false;
       state.activeTab = nextTab;
@@ -1488,6 +1514,8 @@ function renderMainShell() {
   document.getElementById("btn-open-profile")?.addEventListener("click", () => {
     if (isBlockedByGradedExam("profile")) return;
     stopExamRoomsTimers();
+    stopInteractiveLectureAudio();
+    stopInteractiveStudioTimers();
     state.mobileMenuOpen = false;
     state.activeTab = "profile";
     syncCurrentUrl(false);
@@ -1707,6 +1735,7 @@ function renderTheoryTab(container) {
       </div>
       <div class="segmented bio-mode-segmented">
         <button class="seg-btn ${state.theoryMode === "lessons" ? "active" : ""}" id="mode-lessons">Nội dung bài học</button>
+        <button class="seg-btn ${state.theoryMode === "interactive" ? "active" : ""}" id="mode-interactive">🎙 Bài giảng tương tác</button>
         <button class="seg-btn ${state.theoryMode === "youtube" ? "active" : ""}" id="mode-youtube">Video bài giảng YouTube (${ytCount})</button>
       </div>
     </div>
@@ -1715,17 +1744,71 @@ function renderTheoryTab(container) {
   `;
 
   container.querySelector("#mode-lessons")?.addEventListener("click", () => {
+    stopInteractiveLectureAudio();
+    stopInteractiveStudioTimers();
     state.theoryMode = "lessons";
+    state.interactiveStudioOpen = false;
+    syncCurrentUrl(false);
+    renderTheoryTab(container);
+  });
+  container.querySelector("#mode-interactive")?.addEventListener("click", () => {
+    stopInteractiveLectureAudio();
+    stopInteractiveStudioTimers();
+    state.theoryMode = "interactive";
+    state.interactiveStudioOpen = false;
+    state.interactivePlayUid = "";
     syncCurrentUrl(false);
     renderTheoryTab(container);
   });
   container.querySelector("#mode-youtube")?.addEventListener("click", () => {
+    stopInteractiveLectureAudio();
+    stopInteractiveStudioTimers();
     state.theoryMode = "youtube";
+    state.interactiveStudioOpen = false;
     syncCurrentUrl(false);
     renderTheoryTab(container);
   });
 
   const bodyEl = container.querySelector("#theory-body");
+
+  if (state.theoryMode === "interactive") {
+    const canManageInteractive =
+      (state.user?.role === "admin" || state.user?.role === "teacher") && !state.teacherPreviewAsStudent;
+    if (state.interactiveStudioOpen && canManageInteractive) {
+      mountInteractiveLectureStudio(bodyEl, {
+        activeTopic: topic,
+        topicsList: state.topicsList || [],
+        initialEditUid: state.interactiveEditUid || "",
+        onBackToPlayer: () => {
+          state.interactiveStudioOpen = false;
+          state.interactiveEditUid = "";
+          renderTheoryTab(container);
+        },
+        onOpenPlayerLecture: (luid) => {
+          state.interactiveStudioOpen = false;
+          state.interactiveEditUid = "";
+          state.interactivePlayUid = luid || "";
+          renderTheoryTab(container);
+        },
+        showToast,
+      });
+    } else {
+      const initPlay = state.interactivePlayUid || "";
+      state.interactivePlayUid = "";
+      mountInteractiveLectureView(bodyEl, topic, {
+        user: state.user,
+        canManage: canManageInteractive,
+        initialLectureUid: initPlay,
+        onOpenStudio: (editUid = "") => {
+          state.interactiveStudioOpen = true;
+          state.interactiveEditUid = editUid || "";
+          renderTheoryTab(container);
+        },
+        showToast,
+      });
+    }
+    return;
+  }
 
   if (state.theoryMode === "youtube") {
     mountYoutubeLibrary(bodyEl, topic, {
@@ -1861,7 +1944,10 @@ function renderTheoryTab(container) {
       <div id="lesson-interactive-sim"></div>
 
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:24px;padding-top:16px;border-top:1px solid var(--border);flex-wrap:wrap;gap:10px;">
-        <button class="btn btn-secondary btn-sm" id="btn-open-yt-from-lesson">Xem Video YouTube của chủ đề</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-soft btn-sm" id="btn-open-interactive-from-lesson">🎙 Xem Bài giảng tương tác</button>
+          <button class="btn btn-secondary btn-sm" id="btn-open-yt-from-lesson">Xem Video YouTube của chủ đề</button>
+        </div>
         <button class="btn btn-primary btn-sm" id="btn-goto-review-from-lesson">${isTeacherPreview ? "Mở Ngân hàng câu hỏi →" : "Chuyển sang Hệ thống ôn tập →"}</button>
       </div>
     </article>
@@ -2004,6 +2090,14 @@ function renderTheoryTab(container) {
     } catch (err) {
       showToast(err.message, "error");
     }
+  });
+
+  bodyEl.querySelector("#btn-open-interactive-from-lesson")?.addEventListener("click", () => {
+    state.theoryMode = "interactive";
+    state.interactiveStudioOpen = false;
+    syncCurrentUrl(false);
+    renderTheoryTab(container);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
   bodyEl.querySelector("#btn-open-yt-from-lesson")?.addEventListener("click", () => {

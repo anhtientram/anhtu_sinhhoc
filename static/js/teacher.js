@@ -12,6 +12,10 @@ import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination }
 import { openTopicPreviewModal } from "./topic_preview.js";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
 import { mountExamRoomsPanel, stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261204-v3";
+import {
+  mountInteractiveLectureStudio,
+  stopInteractiveStudioTimers,
+} from "./interactive_lecture_studio.js?v=20261206-v39";
 
 const AVATAR_PALETTE = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"];
 
@@ -1462,6 +1466,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
           <button type="button" class="admin-subpill ${contentSubMode === "add_topic" ? "active" : ""}" data-csub="add_topic">Thêm Chủ đề mới (Word/PDF)</button>
           <button type="button" class="admin-subpill ${contentSubMode === "add_question" ? "active" : ""}" data-csub="add_question">Thêm câu hỏi mới</button>
           <button type="button" class="admin-subpill ${contentSubMode === "edit_lesson" ? "active" : ""}" data-csub="edit_lesson">Sửa / Thêm bài Lý thuyết</button>
+          <button type="button" class="admin-subpill ${contentSubMode === "interactive_ppt" ? "active" : ""}" data-csub="interactive_ppt">🎙 Bài giảng tương tác (PowerPoint)</button>
           <button type="button" class="admin-subpill ${contentSubMode === "youtube" ? "active" : ""}" data-csub="youtube">Video YouTube</button>
           <button type="button" class="admin-subpill ${contentSubMode === "import" ? "active" : ""}" data-csub="import">Cập nhật Chủ đề hiện tại</button>
         </div>
@@ -2076,6 +2081,10 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                   </div>
                 `;
             })()
+            : contentSubMode === "interactive_ppt"
+              ? `
+              <div id="teacher-interactive-ppt-mount"></div>
+            `
             : contentSubMode === "youtube"
               ? `
               <div class="card">
@@ -5177,6 +5186,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
     if (subtab === "content") {
       container.querySelectorAll("[data-csub]").forEach((btn) => {
         btn.addEventListener("click", () => {
+          stopInteractiveStudioTimers();
           contentSubMode = btn.dataset.csub;
           clientCache.setTeacherData({ contentSubMode });
           onSubRouteChange?.({ subtab, contentSubMode, examMixerMode });
@@ -5946,6 +5956,14 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
           showToast(err.message, "error");
         }
       });
+
+      if (contentSubMode === "interactive_ppt") {
+        mountInteractiveLectureStudio(container.querySelector("#teacher-interactive-ppt-mount"), {
+          activeTopic,
+          topicsList,
+          showToast,
+        });
+      }
 
       if (contentSubMode === "youtube") {
         mountYoutubeLibrary(container.querySelector("#teacher-yt-mount"), activeTopic, {
