@@ -54,13 +54,14 @@ def _find_voice_python() -> str:
 
 
 def _probe_python_packages(py_bin: str) -> dict:
-    """Kiểm tra nhanh trong subprocess xem vieneu / f5_tts / torch(mps) đã cài chưa."""
+    """Kiểm tra nhanh trong subprocess xem vieneu / f5_tts / espeakng_loader / torch(mps) đã cài chưa."""
     probe_code = (
         "import importlib.util, json\n"
         "res = {\n"
         "  'vieneu': bool(importlib.util.find_spec('vieneu')),\n"
         "  'f5_tts': bool(importlib.util.find_spec('f5_tts')),\n"
         "  'soundfile': bool(importlib.util.find_spec('soundfile')),\n"
+        "  'espeakng_loader': bool(importlib.util.find_spec('espeakng_loader')),\n"
         "  'torch': bool(importlib.util.find_spec('torch')),\n"
         "  'mps': False,\n"
         "}\n"
@@ -85,7 +86,14 @@ def _probe_python_packages(py_bin: str) -> dict:
             return json.loads(last_line)
     except Exception:
         pass
-    return {"vieneu": False, "f5_tts": False, "soundfile": False, "torch": False, "mps": False}
+    return {
+        "vieneu": False,
+        "f5_tts": False,
+        "soundfile": False,
+        "espeakng_loader": False,
+        "torch": False,
+        "mps": False,
+    }
 
 
 def check_3b_environment() -> dict:
@@ -96,7 +104,9 @@ def check_3b_environment() -> dict:
 
     has_afconvert = bool(shutil.which("afconvert"))
     has_ffmpeg = bool(shutil.which("ffmpeg"))
-    has_espeak = bool(shutil.which("espeak-ng") or shutil.which("espeak"))
+    has_espeak = bool(
+        shutil.which("espeak-ng") or shutil.which("espeak") or pkgs.get("espeakng_loader")
+    )
     has_f5_cli = bool(
         shutil.which("f5-tts_infer-cli")
         or os.path.isfile(os.path.join(VENV_VOICE_DIR, "bin", "f5-tts_infer-cli"))
@@ -573,8 +583,38 @@ def _emit_event(obj: dict):
     sys.stdout.flush()
 
 
+def _bootstrap_bundled_espeak():
+    """Tự động nạp thư viện espeak-ng đi kèm gói espeakng-loader (chạy mượt trên macOS không cần Homebrew)."""
+    try:
+        import espeakng_loader
+
+        lib_p = espeakng_loader.get_library_path() if hasattr(espeakng_loader, "get_library_path") else ""
+        data_p = espeakng_loader.get_data_path() if hasattr(espeakng_loader, "get_data_path") else ""
+        if lib_p and os.path.isfile(lib_p):
+            os.environ.setdefault("PHONEMIZER_ESPEAK_LIBRARY", lib_p)
+        if data_p and os.path.isdir(data_p):
+            os.environ.setdefault("ESPEAK_DATA_PATH", data_p)
+        if hasattr(espeakng_loader, "make_library_available"):
+            try:
+                espeakng_loader.make_library_available()
+            except Exception:
+                pass
+        try:
+            from phonemizer.backend.espeak.wrapper import EspeakWrapper
+
+            if lib_p and hasattr(EspeakWrapper, "set_library"):
+                EspeakWrapper.set_library(lib_p)
+            if data_p and hasattr(EspeakWrapper, "set_data_path"):
+                EspeakWrapper.set_data_path(data_p)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
 class _VieNeuSynthesizer:
     def __init__(self, ref_wav_path: str, ref_text: str):
+        _bootstrap_bundled_espeak()
         import soundfile as sf
         from vieneu import Vieneu
 
