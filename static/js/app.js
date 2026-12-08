@@ -28,7 +28,8 @@ import {
   hydrateExerciseState,
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
-} from "./interactive_blocks.js?v=20261129-v24";
+} from "./interactive_blocks.js?v=20261208-v46";
+import { mountInlineTheoryEditor } from "./theory_editor.js?v=20261208-v46";
 import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v29";
 import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v24";
 import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
@@ -96,6 +97,9 @@ const state = {
   activeTopic: null,
   activeTab: "theory", // 'theory' | 'knowledge' | 'review' | 'mock_exam' | 'teacher' | 'profile'
   theoryMode: "lessons", // 'lessons' | 'interactive' | 'youtube'
+  theoryEditing: false,
+  theoryEditSectionIdx: null,
+  theoryEditDirty: false,
   interactiveStudioOpen: false,
   interactiveEditUid: "",
   interactivePlayUid: "",
@@ -391,6 +395,9 @@ async function switchTopicSmoothly(targetId, preferredLessonId = "", skipUrlSync
     return;
   }
 
+  state.theoryEditing = false;
+  state.theoryEditSectionIdx = null;
+  state.theoryEditDirty = false;
   state.mobileMenuOpen = false;
   const topicMeta = state.topicsList.find((t) => t.id === targetId);
   const cached = state.topicCache[targetId] || clientCache.getTopic(targetId, topicMeta?.updated_at);
@@ -1445,6 +1452,14 @@ function renderMainShell() {
   document.querySelectorAll("[data-select-topic]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (isBlockedByGradedExam("topic:" + (btn.dataset.selectTopic || ""))) return;
+      if (
+        state.activeTab === "theory" &&
+        state.theoryEditing &&
+        state.theoryEditDirty &&
+        !window.confirm("Bạn có thay đổi Lý thuyết chưa lưu. Chuyển chủ đề sẽ bỏ qua các chỉnh sửa chưa lưu?")
+      ) {
+        return;
+      }
       stopMockExamTimers();
       stopControlledReviewTimer();
       stopExamRoomsTimers();
@@ -1469,6 +1484,14 @@ function renderMainShell() {
   document.querySelectorAll("[data-drawer-lesson]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (isBlockedByGradedExam("theory_lesson")) return;
+      if (
+        state.activeTab === "theory" &&
+        state.theoryEditing &&
+        state.theoryEditDirty &&
+        !window.confirm("Bạn có thay đổi Lý thuyết chưa lưu. Chuyển bài sẽ bỏ qua các chỉnh sửa chưa lưu?")
+      ) {
+        return;
+      }
       stopMockExamTimers();
       stopControlledReviewTimer();
       stopExamRoomsTimers();
@@ -1477,6 +1500,9 @@ function renderMainShell() {
       state.mobileMenuOpen = false;
       state.activeTab = "theory";
       state.theoryMode = "lessons";
+      state.theoryEditing = false;
+      state.theoryEditSectionIdx = null;
+      state.theoryEditDirty = false;
       state.interactiveStudioOpen = false;
       state.activeLessonId = btn.dataset.drawerLesson;
       syncCurrentUrl(false);
@@ -1488,6 +1514,15 @@ function renderMainShell() {
     btn.addEventListener("click", () => {
       const nextTab = btn.dataset.tab || btn.dataset.drawerTab;
       if (nextTab !== "review" && isBlockedByGradedExam(nextTab)) return;
+      if (
+        state.activeTab === "theory" &&
+        nextTab !== "theory" &&
+        state.theoryEditing &&
+        state.theoryEditDirty &&
+        !window.confirm("Bạn có thay đổi Lý thuyết chưa lưu. Chuyển mục sẽ bỏ qua các chỉnh sửa chưa lưu?")
+      ) {
+        return;
+      }
       if (state.activeTab === "mock_exam" && nextTab !== "mock_exam") {
         stopMockExamTimers();
       }
@@ -1502,6 +1537,9 @@ function renderMainShell() {
         cleanupTheoryObserver();
         stopInteractiveLectureAudio();
         stopInteractiveStudioTimers();
+        state.theoryEditing = false;
+        state.theoryEditSectionIdx = null;
+        state.theoryEditDirty = false;
       }
       state.mobileMenuOpen = false;
       state.activeTab = nextTab;
@@ -1707,6 +1745,7 @@ function renderTheoryTab(container) {
   state.activeLessonId = activeLesson.id;
   const ytCount = (topic.youtube_videos || []).length;
   const canManageYt = state.user?.role === "admin" && !state.teacherPreviewAsStudent;
+  const canEditTheory = state.user?.role === "admin" && !state.teacherPreviewAsStudent;
   const isTeacherPreview = state.user?.role === "teacher";
 
   const doneCount = lessons.filter((l) => {
@@ -1743,27 +1782,44 @@ function renderTheoryTab(container) {
     <div id="theory-body"></div>
   `;
 
+  const confirmLeaveTheoryEdit = () => {
+    if (!state.theoryEditing || !state.theoryEditDirty) return true;
+    return window.confirm("Bạn có thay đổi Lý thuyết chưa lưu. Chuyển chế độ sẽ bỏ qua chỉnh sửa chưa lưu?");
+  };
+
   container.querySelector("#mode-lessons")?.addEventListener("click", () => {
+    if (!confirmLeaveTheoryEdit()) return;
     stopInteractiveLectureAudio();
     stopInteractiveStudioTimers();
     state.theoryMode = "lessons";
+    state.theoryEditing = false;
+    state.theoryEditSectionIdx = null;
+    state.theoryEditDirty = false;
     state.interactiveStudioOpen = false;
     syncCurrentUrl(false);
     renderTheoryTab(container);
   });
   container.querySelector("#mode-interactive")?.addEventListener("click", () => {
+    if (!confirmLeaveTheoryEdit()) return;
     stopInteractiveLectureAudio();
     stopInteractiveStudioTimers();
     state.theoryMode = "interactive";
+    state.theoryEditing = false;
+    state.theoryEditSectionIdx = null;
+    state.theoryEditDirty = false;
     state.interactiveStudioOpen = false;
     state.interactivePlayUid = "";
     syncCurrentUrl(false);
     renderTheoryTab(container);
   });
   container.querySelector("#mode-youtube")?.addEventListener("click", () => {
+    if (!confirmLeaveTheoryEdit()) return;
     stopInteractiveLectureAudio();
     stopInteractiveStudioTimers();
     state.theoryMode = "youtube";
+    state.theoryEditing = false;
+    state.theoryEditSectionIdx = null;
+    state.theoryEditDirty = false;
     state.interactiveStudioOpen = false;
     syncCurrentUrl(false);
     renderTheoryTab(container);
@@ -1822,6 +1878,79 @@ function renderTheoryTab(container) {
     return;
   }
 
+  if (state.theoryEditing && canEditTheory) {
+    bodyEl.innerHTML = `
+      <div class="sticky-sentinel" data-sticky-sub-sentinel aria-hidden="true"></div>
+      <div class="lesson-tabs-bar sticky-subnav">
+        <div class="sticky-lessons-list">
+          ${lessons
+            .map((l) => {
+              const lSecs = l.sections || [];
+              const lSet = state.theorySectionsByLesson[l.id] || new Set();
+              const lDone = lSecs.length > 0 ? lSecs.every((_, i) => lSet.has(`sec-${i}`)) : state.completedLessonIds.has(l.id);
+              return `
+                <button class="lesson-pill-tab ${l.id === activeLesson.id ? "active" : ""}" data-lesson-id="${l.id}" title="${escapeHtml(l.number)}: ${escapeHtml(l.title)}">
+                  <span class="lesson-pill-short">${escapeHtml(l.number)}${lDone ? " ✓" : ""}</span>
+                  <span class="lesson-pill-full">${escapeHtml(l.number)}: ${escapeHtml(l.title)}${lDone ? " ✓" : ""}</span>
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+        ${renderQuickTabsMiniHtml("theory")}
+      </div>
+      <div id="theory-inline-editor-mount"></div>
+    `;
+
+    bodyEl.querySelectorAll("[data-lesson-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextLid = btn.dataset.lessonId;
+        if (nextLid === state.activeLessonId) return;
+        if (
+          state.theoryEditDirty &&
+          !window.confirm("Bạn có thay đổi chưa lưu ở bài hiện tại. Chuyển sang bài khác và bỏ thay đổi chưa lưu?")
+        ) {
+          return;
+        }
+        state.activeLessonId = nextLid;
+        state.theoryEditSectionIdx = null;
+        state.theoryEditDirty = false;
+        syncCurrentUrl(false);
+        renderTheoryTab(container);
+      });
+    });
+
+    mountInlineTheoryEditor(bodyEl.querySelector("#theory-inline-editor-mount"), {
+      topic,
+      lessonId: activeLesson.id,
+      initialSectionIdx: state.theoryEditSectionIdx,
+      showToast,
+      onDirtyChange: (d) => {
+        state.theoryEditDirty = Boolean(d);
+      },
+      onSaved: (updatedTopic, updatedAt) => {
+        state.activeTopic = updatedTopic;
+        if (updatedTopic?.id) {
+          state.topicCache[updatedTopic.id] = updatedTopic;
+          const metaItem = (state.topicsList || []).find((t) => t.id === updatedTopic.id);
+          if (metaItem && updatedAt) metaItem.updated_at = updatedAt;
+        }
+        state.theoryEditing = false;
+        state.theoryEditSectionIdx = null;
+        state.theoryEditDirty = false;
+        renderTheoryTab(container);
+      },
+      onCancel: () => {
+        state.theoryEditing = false;
+        state.theoryEditSectionIdx = null;
+        state.theoryEditDirty = false;
+        renderTheoryTab(container);
+      },
+    });
+    setupStickyNavigation();
+    return;
+  }
+
   const lessonSections = activeLesson.sections || [];
   const totalSections = lessonSections.length;
   if (!state.theorySectionsByLesson[activeLesson.id]) {
@@ -1855,13 +1984,19 @@ function renderTheoryTab(container) {
         <section class="theory-section ${isYccd ? "yccd-box" : ""} ${!isTeacherPreview && isSecChecked ? "is-sec-done" : ""}" data-section-key="${secKey}" data-section-heading="${escapeHtml(secHeading)}">
           <div class="theory-sec-head">
             <h3>${formatBioHtml(sec.heading)}</h3>
-            ${!isTeacherPreview
-        ? `<button type="button" class="theory-chk-btn ${isSecChecked ? "is-checked" : ""}" data-toggle-theory-sec="${secKey}" data-sec-heading="${escapeHtml(secHeading)}" aria-pressed="${isSecChecked}" title="${isSecChecked ? "Nhấn để bỏ đánh dấu đã học đề mục này" : "Nhấn để đánh dấu đã hoàn thành đề mục này"}">
-                   <span class="theory-chk-box">${isSecChecked ? "✓" : ""}</span>
-                   <span>${isSecChecked ? "Đã học" : "Đánh dấu đã học"}</span>
-                 </button>`
-        : ""
-      }
+            <div class="theory-sec-head-actions">
+              ${canEditTheory
+          ? `<button type="button" class="q-edit-btn" data-edit-theory-sec="${sIdx}" title="Chỉnh sửa nhanh đề mục này">✏️ Sửa mục</button>`
+          : ""
+        }
+              ${!isTeacherPreview
+          ? `<button type="button" class="theory-chk-btn ${isSecChecked ? "is-checked" : ""}" data-toggle-theory-sec="${secKey}" data-sec-heading="${escapeHtml(secHeading)}" aria-pressed="${isSecChecked}" title="${isSecChecked ? "Nhấn để bỏ đánh dấu đã học đề mục này" : "Nhấn để đánh dấu đã hoàn thành đề mục này"}">
+                     <span class="theory-chk-box">${isSecChecked ? "✓" : ""}</span>
+                     <span>${isSecChecked ? "Đã học" : "Đánh dấu đã học"}</span>
+                   </button>`
+          : ""
+        }
+            </div>
           </div>
           ${secBlocksHtml}
         </section>
@@ -1901,12 +2036,20 @@ function renderTheoryTab(container) {
           </div>
           <h2 class="lesson-article-title">${formatBioHtml(activeLesson.title)}</h2>
         </div>
-        ${!isTeacherPreview
+        <div class="lesson-head-actions">
+          ${canEditTheory
+      ? `<button type="button" class="btn btn-sm btn-secondary te-enter-btn" id="btn-edit-theory-lesson" title="Chỉnh sửa trực tiếp nội dung, ký tự Sinh học, bảng và hình ảnh của bài này">
+                 ✏️ Sửa lý thuyết
+               </button>`
+      : ""
+    }
+          ${!isTeacherPreview
       ? `<button class="btn btn-sm lesson-mark-all-btn ${isDone ? "is-done" : "btn-primary"}" id="btn-mark-lesson">
                  ${isDone ? "✓ Đã hoàn thành cả bài (Nhấn để bỏ)" : "☑ Đánh dấu hoàn thành cả bài"}
                </button>`
       : ""
     }
+        </div>
       </div>
 
       ${!isTeacherPreview
@@ -2040,6 +2183,25 @@ function renderTheoryTab(container) {
       }
     });
   });
+
+  if (canEditTheory) {
+    bodyEl.querySelector("#btn-edit-theory-lesson")?.addEventListener("click", () => {
+      state.theoryEditing = true;
+      state.theoryEditSectionIdx = null;
+      state.theoryEditDirty = false;
+      renderTheoryTab(container);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    bodyEl.querySelectorAll("[data-edit-theory-sec]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.theoryEditing = true;
+        state.theoryEditSectionIdx = Number(btn.dataset.editTheorySec);
+        state.theoryEditDirty = false;
+        renderTheoryTab(container);
+      });
+    });
+  }
 
   if (activeLesson.interactive_diagram) {
     mountInteractiveDiagram(bodyEl.querySelector("#lesson-interactive-sim"), activeLesson.interactive_diagram);

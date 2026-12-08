@@ -887,35 +887,128 @@ function renderInteractiveTable(block, fallbackTitle = "") {
 }
 
 // ================== PLAIN TABLE RENDERER (không có interactive metadata) ==================
-function renderPlainTable(rows, editableEmptyCells = false) {
+export function buildTableMergeLookup(rows, merges) {
+  const rowCount = Array.isArray(rows) ? rows.length : 0;
+  const colCount = rowCount ? Math.max(1, ...rows.map((r) => (Array.isArray(r) ? r.length : 0))) : 0;
+  const masterMap = new Map();
+  const coveredSet = new Set();
+  const cleanMerges = [];
+  if (Array.isArray(merges)) {
+    for (const m of merges) {
+      if (!m || typeof m !== "object") continue;
+      const r = Number(m.r);
+      const c = Number(m.c);
+      const rs = Math.max(1, Math.min(Number(m.rs) || 1, rowCount - r));
+      const cs = Math.max(1, Math.min(Number(m.cs) || 1, colCount - c));
+      if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || c < 0 || r >= rowCount || c >= colCount) continue;
+      if (rs === 1 && cs === 1) continue;
+      let overlaps = false;
+      for (let rr = r; rr < r + rs && !overlaps; rr++) {
+        for (let cc = c; cc < c + cs; cc++) {
+          if (coveredSet.has(`${rr}:${cc}`) || masterMap.has(`${rr}:${cc}`)) {
+            overlaps = true;
+            break;
+          }
+        }
+      }
+      if (overlaps) continue;
+      const item = { r, c, rs, cs };
+      cleanMerges.push(item);
+      masterMap.set(`${r}:${c}`, item);
+      for (let rr = r; rr < r + rs; rr++) {
+        for (let cc = c; cc < c + cs; cc++) {
+          if (rr !== r || cc !== c) coveredSet.add(`${rr}:${cc}`);
+        }
+      }
+    }
+  }
+  return { rowCount, colCount, masterMap, coveredSet, cleanMerges };
+}
+
+function renderPlainTable(rows, editableEmptyCells = false, merges = null) {
   if (!rows || !rows.length) return "";
-  const [header, ...body] = rows;
+  const { colCount, masterMap, coveredSet, cleanMerges } = buildTableMergeLookup(rows, merges);
+  if (!cleanMerges.length) {
+    const [header, ...body] = rows;
+    return `
+      <div class="data-table-wrap" style="margin:12px 0;">
+        <table class="data-table">
+          <thead>
+            <tr>${header.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}</tr>
+          </thead>
+          <tbody>
+            ${body
+              .map(
+                (r) => `
+                <tr>
+                  ${r
+                    .map((c, ci) => {
+                      const trimmed = (c || "").trim();
+                      if (editableEmptyCells && (!trimmed || /^[\.\…\_\-]+$/.test(trimmed))) {
+                        return `<td><input type="text" class="form-control form-control-sm" style="min-width:110px;" placeholder="Nhập nội dung..." /></td>`;
+                      }
+                      return ci === 0
+                        ? `<td><strong>${formatBioHtml(c)}</strong></td>`
+                        : `<td style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+                    })
+                    .join("")}
+                </tr>
+              `
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  const hasHeaderRowSpan = cleanMerges.some((m) => m.r === 0 && m.rs > 1);
+  const renderRowCells = (r, rIdx, forceTh = false) => {
+    const cells = [];
+    for (let cIdx = 0; cIdx < colCount; cIdx++) {
+      const key = `${rIdx}:${cIdx}`;
+      if (coveredSet.has(key)) continue;
+      const m = masterMap.get(key);
+      const attrs = [];
+      if (m && m.rs > 1) attrs.push(`rowspan="${m.rs}"`);
+      if (m && m.cs > 1) attrs.push(`colspan="${m.cs}"`);
+      const isTh = forceTh || rIdx === 0;
+      const val = Array.isArray(r) && cIdx < r.length ? r[cIdx] : "";
+      const trimmed = String(val || "").trim();
+      if (isTh) {
+        const clsAttr = hasHeaderRowSpan ? ` class="q-tbl-hdr-cell"` : "";
+        cells.push(`<th${clsAttr}${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</th>`);
+      } else if (editableEmptyCells && (!trimmed || /^[\.\…\_\-]+$/.test(trimmed))) {
+        cells.push(`<td${attrs.length ? " " + attrs.join(" ") : ""}><input type="text" class="form-control form-control-sm" style="min-width:110px;" placeholder="Nhập nội dung..." /></td>`);
+      } else if (cIdx === 0) {
+        cells.push(`<td${attrs.length ? " " + attrs.join(" ") : ""}><strong>${formatBioHtml(val)}</strong></td>`);
+      } else {
+        cells.push(`<td style="white-space:pre-line;"${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</td>`);
+      }
+    }
+    return cells.join("");
+  };
+
+  if (hasHeaderRowSpan) {
+    return `
+      <div class="data-table-wrap" style="margin:12px 0;">
+        <table class="data-table has-merged-cells">
+          <tbody>
+            ${rows.map((r, rIdx) => `<tr class="${rIdx === 0 ? "q-tbl-hdr-row" : ""}">${renderRowCells(r, rIdx, rIdx === 0)}</tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
   return `
     <div class="data-table-wrap" style="margin:12px 0;">
-      <table class="data-table">
+      <table class="data-table has-merged-cells">
         <thead>
-          <tr>${header.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}</tr>
+          <tr>${renderRowCells(rows[0], 0, true)}</tr>
         </thead>
         <tbody>
-          ${body
-            .map(
-              (r) => `
-              <tr>
-                ${r
-                  .map((c, ci) => {
-                    const trimmed = (c || "").trim();
-                    if (editableEmptyCells && (!trimmed || /^[\.\…\_\-]+$/.test(trimmed))) {
-                      return `<td><input type="text" class="form-control form-control-sm" style="min-width:110px;" placeholder="Nhập nội dung..." /></td>`;
-                    }
-                    return ci === 0
-                      ? `<td><strong>${formatBioHtml(c)}</strong></td>`
-                      : `<td style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
-                  })
-                  .join("")}
-              </tr>
-            `
-            )
-            .join("")}
+          ${rows.slice(1).map((r, i) => `<tr>${renderRowCells(r, i + 1, false)}</tr>`).join("")}
         </tbody>
       </table>
     </div>
@@ -998,12 +1091,27 @@ export function renderDocumentBlocksInteractive(blocks, editableEmptyCells = fal
 
       let html = "";
       if (b.type === "image") {
-        html = `
-          <figure class="lesson-hero-figure">
-            <img src="${withBase(b.src)}" alt="${escapeHtml(b.caption || "Hình minh họa Sinh học 12")}" loading="lazy" />
-            ${b.caption ? `<figcaption>${formatBioHtml(b.caption)}</figcaption>` : ""}
-          </figure>
-        `;
+        const hasCustomW = b.width !== undefined && b.width !== null && Number(b.width) > 0;
+        const hasCustomAlign = b.align === "left" || b.align === "center" || b.align === "right";
+        if (!hasCustomW && !hasCustomAlign) {
+          html = `
+            <figure class="lesson-hero-figure">
+              <img src="${withBase(b.src)}" alt="${escapeHtml(b.caption || "Hình minh họa Sinh học 12")}" loading="lazy" />
+              ${b.caption ? `<figcaption>${formatBioHtml(b.caption)}</figcaption>` : ""}
+            </figure>
+          `;
+        } else {
+          const align = hasCustomAlign ? b.align : "center";
+          const w = hasCustomW ? Math.max(140, Math.min(900, Number(b.width))) : null;
+          html = `
+            <div class="theory-img-row is-align-${align}">
+              <figure class="lesson-hero-figure theory-img-fig"${w ? ` style="width:${w}px;max-width:100%;"` : ""}>
+                <img src="${withBase(b.src)}" alt="${escapeHtml(b.caption || "Hình minh họa Sinh học 12")}" loading="lazy"${w ? ` style="width:100%;height:auto;max-height:none;"` : ""} />
+                ${b.caption ? `<figcaption>${formatBioHtml(b.caption)}</figcaption>` : ""}
+              </figure>
+            </div>
+          `;
+        }
       } else if (b.type === "table") {
         const extraImgs = (b.images || [])
           .map(
@@ -1015,7 +1123,7 @@ export function renderDocumentBlocksInteractive(blocks, editableEmptyCells = fal
           )
           .join("");
         html =
-          (b.interactive ? renderInteractiveTable(b, rollingHeading) : renderPlainTable(b.rows, editableEmptyCells)) +
+          (b.interactive ? renderInteractiveTable(b, rollingHeading) : renderPlainTable(b.rows, editableEmptyCells, b.merges)) +
           extraImgs;
       } else {
         const textHtml = formatBioHtml(b.text || "");

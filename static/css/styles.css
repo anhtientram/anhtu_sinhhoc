@@ -12176,3 +12176,293 @@ body.sh12-protected img {
   gap: 7px;
   flex-wrap: wrap;
 }
+
+/* ============================================================================
+   TRÌNH SỬA LÝ THUYẾT TRỰC TIẾP TẠI GIAO DIỆN LÝ THUYẾT (v46)
+   ============================================================================ */
+.lesson-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.theory-sec-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.te-enter-btn {
+  border-color: var(--primary-border);
+  background: var(--primary-soft, #f0fdfa);
+  color: var(--primary, #0f766e);
+  font-weight: 700;
+}
+
+.te-enter-btn:hover {
+  background: var(--primary, #0f766e);
+  border-color: var(--primary, #0f766e);
+  color: #ffffff;
+}
+
+.theory-img-row {
+  width: 100%;
+  display: flex;
+  margin: 14px 0;
+}
+
+.theory-img-row.is-align-left {
+  justify-content: flex-start;
+}
+
+.theory-img-row.is-align-center {
+  justify-content: center;
+}
+
+.theory-img-row.is-align-right {
+  justify-content: flex-end;
+}
+
+.theory-img-fig {
+  margin: 0;
+}
+
+.te-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.te-topbar {
+  padding: 14px 18px;
+  border: 1.5px solid var(--primary-border);
+  background: linear-gradient(135deg, #f0fdfa 0%, #ffffff 70%);
+}
+
+.te-topbar-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.te-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.te-geno-toolbar {
+  top: 64px;
+  z-index: 40;
+  margin-bottom: 0;
+}
+
+.te-editor-article {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.te-lesson-meta {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.te-lesson-title-inp {
+  font-size: 1.12rem;
+  font-weight: 800;
+  color: var(--brand-navy);
+}
+
+.te-sections-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.te-sec-card {
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  padding: 16px 18px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.te-sec-card.is-active-sec {
+  border-color: var(--primary-border);
+  box-shadow: 0 4px 16px rgba(15, 118, 110, 0.07);
+}
+
+.te-sec-card.is-yccd {
+  background: var(--brand-soft-mint, #e5f5f0);
+  border-left: 4px solid var(--brand-teal, #107c78);
+}
+
+.te-sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.te-sec-title-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.te-sec-accent {
+  width: 4px;
+  height: 22px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #0f766e, #10b981);
+  flex-shrink: 0;
+}
+
+.te-sec-card.is-yccd .te-sec-accent {
+  display: none;
+}
+
+.te-sec-heading-input {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #0f5c55;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.te-sec-card.is-yccd .te-sec-heading-input {
+  color: var(--brand-navy);
+  font-weight: 800;
+}
+
+.te-sec-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.te-sec-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.te-block-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle, #f8fafc);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.te-block-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.te-style-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.te-ta {
+  width: 100%;
+  resize: vertical;
+  min-height: 44px;
+  line-height: 1.6;
+  font-size: 0.94rem;
+  color: var(--text-secondary);
+  background: #ffffff;
+}
+
+.te-ta.is-bold {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.te-ta.is-bullet {
+  padding-left: 16px;
+}
+
+.te-live-preview {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px dashed #cbd5e1;
+}
+
+.te-locked-block {
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px dashed #34d399;
+  background: #ecfdf5;
+}
+
+.te-add-block-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.te-add-lbl {
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.te-tbl-creator {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f0fdfa;
+  border: 1px solid var(--primary-border);
+}
+
+.te-footer-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 680px) {
+  .lesson-head-actions {
+    width: 100%;
+  }
+  .te-sec-card {
+    padding: 12px;
+  }
+  .te-geno-toolbar {
+    position: static;
+  }
+}
