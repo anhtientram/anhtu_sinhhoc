@@ -17,18 +17,24 @@ import {
   playProctorAlertBeep,
   renderAttemptsMatrixView,
   renderLiveMonitorView,
-} from "./exam_room_monitor.js?v=20261204-v3";
+} from "./exam_room_monitor.js?v=20261208-v45";
 import {
   bindHistoryAndAnalyticsEvents,
+  bindSessionInspectModalEvents,
   renderAnalyticsDashboardView,
   renderHistorySearchView,
   renderSessionInspectModal,
-} from "./exam_room_analytics.js?v=20261204-v3";
+} from "./exam_room_analytics.js?v=20261208-v45";
 
 let _livePollTimer = null;
+let _inspectEscCleanup = null;
 
 export function stopExamRoomsTimers() {
   closeRoomActionMenu();
+  if (_inspectEscCleanup) {
+    _inspectEscCleanup();
+    _inspectEscCleanup = null;
+  }
   if (_livePollTimer) {
     clearInterval(_livePollTimer);
     _livePollTimer = null;
@@ -101,14 +107,32 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
     return typeof document !== "undefined" && document.body.contains(container);
   }
 
+  function ensurePanelShell() {
+    let mainHost = container.querySelector(":scope > #er-panel-main-host");
+    let modalHost = container.querySelector(":scope > #er-inspect-modal-host");
+    if (!mainHost || !modalHost) {
+      container.innerHTML = `<div id="er-panel-main-host"></div><div id="er-inspect-modal-host"></div>`;
+      mainHost = container.querySelector(":scope > #er-panel-main-host");
+      modalHost = container.querySelector(":scope > #er-inspect-modal-host");
+    }
+    return { mainHost, modalHost };
+  }
+
   function syncLivePollTimer() {
-    stopExamRoomsTimers();
+    if (_livePollTimer) {
+      clearInterval(_livePollTimer);
+      _livePollTimer = null;
+    }
     if (st.activeView === "live" && st.liveAutoRefresh && st.selectedExamId) {
       _livePollTimer = setInterval(() => {
         if (!isMounted()) {
           stopExamRoomsTimers();
           return;
         }
+        if (typeof document !== "undefined" && document.hidden) return;
+        if (st.inspectModal) return;
+        const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+        if (activeEl && activeEl.tagName === "SELECT" && container.contains(activeEl)) return;
         if (st.activeView === "live" && st.selectedExamId && !st.liveLoading) {
           loadLive(true, true);
         }
@@ -253,17 +277,87 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
     }
   }
 
-  async function openInspectSession(sessionUid) {
+  let inspectReqSeq = 0;
+
+  function closeInspectModal() {
+    inspectReqSeq += 1;
+    st.inspectModal = null;
+    renderInspectModal();
+    if (st.activeView === "live" && st.liveAutoRefresh && st.selectedExamId && !st.liveLoading) {
+      loadLive(true, true);
+    }
+  }
+
+  function buildInspectModalCtx() {
+    return {
+      activeView: st.activeView,
+      inspectModal: st.inspectModal,
+      showToast,
+      onReloadLive: (force, silent = false) => loadLive(force, silent),
+      onReloadAttempts: (force) => loadAttempts(force),
+      onReloadHistory: (force) => loadHistory(force),
+      onInspectSession: openInspectSession,
+      renderInspectModal,
+      closeInspectModal,
+    };
+  }
+
+  function renderInspectModal() {
+    if (!isMounted()) return;
+    if (_inspectEscCleanup) {
+      _inspectEscCleanup();
+      _inspectEscCleanup = null;
+    }
+    const { modalHost } = ensurePanelShell();
+    modalHost.innerHTML = renderSessionInspectModal(st.inspectModal);
+    if (st.inspectModal) {
+      const onKey = (e) => {
+        if (e.key === "Escape" && st.inspectModal) {
+          closeInspectModal();
+        }
+      };
+      document.addEventListener("keydown", onKey);
+      _inspectEscCleanup = () => document.removeEventListener("keydown", onKey);
+      bindSessionInspectModalEvents(modalHost, buildInspectModalCtx());
+    }
+  }
+
+  async function openInspectSession(sessionUid, opts = {}) {
     if (!sessionUid) return;
-    st.inspectModal = { loading: true, error: "", data: null, tab: "paper" };
-    render();
+    const reqId = ++inspectReqSeq;
+    const nextTab = opts.keepTab && st.inspectModal?.tab ? st.inspectModal.tab : "paper";
+    st.inspectModal = {
+      reqId,
+      loading: true,
+      error: "",
+      data: opts.keepTab ? st.inspectModal?.data || null : null,
+      tab: nextTab,
+      noAnim: Boolean(opts.noAnim),
+    };
+    renderInspectModal();
     try {
       const data = await api.staffInspectGradedSession(sessionUid);
-      st.inspectModal = { loading: false, error: "", data, tab: "paper" };
+      if (!isMounted() || !st.inspectModal || st.inspectModal.reqId !== reqId) return;
+      st.inspectModal = {
+        reqId,
+        loading: false,
+        error: "",
+        data,
+        tab: st.inspectModal.tab || nextTab,
+        noAnim: true,
+      };
     } catch (err) {
-      st.inspectModal = { loading: false, error: err.message || "Không thể tải chi tiết bài làm.", data: null, tab: "paper" };
+      if (!isMounted() || !st.inspectModal || st.inspectModal.reqId !== reqId) return;
+      st.inspectModal = {
+        reqId,
+        loading: false,
+        error: err.message || "Không thể tải chi tiết bài làm.",
+        data: null,
+        tab: st.inspectModal.tab || nextTab,
+        noAnim: true,
+      };
     }
-    if (isMounted()) render();
+    if (isMounted()) renderInspectModal();
   }
 
   async function openMockPreview(mockExamId) {
@@ -280,6 +374,11 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
 
   function switchView(view, examId = null) {
     closeRoomActionMenu();
+    if (st.inspectModal) {
+      inspectReqSeq += 1;
+      st.inspectModal = null;
+      renderInspectModal();
+    }
     if (examId) {
       st.selectedExamId = examId;
       st.liveData = null;
@@ -315,10 +414,11 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
   function render() {
     closeRoomActionMenu();
     if (!isMounted()) return;
+    const { mainHost } = ensurePanelShell();
     const allClassNames = getMergedClasses();
 
     if (st.loading && !st.poolData) {
-      container.innerHTML = `<div class="card" style="text-align:center;padding:38px;"><div class="spinner" style="margin:0 auto 12px;"></div>Đang tải Trung tâm Kiểm tra Trực tuyến...</div>`;
+      mainHost.innerHTML = `<div class="card" style="text-align:center;padding:38px;"><div class="spinner" style="margin:0 auto 12px;"></div>Đang tải Trung tâm Kiểm tra Trực tuyến...</div>`;
       return;
     }
 
@@ -387,7 +487,14 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
       subviewHtml = `<div class="card" style="border-color:#fecaca;color:#b91c1c;"><strong>Lỗi hiển thị giao diện:</strong> ${String(renderErr?.message || renderErr)}</div>`;
     }
 
-    container.innerHTML = `
+    const prevLiveTblWrap = st.activeView === "live" ? mainHost.querySelector("#er-live-table-wrap") : null;
+    const prevLiveAlerts = st.activeView === "live" ? mainHost.querySelector("#er-live-alerts-scroll") : null;
+    const savedLiveTableScroll = prevLiveTblWrap
+      ? { left: prevLiveTblWrap.scrollLeft, top: prevLiveTblWrap.scrollTop }
+      : null;
+    const savedLiveAlertsTop = prevLiveAlerts ? prevLiveAlerts.scrollTop : null;
+
+    mainHost.innerHTML = `
       <div class="er-panel-root">
         ${
           st.baseError
@@ -418,15 +525,28 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
         <div class="er-subview-body">
           ${subviewHtml}
         </div>
-        ${renderSessionInspectModal(st.inspectModal)}
       </div>
     `;
 
+    if (st.activeView === "live") {
+      if (savedLiveTableScroll) {
+        const nextTblWrap = mainHost.querySelector("#er-live-table-wrap");
+        if (nextTblWrap) {
+          nextTblWrap.scrollLeft = savedLiveTableScroll.left;
+          nextTblWrap.scrollTop = savedLiveTableScroll.top;
+        }
+      }
+      if (savedLiveAlertsTop !== null) {
+        const nextAlerts = mainHost.querySelector("#er-live-alerts-scroll");
+        if (nextAlerts) nextAlerts.scrollTop = savedLiveAlertsTop;
+      }
+    }
+
     // Bind subnav & pagination
-    container.querySelectorAll("[data-er-tab]").forEach((btn) => {
+    mainHost.querySelectorAll("[data-er-tab]").forEach((btn) => {
       btn.addEventListener("click", () => switchView(btn.dataset.erTab));
     });
-    bindAntdPaginationEvents(container, pgStore, (_k, prevY) => {
+    bindAntdPaginationEvents(mainHost, pgStore, (_k, prevY) => {
       render();
       if (typeof window !== "undefined") requestAnimationFrame(() => window.scrollTo(0, prevY));
     });
@@ -443,18 +563,16 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
       anaFilters: st.anaFilters,
       inspectModal: st.inspectModal,
       render,
+      renderInspectModal,
       showToast,
       onReloadRooms: (force) => loadBaseData(force),
-      onReloadLive: (force) => loadLive(force),
+      onReloadLive: (force, silent = false) => loadLive(force, silent),
       onReloadAttempts: (force) => loadAttempts(force),
       onReloadHistory: (force) => loadHistory(force),
       onReloadAnalytics: (force) => loadAnalytics(force),
       onSwitchTab: (view, eid) => switchView(view, eid),
       onInspectSession: openInspectSession,
-      closeInspectModal: () => {
-        st.inspectModal = null;
-        render();
-      },
+      closeInspectModal,
       onOpenMockPreview: openMockPreview,
       closeMockPreview: () => {
         st.mockPreviewModal = null;
@@ -573,10 +691,10 @@ export function mountExamRoomsPanel(container, { activeTopicId, classes = [], sh
       },
     };
 
-    if (st.activeView === "rooms") bindRoomBuilderEvents(container, commonCtx);
-    else if (st.activeView === "live") bindLiveMonitorEvents(container, commonCtx);
-    else if (st.activeView === "attempts") bindAttemptsMatrixEvents(container, commonCtx);
-    bindHistoryAndAnalyticsEvents(container, commonCtx);
+    if (st.activeView === "rooms") bindRoomBuilderEvents(mainHost, commonCtx);
+    else if (st.activeView === "live") bindLiveMonitorEvents(mainHost, commonCtx);
+    else if (st.activeView === "attempts") bindAttemptsMatrixEvents(mainHost, commonCtx);
+    bindHistoryAndAnalyticsEvents(mainHost, commonCtx);
   }
 
   loadBaseData(true);

@@ -7,7 +7,7 @@
 import { api, formatDateTimeVN, formatDuration } from "./api.js";
 import { escapeHtml } from "./format.js";
 import { renderAntdPagination } from "./table_pagination.js?v=20261129-v24";
-import { SCORING_POLICY_LABELS } from "./exam_room_builder.js?v=20261204-v3";
+import { SCORING_POLICY_LABELS } from "./exam_room_builder.js?v=20261206-v43";
 
 function fmtClockShort(sec) {
   if (sec === null || sec === undefined) return "—";
@@ -182,7 +182,7 @@ export function renderLiveMonitorView({
                 <p style="margin:0;font-size:0.79rem;color:var(--text-muted);">Học sinh có cảnh báo hoặc mất kết nối luôn được đẩy lên đầu bảng để dễ quan sát.</p>
               </div>
             </div>
-            <div class="rt-table-wrap">
+            <div class="rt-table-wrap" id="er-live-table-wrap">
               <table class="rt-table">
                 <thead>
                   <tr>
@@ -253,7 +253,7 @@ export function renderLiveMonitorView({
           <!-- LUỒNG CẢNH BÁO TRỰC TIẾP -->
           <div class="card">
             <h3 class="card-title" style="margin:0 0 8px;">🔔 Cảnh báo trực tiếp (${alerts.length})</h3>
-            <div style="max-height:520px;overflow:auto;display:flex;flex-direction:column;gap:8px;">
+            <div id="er-live-alerts-scroll" style="max-height:520px;overflow:auto;display:flex;flex-direction:column;gap:8px;">
               ${
                 alerts.length
                   ? alerts

@@ -11,7 +11,7 @@ import { escapeHtml, formatBioHtml } from "./format.js";
 import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v24";
 import { openTopicPreviewModal } from "./topic_preview.js";
 import { mountYoutubeLibrary } from "./youtube_videos.js";
-import { mountExamRoomsPanel, stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261206-v43";
+import { mountExamRoomsPanel, stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261208-v45";
 import {
   mountInteractiveLectureStudio,
   stopInteractiveStudioTimers,

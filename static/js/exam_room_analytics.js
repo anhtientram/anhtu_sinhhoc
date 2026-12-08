@@ -450,7 +450,7 @@ export function renderSessionInspectModal(modal) {
 
   return `
     <div class="analytics-modal-backdrop" id="er-inspect-backdrop">
-      <div class="analytics-modal-box" style="max-width:960px;" role="dialog" aria-modal="true">
+      <div class="analytics-modal-box" style="max-width:960px;${modal.noAnim ? "animation:none;" : ""}" role="dialog" aria-modal="true">
         <div class="analytics-modal-head">
           <div>
             <h3 style="margin:0 0 3px;font-size:1.06rem;">🔍 Chi tiết bài làm${st ? ` — ${escapeHtml(st.full_name)} (@${escapeHtml(st.username)})` : ""}</h3>
@@ -465,7 +465,7 @@ export function renderSessionInspectModal(modal) {
           <button type="button" class="btn btn-secondary btn-sm" id="btn-er-close-inspect">✕ Đóng</button>
         </div>
 
-        <div class="analytics-modal-body" style="max-height:76vh;overflow:auto;">
+        <div class="analytics-modal-body" style="max-height:76vh;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;">
           ${
             modal.loading
               ? `<div style="text-align:center;padding:36px;"><div class="spinner" style="margin:0 auto 10px;"></div>Đang tải chi tiết bài làm &amp; đề trộn thực tế...</div>`
@@ -682,25 +682,30 @@ export function bindHistoryAndAnalyticsEvents(container, ctx) {
   });
   container.querySelector("#btn-er-ana-reload")?.addEventListener("click", () => onReloadAnalytics(true));
 
-  // Open inspect modal
+  // Open inspect modal (buttons inside main views)
   container.querySelectorAll("[data-er-inspect-sess]").forEach((btn) => {
     btn.addEventListener("click", () => onInspectSession(btn.dataset.erInspectSess));
   });
+}
 
-  // Inspect modal controls
-  container.querySelector("#btn-er-close-inspect")?.addEventListener("click", () => ctx.closeInspectModal());
-  container.querySelector("#er-inspect-backdrop")?.addEventListener("click", (e) => {
+export function bindSessionInspectModalEvents(modalContainer, ctx) {
+  const { showToast, onReloadHistory, onInspectSession, inspectModal } = ctx;
+  if (!modalContainer) return;
+
+  modalContainer.querySelector("#btn-er-close-inspect")?.addEventListener("click", () => ctx.closeInspectModal());
+  modalContainer.querySelector("#er-inspect-backdrop")?.addEventListener("click", (e) => {
     if (e.target.id === "er-inspect-backdrop") ctx.closeInspectModal();
   });
-  container.querySelectorAll("[data-er-insp-tab]").forEach((btn) => {
+  modalContainer.querySelectorAll("[data-er-insp-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (inspectModal) {
         inspectModal.tab = btn.dataset.erInspTab;
-        ctx.render();
+        inspectModal.noAnim = true;
+        ctx.renderInspectModal();
       }
     });
   });
-  container.querySelector("#btn-er-adjust-score")?.addEventListener("click", async (e) => {
+  modalContainer.querySelector("#btn-er-adjust-score")?.addEventListener("click", async (e) => {
     const suid = e.currentTarget.dataset.suid;
     const maxSc = Number(e.currentTarget.dataset.max || 10);
     const valRaw = window.prompt(`Nhập điểm điều chỉnh mới (0 – ${maxSc}):`, "");
@@ -714,7 +719,8 @@ export function bindHistoryAndAnalyticsEvents(container, ctx) {
     try {
       const res = await api.staffAdjustSessionScore(suid, { new_score: newScore, reason: reason.trim() });
       showToast(res.message || "Đã điều chỉnh điểm & ghi nhật ký!", "success");
-      await onInspectSession(suid);
+      await onInspectSession(suid, { keepTab: true, noAnim: true });
+      if (ctx.activeView === "live") await ctx.onReloadLive(true, true);
       if (ctx.activeView === "history") await onReloadHistory(true);
       if (ctx.activeView === "attempts") await ctx.onReloadAttempts(true);
     } catch (err) {
