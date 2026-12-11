@@ -1,11 +1,21 @@
 // Bảo vệ nội dung bài giảng, chống sao chép & khoá F12/DevTools
 // (Chỉ Quản trị viên ở chế độ quản trị bình thường mới được miễn trừ)
 
+import { registerApiRequestGuard } from "./api.js";
+
 let _isAdmin = false;
+let _isAuthenticated = false;
 let _initialized = false;
 let _toastFn = null;
 let _lastWarnAt = 0;
 let _devtoolsTimer = null;
+let _devtoolsLocked = false;
+let _blockedBeforeContentLoad = false;
+let _consecutiveDebuggerHits = 0;
+let _mutationObserver = null;
+let _resizeTimer = null;
+let _autoReloading = false;
+const _listeners = new Set();
 
 function isEditableTarget(el) {
   if (!el || typeof el.closest !== "function") return false;
@@ -20,6 +30,73 @@ function warnBlocked(msg) {
   if (now - _lastWarnAt < 3000) return;
   _lastWarnAt = now;
   _toastFn(msg, "info");
+}
+
+/** Detects docked DevTools panels from outer/inner window size diffs while ignoring display scaling and proportional browser zoom. */
+export function detectDockedDevtoolsGeometry(metrics) {
+  if (!metrics) return false;
+  const outerW = Number(metrics.outerWidth) || 0;
+  const innerW = Number(metrics.innerWidth) || 0;
+  const outerH = Number(metrics.outerHeight) || 0;
+  const innerH = Number(metrics.innerHeight) || 0;
+  if (!outerW || !innerW || !outerH || !innerH) return false;
+
+  const widthDiff = outerW - innerW;
+  const heightDiff = outerH - innerH;
+  const wRatio = outerW / innerW;
+  const hRatio = Math.max(0, outerH - 110) / innerH;
+  const isProportionalZoom = wRatio > 1.08 && hRatio > 1.08 && Math.abs(wRatio - hRatio) < 0.2;
+  if (isProportionalZoom) return false;
+
+  const dockedSide = widthDiff > 240 && heightDiff < 210 && innerW > 240;
+  const dockedBottom = heightDiff > 250 && widthDiff < 140 && innerH > 240;
+  return dockedSide || dockedBottom;
+}
+
+/** Detects mobile in-page web inspectors such as Eruda or vConsole. */
+export function detectMobileWebInspector(
+  win = typeof window !== "undefined" ? window : undefined,
+  doc = typeof document !== "undefined" ? document : undefined
+) {
+  try {
+    if (win?.eruda || win?.vConsole || win?.__ERUDA__) {
+      return true;
+    }
+    if (doc?.getElementById?.("eruda") || doc?.getElementById?.("__vconsole")) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+/** Measures execution pause caused by a dynamic debugger statement when DevTools is attached. */
+function probeDebuggerTrap() {
+  try {
+    const t0 = performance.now();
+    (function () {}).constructor("debugger")();
+    const dt = performance.now() - t0;
+    if (dt > 180) {
+      _consecutiveDebuggerHits = 2;
+      return true;
+    }
+    if (dt > 120) {
+      _consecutiveDebuggerHits += 1;
+      return _consecutiveDebuggerHits >= 2;
+    }
+    _consecutiveDebuggerHits = 0;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function disconnectMutationObserver() {
+  if (_mutationObserver) {
+    try {
+      _mutationObserver.disconnect();
+    } catch {}
+    _mutationObserver = null;
+  }
 }
 
 function ensureDevtoolsOverlay(show) {
@@ -38,10 +115,113 @@ function ensureDevtoolsOverlay(show) {
     <div class="sh12-devtools-card" role="alertdialog" aria-modal="true">
       <div class="sh12-devtools-icon">🔒</div>
       <h3>Nội dung được bảo vệ bản quyền</h3>
-      <p>Vui lòng đóng công cụ nhà phát triển (F12 / DevTools) để tiếp tục học tập. Chỉ Quản trị viên mới được phép mở kiểm tra mã nguồn.</p>
+      <p>Hệ thống phát hiện công cụ nhà phát triển (F12 / DevTools) đang được mở (kể cả khi mở sẵn trước khi vào web). Vui lòng đóng hoàn toàn cửa sổ F12 để tiếp tục học tập. Chỉ Quản trị viên mới được phép mở kiểm tra mã nguồn.</p>
+      <button type="button" class="sh12-devtools-reload-btn" id="sh12-devtools-reload-btn">Tôi đã đóng F12 — Tải lại trang</button>
+      <div class="sh12-devtools-status" id="sh12-devtools-status" aria-live="polite"></div>
     </div>
   `;
+
+  const reloadBtn = overlay.querySelector("#sh12-devtools-reload-btn");
+  const statusEl = overlay.querySelector("#sh12-devtools-status");
+  reloadBtn?.addEventListener("click", () => {
+    const stillOpen =
+      (!isMobileOrTouchDevice() && detectDockedDevtoolsGeometry(window)) ||
+      detectMobileWebInspector() ||
+      probeDebuggerTrap();
+    if (stillOpen) {
+      if (statusEl) {
+        statusEl.textContent = "DevTools vẫn đang mở — vui lòng đóng hẳn cửa sổ F12 rồi thử lại.";
+      }
+      return;
+    }
+    _autoReloading = true;
+    window.location.reload();
+  });
+
   document.body.appendChild(overlay);
+}
+
+function attachLockObserver() {
+  if (typeof MutationObserver === "undefined" || typeof document === "undefined" || !document.body) {
+    return;
+  }
+  disconnectMutationObserver();
+
+  const repairLock = () => {
+    if (!_devtoolsLocked || _isAdmin) return;
+    const ov = document.getElementById("sh12-devtools-blocker");
+    const isHidden =
+      !ov ||
+      ov.hidden ||
+      ov.style.display === "none" ||
+      ov.style.visibility === "hidden" ||
+      ov.style.opacity === "0";
+    const missingClass = !document.body.classList.contains("sh12-devtools-locked");
+    if (!isHidden && !missingClass) return;
+
+    disconnectMutationObserver();
+    _blockedBeforeContentLoad = true;
+    const appEl = document.getElementById("app");
+    if (appEl) appEl.innerHTML = "";
+    document.body.classList.add("sh12-devtools-locked");
+    if (ov && isHidden) {
+      ov.remove();
+    }
+    ensureDevtoolsOverlay(true);
+    attachLockObserver();
+  };
+
+  _mutationObserver = new MutationObserver(repairLock);
+  _mutationObserver.observe(document.body, {
+    childList: true,
+    attributes: true,
+    attributeFilter: ["class", "style"],
+  });
+  const overlay = document.getElementById("sh12-devtools-blocker");
+  if (overlay) {
+    _mutationObserver.observe(overlay, {
+      attributes: true,
+      attributeFilter: ["style", "class", "hidden"],
+    });
+  }
+}
+
+function notifyDevtoolsListeners(detail) {
+  _listeners.forEach((cb) => {
+    try {
+      cb(detail);
+    } catch {}
+  });
+}
+
+function setDevtoolsLocked(locked, { beforeContentLoad = false, reason = "" } = {}) {
+  if (typeof document === "undefined") return;
+  if (locked && !_isAdmin) {
+    const newlyLocked = !_devtoolsLocked;
+    _devtoolsLocked = true;
+    if (beforeContentLoad) {
+      _blockedBeforeContentLoad = true;
+    }
+    disconnectMutationObserver();
+    document.body.classList.add("sh12-devtools-locked");
+    if (beforeContentLoad) {
+      const appEl = document.getElementById("app");
+      if (appEl) appEl.innerHTML = "";
+    }
+    ensureDevtoolsOverlay(true);
+    attachLockObserver();
+    if (newlyLocked || reason) {
+      notifyDevtoolsListeners({ reason, beforeContentLoad: _blockedBeforeContentLoad });
+    }
+    return;
+  }
+
+  _devtoolsLocked = false;
+  _blockedBeforeContentLoad = false;
+  _consecutiveDebuggerHits = 0;
+  disconnectMutationObserver();
+  document.body?.classList.remove("sh12-devtools-locked");
+  ensureDevtoolsOverlay(false);
 }
 
 function isMobileOrTouchDevice() {
@@ -61,46 +241,53 @@ function isMobileOrTouchDevice() {
   return false;
 }
 
-function checkDevtoolsOpen() {
-  if (_isAdmin || typeof window === "undefined" || typeof document === "undefined") {
-    ensureDevtoolsOverlay(false);
-    return;
-  }
-  // Tuyệt đối không bật cảnh báo F12/DevTools trên điện thoại / máy tính bảng cảm ứng
-  // (bàn phím ảo hoặc thanh địa chỉ Safari iOS làm chênh lệch outerHeight/innerHeight)
-  if (isMobileOrTouchDevice()) {
-    ensureDevtoolsOverlay(false);
-    return;
+function checkDevtoolsOpen({ immediate = false, beforeContentLoad = false } = {}) {
+  if (_isAdmin || !_isAuthenticated || typeof window === "undefined" || typeof document === "undefined") {
+    setDevtoolsLocked(false);
+    return false;
   }
   // Không bao giờ chặn màn hình đăng nhập (tránh khoá chính Quản trị viên trước khi đăng nhập)
-  if (!document.querySelector(".app-shell") || document.querySelector(".login-page, .login-card, #login-form")) {
-    ensureDevtoolsOverlay(false);
-    return;
+  if (document.querySelector(".login-page, .login-card, #login-form")) {
+    setDevtoolsLocked(false);
+    return false;
   }
-  // Không chặn khi đang nhập liệu trên ô input/textarea
-  if (isEditableTarget(document.activeElement)) {
-    ensureDevtoolsOverlay(false);
-    return;
+  if (!immediate && document.visibilityState !== "visible") {
+    return _devtoolsLocked;
   }
-  if (document.visibilityState !== "visible") return;
-  const dpr = window.devicePixelRatio || 1;
-  if (Math.abs(dpr - Math.round(dpr)) >= 0.01) {
-    ensureDevtoolsOverlay(false);
-    return;
+
+  // Trên điện thoại/máy tính bảng bỏ qua đo chênh lệch kích thước cửa sổ (bàn phím ảo / thanh địa chỉ Safari),
+  // nhưng vẫn kiểm tra bộ inspect mobile (Eruda/vConsole) và debugger trap (bắt cả giả lập mobile & USB inspect).
+  const isTouch = isMobileOrTouchDevice();
+  const byGeometry = isTouch ? false : detectDockedDevtoolsGeometry(window);
+  const byMobileInspector = detectMobileWebInspector();
+  const byDebugger = probeDebuggerTrap();
+  const opened = byGeometry || byMobileInspector || byDebugger;
+
+  if (opened) {
+    setDevtoolsLocked(true, {
+      beforeContentLoad,
+      reason: byDebugger ? "debugger" : byMobileInspector ? "mobile_inspector" : "geometry",
+    });
+    return true;
   }
-  const widthDiff = (window.outerWidth || 0) - (window.innerWidth || 0);
-  const heightDiff = (window.outerHeight || 0) - (window.innerHeight || 0);
-  const opened =
-    (widthDiff > 300 && (window.innerWidth || 0) > 480) ||
-    (heightDiff > 300 && (window.innerHeight || 0) > 480);
-  ensureDevtoolsOverlay(opened);
+
+  if (_devtoolsLocked && _blockedBeforeContentLoad) {
+    if (!_autoReloading) {
+      _autoReloading = true;
+      window.location.reload();
+    }
+    return true;
+  }
+
+  setDevtoolsLocked(false);
+  return false;
 }
 
 function syncBodyProtection() {
   if (typeof document === "undefined") return;
   if (_isAdmin) {
     document.body.classList.remove("sh12-protected");
-    ensureDevtoolsOverlay(false);
+    setDevtoolsLocked(false);
     if (_devtoolsTimer) {
       clearInterval(_devtoolsTimer);
       _devtoolsTimer = null;
@@ -108,15 +295,45 @@ function syncBodyProtection() {
     return;
   }
   document.body.classList.add("sh12-protected");
+  if (!_isAuthenticated) {
+    setDevtoolsLocked(false);
+    if (_devtoolsTimer) {
+      clearInterval(_devtoolsTimer);
+      _devtoolsTimer = null;
+    }
+    return;
+  }
   if (!_devtoolsTimer && typeof window !== "undefined") {
-    _devtoolsTimer = setInterval(checkDevtoolsOpen, 1200);
+    _devtoolsTimer = setInterval(() => checkDevtoolsOpen(), 800);
   }
   checkDevtoolsOpen();
 }
 
-export function setContentGuardAdmin(isAdminUnrestricted) {
+export function setContentGuardAdmin(isAdminUnrestricted, options = {}) {
   _isAdmin = Boolean(isAdminUnrestricted);
+  if (typeof options?.authenticated === "boolean") {
+    _isAuthenticated = options.authenticated;
+  }
   syncBodyProtection();
+}
+
+/** Runs an immediate DevTools check before loading protected content and clears the shell if open. */
+export function enforcePreloadDevtoolsGuard() {
+  if (_devtoolsLocked && !_isAdmin && _isAuthenticated) {
+    setDevtoolsLocked(true, { beforeContentLoad: true });
+    return true;
+  }
+  return checkDevtoolsOpen({ immediate: true, beforeContentLoad: true });
+}
+
+export function isDevtoolsBlocked() {
+  return _devtoolsLocked;
+}
+
+export function subscribeDevtoolsDetected(fn) {
+  if (typeof fn !== "function") return () => {};
+  _listeners.add(fn);
+  return () => _listeners.delete(fn);
 }
 
 export function initContentGuard(showToast) {
@@ -126,6 +343,47 @@ export function initContentGuard(showToast) {
     return;
   }
   _initialized = true;
+
+  registerApiRequestGuard((path) => {
+    if (_isAdmin || !_isAuthenticated) return false;
+    const rawPath = String(path || "");
+    if (/^\/api\/auth\/(login|me|logout|change-password|first-login-setup)\b/.test(rawPath)) {
+      return false;
+    }
+    if (/\/proctor-event\b/.test(rawPath)) {
+      return false;
+    }
+    if (_devtoolsLocked) {
+      return "Vui lòng đóng F12 / DevTools để tải nội dung bài học.";
+    }
+    if (detectMobileWebInspector()) {
+      setDevtoolsLocked(true, { reason: "mobile_inspector" });
+      return "Vui lòng đóng công cụ Inspect / DevTools để tải nội dung bài học.";
+    }
+    if (!isMobileOrTouchDevice() && typeof window !== "undefined" && detectDockedDevtoolsGeometry(window)) {
+      setDevtoolsLocked(true, { reason: "geometry" });
+      return "Vui lòng đóng F12 / DevTools để tải nội dung bài học.";
+    }
+    return false;
+  });
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("resize", () => {
+      if (_isAdmin || !_isAuthenticated) return;
+      if (_resizeTimer) clearTimeout(_resizeTimer);
+      _resizeTimer = setTimeout(() => {
+        _resizeTimer = null;
+        checkDevtoolsOpen();
+      }, 150);
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (_isAdmin || !_isAuthenticated) return;
+    if (document.visibilityState === "visible") {
+      checkDevtoolsOpen();
+    }
+  });
 
   document.addEventListener(
     "contextmenu",

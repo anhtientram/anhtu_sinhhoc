@@ -143,7 +143,28 @@ export function setStoredSessionId(id) {
   else localStorage.removeItem(SESSION_KEY);
 }
 
+let _apiRequestGuard = null;
+
+/** Registers a synchronous guard invoked before every apiRequest fetch call. */
+export function registerApiRequestGuard(fn) {
+  _apiRequestGuard = typeof fn === "function" ? fn : null;
+}
+
 export async function apiRequest(path, options = {}) {
+  if (typeof _apiRequestGuard === "function") {
+    const blockedReason = _apiRequestGuard(path, options);
+    if (blockedReason) {
+      const guardErr = new Error(
+        typeof blockedReason === "string"
+          ? blockedReason
+          : "Nội dung đang được bảo vệ — vui lòng đóng DevTools (F12)."
+      );
+      guardErr.code = "DEVTOOLS_BLOCKED";
+      guardErr.status = 403;
+      throw guardErr;
+    }
+  }
+
   const token = getToken();
   const headers = {
     "Content-Type": "application/json",
@@ -184,6 +205,9 @@ export async function apiRequest(path, options = {}) {
       }
       return data;
     } catch (err) {
+      if (err?.code === "DEVTOOLS_BLOCKED") {
+        throw err;
+      }
       lastErr = err;
       if (attempt < maxAttempts && (err instanceof TypeError || /50[0234]/.test(String(err.message)))) {
         await new Promise((r) => setTimeout(r, 600));

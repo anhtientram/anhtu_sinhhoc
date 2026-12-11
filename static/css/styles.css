@@ -4784,6 +4784,43 @@ body.sh12-protected img {
   color: #475569;
 }
 
+body.sh12-devtools-locked {
+  overflow: hidden !important;
+}
+
+body.sh12-devtools-locked #app,
+body.sh12-devtools-locked #modal-root,
+body.sh12-devtools-locked #toast-container {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.sh12-devtools-reload-btn {
+  margin-top: 16px;
+  padding: 10px 18px;
+  border-radius: 10px;
+  border: none;
+  background: #0f766e;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.sh12-devtools-reload-btn:hover {
+  background: #115e59;
+}
+
+.sh12-devtools-status {
+  margin-top: 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #b91c1c;
+  min-height: 1.2em;
+}
+
 @media print {
   body.sh12-protected #app {
     display: none !important;
@@ -9918,6 +9955,40 @@ body.sh12-protected img {
   .topbar-current-topic {
     display: none;
   }
+  .workspace-body {
+    grid-template-columns: 256px minmax(0, 1fr);
+    gap: 18px;
+    padding: 16px 16px 48px;
+  }
+}
+
+@media (max-width: 980px) {
+  .workspace-body,
+  .workspace-body.rail-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 14px 14px 44px;
+  }
+  .center-stage {
+    width: 100%;
+    min-width: 0;
+  }
+  .topics-rail {
+    position: static;
+    width: 100%;
+    max-height: min(56vh, 420px);
+  }
+  .topics-rail.collapsed {
+    display: none;
+  }
+  .topics-rail-scroll {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .topics-rail-divider {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 920px) {
@@ -9939,6 +10010,18 @@ body.sh12-protected img {
 }
 
 @media (max-width: 680px) {
+  .workspace-body,
+  .workspace-body.rail-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 12px 48px;
+    gap: 14px;
+  }
+  .topics-rail {
+    max-height: min(60vh, 440px);
+  }
+  .topics-rail-scroll {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .app-topbar {
     height: 54px;
     padding: 0 12px;

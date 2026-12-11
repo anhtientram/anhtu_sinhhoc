@@ -7,6 +7,7 @@
 
 import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./api.js";
 import { resolveTopicImageUrl } from "./brand.js?v=20261129-v24";
+import { isDevtoolsBlocked, subscribeDevtoolsDetected } from "./content_guard.js?v=20261211-v50";
 import { escapeHtml, formatBioHtml } from "./format.js";
 import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v29";
 
@@ -508,6 +509,32 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     const trackSplit = rules.track_split_screen !== false;
     const trackCopy = rules.track_copy !== false;
     const trackDevtools = rules.track_devtools !== false;
+    let _lastDevtoolsReportMs = 0;
+    let _unsubDevtools = null;
+    if (trackDevtools) {
+      if (isDevtoolsBlocked()) {
+        _lastDevtoolsReportMs = Date.now();
+        reportProctorViolation(
+          "devtools_open",
+          0,
+          "Phát hiện công cụ nhà phát triển (F12 / DevTools) đang mở sẵn khi vào phòng kiểm tra",
+          true
+        );
+      }
+      _unsubDevtools = subscribeDevtoolsDetected(() => {
+        if (!st.session || st.session.status !== "in_progress") return;
+        const nowMs = Date.now();
+        if (nowMs - _lastDevtoolsReportMs > 10000) {
+          _lastDevtoolsReportMs = nowMs;
+          reportProctorViolation(
+            "devtools_open",
+            0,
+            "Phát hiện mở công cụ nhà phát triển (F12 / DevTools) trong khi làm bài kiểm tra",
+            true
+          );
+        }
+      });
+    }
 
     // Ghi nhận nếu học sinh vừa tải lại trang (F5) trong lúc làm bài (sự kiện kỹ thuật, không tự kết luận gian lận)
     try {
@@ -718,6 +745,10 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     _proctorCleanupFn = () => {
       if (blurTimer) clearTimeout(blurTimer);
       clearInterval(awayTicker);
+      if (_unsubDevtools) {
+        _unsubDevtools();
+        _unsubDevtools = null;
+      }
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("focus", onWindowFocus);

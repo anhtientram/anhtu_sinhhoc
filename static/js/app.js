@@ -18,7 +18,7 @@ import {
   resolveTopicImageUrl,
 } from "./brand.js?v=20261129-v24";
 import { mountInteractiveDiagram } from "./diagrams.js";
-import { initContentGuard, setContentGuardAdmin } from "./content_guard.js?v=20261128-v13";
+import { enforcePreloadDevtoolsGuard, initContentGuard, setContentGuardAdmin } from "./content_guard.js?v=20261211-v50";
 import { escapeHtml, formatBioHtml } from "./format.js";
 import {
   bindInteractiveExerciseEvents,
@@ -34,7 +34,7 @@ import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_boa
 import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261211-v48";
 import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
 import { mountQuizSection } from "./quiz.js?v=20261211-v48";
-import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261211-v48";
+import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261211-v50";
 import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261206-v39";
 import { mountTeacherDashboard } from "./teacher.js?v=20261208-v45";
 import { stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261208-v45";
@@ -75,10 +75,11 @@ const ICONS = {
 
 function readStoredRailCollapsed() {
   try {
-    return localStorage.getItem("sh12_rail_collapsed") === "1";
-  } catch {
-    return false;
-  }
+    const stored = localStorage.getItem("sh12_rail_collapsed");
+    if (stored === "1") return true;
+    if (stored === "0") return false;
+  } catch { }
+  return typeof window !== "undefined" && window.innerWidth <= 980;
 }
 
 function saveStoredRailCollapsed(val) {
@@ -871,6 +872,13 @@ async function enterAuthenticatedApp() {
     render();
     return;
   }
+  setContentGuardAdmin(
+    Boolean(state.user && state.user.role === "admin" && !state.teacherPreviewAsStudent),
+    { authenticated: true }
+  );
+  if (enforcePreloadDevtoolsGuard()) {
+    return;
+  }
   const initialRoute = applyRouteGuardForUser(
     state.pendingInitialRoute || parseRoute(),
     state.user
@@ -1406,9 +1414,11 @@ function renderMainShell() {
     }, { passive: true });
   }
 
-  const setRailCollapsed = (collapsed) => {
+  const setRailCollapsed = (collapsed, { persist = true } = {}) => {
     state.topicsRailCollapsed = Boolean(collapsed);
-    saveStoredRailCollapsed(state.topicsRailCollapsed);
+    if (persist) {
+      saveStoredRailCollapsed(state.topicsRailCollapsed);
+    }
     document.getElementById("workspace-body")?.classList.toggle("rail-collapsed", state.topicsRailCollapsed);
     document.getElementById("topics-rail")?.classList.toggle("collapsed", state.topicsRailCollapsed);
     document.getElementById("btn-expand-rail-float")?.classList.toggle("visible", state.topicsRailCollapsed);
@@ -1425,7 +1435,12 @@ function renderMainShell() {
 
   document.getElementById("btn-toggle-rail")?.addEventListener("click", () => setRailCollapsed(!state.topicsRailCollapsed));
   document.getElementById("btn-collapse-rail")?.addEventListener("click", () => setRailCollapsed(true));
-  document.getElementById("btn-expand-rail-float")?.addEventListener("click", () => setRailCollapsed(false));
+  document.getElementById("btn-expand-rail-float")?.addEventListener("click", () => {
+    setRailCollapsed(false);
+    if (window.innerWidth <= 980) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  });
 
   const setDrawer = (open) => {
     state.mobileMenuOpen = open;
@@ -1476,6 +1491,9 @@ function renderMainShell() {
         state.activeTab === "profile"
       ) {
         state.activeTab = "theory";
+      }
+      if (window.innerWidth <= 980) {
+        setRailCollapsed(true, { persist: false });
       }
       switchTopicSmoothly(btn.dataset.selectTopic);
     });
@@ -1540,6 +1558,9 @@ function renderMainShell() {
         state.theoryEditing = false;
         state.theoryEditSectionIdx = null;
         state.theoryEditDirty = false;
+      }
+      if (btn.closest("#topics-rail") && window.innerWidth <= 980) {
+        setRailCollapsed(true, { persist: false });
       }
       state.mobileMenuOpen = false;
       state.activeTab = nextTab;
@@ -2985,7 +3006,8 @@ window.addEventListener("popstate", async () => {
 
 function render() {
   setContentGuardAdmin(
-    Boolean(state.user && state.user.role === "admin" && !state.teacherPreviewAsStudent)
+    Boolean(state.user && state.user.role === "admin" && !state.teacherPreviewAsStudent),
+    { authenticated: Boolean(state.user) }
   );
   if (!state.user) renderAuthView();
   else if (state.user.must_change_password) renderFirstLoginSetupView();
