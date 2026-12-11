@@ -29,9 +29,9 @@ import {
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
 } from "./interactive_blocks.js?v=20261208-v46";
-import { mountInlineTheoryEditor } from "./theory_editor.js?v=20261208-v46";
+import { mountInlineTheoryEditor } from "./theory_editor.js?v=20261211-v47";
 import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v29";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261129-v24";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261211-v47";
 import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
 import { mountQuizSection } from "./quiz.js?v=20261130-v35";
 import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261204-v36";
@@ -1311,7 +1311,7 @@ function renderMainShell() {
             <button class="topic-utility-card ${state.activeTab === "mock_exam" ? "active" : ""}" data-tab="mock_exam">
               <span class="topic-util-ic">${ICONS.award}</span>
               <span class="topic-vis-body">
-                <span class="topic-vis-kicker">PHÒNG LUYỆN TẬP · 45 PHÚT</span>
+                <span class="topic-vis-kicker">PHÒNG LUYỆN TẬP · 2 DẠNG ĐỀ</span>
                 <span class="topic-vis-title">Thi thử Tốt nghiệp THPT</span>
               </span>
             </button>

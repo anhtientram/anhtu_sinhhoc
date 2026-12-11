@@ -12,7 +12,7 @@ import {
   buildTableMergeLookup,
   renderDocumentBlocksInteractive,
 } from "./interactive_blocks.js?v=20261208-v46";
-import { standardizeGenotypeText } from "./mock_exam.js?v=20261129-v24";
+import { standardizeGenotypeText } from "./mock_exam.js?v=20261211-v47";
 
 const GENOTYPE_GROUPS = {
   linked: {

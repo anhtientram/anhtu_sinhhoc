@@ -640,8 +640,11 @@ export const api = {
   getMockExam: (examId, includeKeys = false) =>
     apiRequest(`/api/mock-exams/${encodeURIComponent(examId)}${includeKeys ? "?include_keys=1" : ""}`),
 
-  parseMockExamBinary: (file, onProgress = null) => {
+  parseMockExamBinary: (file, onProgress = null, examFormat = "auto") => {
     const q = new URLSearchParams({ filename: file.name || "de-thi.docx" });
+    if (examFormat && examFormat !== "auto") {
+      q.set("exam_format", examFormat);
+    }
     return apiBinaryUpload(`/api/mock-exams/parse?${q.toString()}`, file, onProgress);
   },
 

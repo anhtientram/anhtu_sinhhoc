@@ -13,6 +13,34 @@ import { escapeHtml, formatBioHtml } from "./format.js";
 import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v24";
 
 const LETTERS = ["A", "B", "C", "D"];
+const EXAM_FORMAT_3PARTS = "format_2025_3parts";
+const EXAM_FORMAT_MCQ40 = "format_1part_mcq";
+
+function getExamFormat(examOrContent) {
+  if (!examOrContent) return EXAM_FORMAT_3PARTS;
+  const direct = examOrContent.exam_format || examOrContent.content?.exam_format;
+  if (direct === EXAM_FORMAT_MCQ40 || direct === EXAM_FORMAT_3PARTS) return direct;
+  const c = examOrContent.content || examOrContent;
+  const tfCnt = typeof examOrContent.tf_count === "number" ? examOrContent.tf_count : (c.true_false || []).length;
+  const saCnt = typeof examOrContent.sa_count === "number" ? examOrContent.sa_count : (c.short_answer || []).length;
+  const mcqCnt = typeof examOrContent.mcq_count === "number" ? examOrContent.mcq_count : (c.mcq || []).length;
+  if (tfCnt > 0 || saCnt > 0) return EXAM_FORMAT_3PARTS;
+  if (mcqCnt > 0) return EXAM_FORMAT_MCQ40;
+  return EXAM_FORMAT_3PARTS;
+}
+
+function getExamFormatLabel(examOrContent) {
+  const fmt = getExamFormat(examOrContent);
+  if (fmt === EXAM_FORMAT_MCQ40) {
+    const cnt =
+      typeof examOrContent?.mcq_count === "number"
+        ? examOrContent.mcq_count
+        : (examOrContent?.content?.mcq || examOrContent?.mcq || []).length;
+    if (cnt > 0 && cnt !== 40) return `Dạng 2 · Trắc nghiệm (${cnt} câu)`;
+    return "Dạng 2 · 40 câu trắc nghiệm";
+  }
+  return "Dạng 1 · 3 phần chuẩn 2025";
+}
 
 // ================== CANVAS IMAGE POLISHING ENGINE ==================
 function loadImageFromUrl(src) {
@@ -292,6 +320,8 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
     exams: [],
 
     // Upload / Editor state
+    uploadFormat: "auto", // 'auto' | 'format_2025_3parts' | 'format_1part_mcq'
+    lobbyFormatFilter: "all", // 'all' | 'format_2025_3parts' | 'format_1part_mcq'
     uploading: false,
     uploadPercent: 0,
     uploadPhase: "",
@@ -561,7 +591,14 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       ? `<span class="pill pill-primary">Quản trị viên · Toàn quyền thêm, sửa, xoá đề &amp; xem điểm</span>`
       : isTeacher
         ? `<span class="pill pill-amber">Giáo viên · Quyền tải lên, thêm &amp; chỉnh sửa đề (không xoá đề đã tạo)</span>`
-        : `<span class="pill pill-emerald">Học sinh · Chọn đề thi &amp; làm bài 45 phút</span>`;
+        : `<span class="pill pill-emerald">Học sinh · Chọn đề thi (Dạng 1 · 3 phần hoặc Dạng 2 · 40 câu TN) &amp; làm bài</span>`;
+
+    const countFmt1 = st.exams.filter((e) => getExamFormat(e) === EXAM_FORMAT_3PARTS).length;
+    const countFmt2 = st.exams.filter((e) => getExamFormat(e) === EXAM_FORMAT_MCQ40).length;
+    const filteredExams =
+      st.lobbyFormatFilter === "all"
+        ? st.exams
+        : st.exams.filter((e) => getExamFormat(e) === st.lobbyFormatFilter);
 
     container.innerHTML = `
       <div class="mock-hero-card">
@@ -570,13 +607,14 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
             <div class="mock-hero-kicker">PHÒNG LUYỆN TẬP · SINH HỌC 12 (CT GDPT 2018)</div>
             <h1 class="mock-hero-title">Thi thử Tốt nghiệp THPT</h1>
             <p class="mock-hero-sub">
-              Mô phỏng chuẩn cấu trúc đề thi Tốt nghiệp THPT mới (3 phần: Trắc nghiệm 4 phương án, Đúng/Sai 4 ý lũy tiến, Trả lời ngắn) · Thời gian làm bài <strong>45 phút</strong> · Chấm điểm &amp; hiển thị đáp án gợi ý ngay sau khi hoàn tất.
+              Hỗ trợ <strong>2 dạng đề thi</strong>: <strong>Dạng 1</strong> (3 phần chuẩn GDPT 2018: TN 4 phương án, Đúng/Sai 4 ý lũy tiến, Trả lời ngắn · 45 phút) và <strong>Dạng 2</strong> (<strong>40 câu trắc nghiệm</strong> 4 phương án · 0,25đ/câu · 50 phút). Chấm điểm tự động &amp; hiển thị đáp án gợi ý ngay sau khi hoàn tất.
             </p>
           </div>
           <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
             ${roleBanner}
             <div style="font-size:0.8rem;color:var(--text-muted);">
               Tổng số đề hiện có: <strong>${st.exams.length}</strong> đề
+              ${st.exams.length > 0 ? ` (${countFmt1} Dạng 1 · ${countFmt2} Dạng 2)` : ""}
             </div>
           </div>
         </div>
@@ -589,26 +627,40 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                     Tải lên đề thi mới (Word .docx hoặc PDF .pdf)
                   </div>
                   <div style="font-size:0.82rem;color:var(--text-secondary);margin-top:2px;">
-                    Hệ thống tự động tách 3 phần câu hỏi, trích xuất hình ảnh &amp; đáp án, cho phép xem trước, chỉnh sửa từng câu và chau chuốt hình ảnh trước khi tạo đề.
+                    Hỗ trợ nhận diện cả <strong>Dạng 1 (3 phần chuẩn 2025)</strong> và <strong>Dạng 2 (40 câu trắc nghiệm)</strong>, tự trích xuất hình ảnh &amp; đáp án, xem trước và chỉnh sửa từng câu trước khi xuất bản.
                   </div>
                 </div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <input type="file" id="mock-file-input" accept=".docx,.pdf" style="display:none;" />
-                  <button type="button" class="btn btn-primary" id="btn-upload-mock-file" ${st.uploading ? "disabled" : ""}>
-                    ${st.uploading ? `Đang phân tích (${st.uploadPercent}%)...` : "📄 Tải file Word / PDF lên"}
-                  </button>
-                  <button type="button" class="btn btn-secondary" id="btn-create-blank-mock" ${st.uploading ? "disabled" : ""}>
-                    + Tạo đề thủ công
-                  </button>
+                <div class="mock-upload-actions-col">
+                  <div class="mock-upload-format-row">
+                    <label for="mock-upload-format">Dạng đề:</label>
+                    <select id="mock-upload-format" class="form-control mock-upload-format-select" ${st.uploading ? "disabled" : ""}>
+                      <option value="auto" ${st.uploadFormat === "auto" ? "selected" : ""}>Tự động nhận diện (Dạng 1 / Dạng 2)</option>
+                      <option value="${EXAM_FORMAT_3PARTS}" ${st.uploadFormat === EXAM_FORMAT_3PARTS ? "selected" : ""}>Dạng 1 · 3 phần chuẩn 2025</option>
+                      <option value="${EXAM_FORMAT_MCQ40}" ${st.uploadFormat === EXAM_FORMAT_MCQ40 ? "selected" : ""}>Dạng 2 · 40 câu trắc nghiệm</option>
+                    </select>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <input type="file" id="mock-file-input" accept=".docx,.pdf" style="display:none;" />
+                    <button type="button" class="btn btn-primary" id="btn-upload-mock-file" ${st.uploading ? "disabled" : ""}>
+                      ${st.uploading ? `Đang phân tích (${st.uploadPercent}%)...` : "📄 Tải file Word / PDF lên"}
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="btn-create-blank-mock" ${st.uploading ? "disabled" : ""}>
+                      + Tạo đề 3 phần
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="btn-create-mcq40-mock" ${st.uploading ? "disabled" : ""}>
+                      + Tạo đề 40 câu TN
+                    </button>
+                  </div>
                 </div>
               </div>
               <div class="mock-upload-guide">
-                <div class="mock-upload-guide-title">📌 Quy ước nhận diện đáp án thông minh thống nhất khi tải file Word / PDF:</div>
+                <div class="mock-upload-guide-title">📌 Quy ước nhận diện đề thi &amp; đáp án thông minh khi tải file Word / PDF:</div>
                 <div class="mock-upload-guide-grid">
-                  <div><strong>• Phần I (TN 4 đáp án):</strong> <u><strong>Gạch chân</strong></u> đáp án <strong>Đúng</strong> (<code><u>A.</u></code> <code><u>B.</u></code> <code><u>C.</u></code> <code><u>D.</u></code>) hoặc bảng <code>ĐÁP ÁN</code> cuối đề.</div>
-                  <div><strong>• Phần II (Đúng/Sai):</strong> <u><strong>Gạch chân</strong></u> <code><u>a)</u></code> <code><u>b)</u></code> <code><u>c)</u></code> <code><u>d)</u></code> là đáp án <strong>Đúng</strong>; <strong>không gạch chân</strong> là đáp án <strong>Sai</strong>.</div>
-                  <div><strong>• Phần III (Trả lời ngắn):</strong> Ghi đáp án ngay sau từ <code><strong>A.</strong></code> (VD: <code>A. 12,5</code>, <code>A. 4</code>) hoặc <code>Đáp án:</code>.</div>
-                  <div><strong>• Gợi ý đáp án:</strong> Tự động nhận diện nội dung sau cụm từ <code><strong>Giải chi tiết</strong></code> (hoặc <code>Hướng dẫn giải chi tiết</code>) đưa vào phần <strong>Đáp án gợi ý</strong>.</div>
+                  <div><strong>• Dạng 1 · Phần I (TN 4 đáp án):</strong> <u><strong>Gạch chân</strong></u> hoặc tô đỏ đáp án <strong>Đúng</strong> (<code><u>A.</u></code> <code><u>B.</u></code> <code><u>C.</u></code> <code><u>D.</u></code>) hoặc bảng <code>ĐÁP ÁN</code> cuối đề.</div>
+                  <div><strong>• Dạng 1 · Phần II (Đúng/Sai):</strong> <u><strong>Gạch chân</strong></u> <code><u>a)</u></code> <code><u>b)</u></code> <code><u>c)</u></code> <code><u>d)</u></code> là <strong>Đúng</strong>; <strong>không gạch chân</strong> là <strong>Sai</strong>.</div>
+                  <div><strong>• Dạng 1 · Phần III (Trả lời ngắn):</strong> Ghi đáp án ngay sau <code><strong>A.</strong></code> (VD: <code>A. 12,5</code>, <code>A. 4</code>) hoặc <code>Đáp án:</code>.</div>
+                  <div><strong>• Dạng 2 · 40 câu trắc nghiệm:</strong> Hỗ trợ đánh số <code>Câu 1 – Câu 40</code> hoặc <code>Câu 81 – Câu 120</code>, phương án theo dòng hoặc bảng 2×2 / 1×4, gạch chân/tô đỏ đáp án hoặc bảng <code>ĐÁP ÁN</code> cuối đề.</div>
+                  <div><strong>• Gợi ý đáp án:</strong> Tự động nhận diện nội dung sau <code><strong>Giải chi tiết</strong></code> (hoặc <code>Hướng dẫn giải chi tiết</code>) đưa vào phần <strong>Đáp án gợi ý</strong>.</div>
                 </div>
               </div>
               ${st.uploading
@@ -640,26 +692,50 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                 <div style="font-size:2rem;margin-bottom:8px;">📝</div>
                 <h3 style="margin:0 0 6px;">Chưa có đề thi thử nào trong Phòng luyện tập</h3>
                 <p style="margin:0;color:var(--text-secondary);font-size:0.88rem;">
-                  ${canAdd ? "Thầy/Cô hãy bấm nút <strong>Tải file Word / PDF lên</strong> ở trên để tạo Đề số 1 ngay." : "Giáo viên đang chuẩn bị đề thi thử. Em vui lòng quay lại sau nhé!"}
+                  ${canAdd ? "Thầy/Cô hãy bấm nút <strong>Tải file Word / PDF lên</strong> hoặc tạo đề thủ công ở trên để tạo Đề số 1 ngay." : "Giáo viên đang chuẩn bị đề thi thử. Em vui lòng quay lại sau nhé!"}
                 </p>
               </div>
             `
           : `
-              ${st.exams.length > 1
+              <div class="mock-lobby-filter-bar" role="tablist" aria-label="Lọc theo dạng đề thi">
+                <button type="button" class="btn btn-sm ${st.lobbyFormatFilter === "all" ? "btn-primary" : "btn-secondary"}" data-lobby-fmt="all">
+                  Tất cả đề (${st.exams.length})
+                </button>
+                <button type="button" class="btn btn-sm ${st.lobbyFormatFilter === EXAM_FORMAT_3PARTS ? "btn-primary" : "btn-secondary"}" data-lobby-fmt="${EXAM_FORMAT_3PARTS}">
+                  Dạng 1 · 3 phần chuẩn 2025 (${countFmt1})
+                </button>
+                <button type="button" class="btn btn-sm ${st.lobbyFormatFilter === EXAM_FORMAT_MCQ40 ? "btn-primary" : "btn-secondary"}" data-lobby-fmt="${EXAM_FORMAT_MCQ40}">
+                  Dạng 2 · 40 câu trắc nghiệm (${countFmt2})
+                </button>
+              </div>
+
+              ${filteredExams.length === 0
             ? `
+                  <div class="card" style="padding:32px 24px;text-align:center;">
+                    <div style="font-size:1.6rem;margin-bottom:6px;">📂</div>
+                    <div style="font-weight:700;margin-bottom:4px;">Chưa có đề nào thuộc dạng đề đang lọc</div>
+                    <p style="margin:0 0 12px;color:var(--text-secondary);font-size:0.86rem;">
+                      ${canAdd ? "Thầy/Cô có thể tải file Word/PDF hoặc tạo đề mới ở khung phía trên." : "Hãy chọn bộ lọc khác để xem các đề hiện có."}
+                    </p>
+                    <button type="button" class="btn btn-secondary btn-sm" data-lobby-fmt="all">Xem tất cả đề</button>
+                  </div>
+                `
+            : `
+              ${filteredExams.length > 1
+              ? `
                     <div class="sticky-sentinel" data-sticky-sub-sentinel aria-hidden="true"></div>
                     <div class="lesson-tabs-bar sticky-subnav mock-lobby-jump-bar" aria-label="Điều hướng nhanh các đề thi">
                       <div class="sticky-lessons-list">
-                        ${st.exams
-              .map(
-                (ex) => `
-                          <button type="button" class="lesson-pill-tab" data-jump-exam-card="${ex.id}" title="Đề số ${ex.order_number}">
+                        ${filteredExams
+                .map(
+                  (ex) => `
+                          <button type="button" class="lesson-pill-tab" data-jump-exam-card="${ex.id}" title="${escapeHtml(ex.title || `Đề số ${ex.order_number}`)} (${escapeHtml(getExamFormatLabel(ex))})">
                             <span class="lesson-pill-short">Đề ${ex.order_number}</span>
                             <span class="lesson-pill-full">Đề số ${ex.order_number}</span>
                           </button>
                         `
-              )
-              .join("")}
+                )
+                .join("")}
                       </div>
                       <div class="sticky-subnav-quick" aria-label="Chuyển nhanh mục học">
                         <button type="button" class="sticky-qtab" data-quick-tab="theory" title="1. Lý thuyết">LT</button>
@@ -670,86 +746,120 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                       </div>
                     </div>
                   `
-            : ""
-          }
+              : ""
+            }
               <div class="mock-exams-grid">
-                ${st.exams
-            .map(
-              (ex) => `
+                ${filteredExams
+              .map((ex) => {
+                const isMcq40 = getExamFormat(ex) === EXAM_FORMAT_MCQ40;
+                const fmtBadgeTxt = isMcq40
+                  ? ex.mcq_count && ex.mcq_count !== 40
+                    ? `Dạng 2 · ${ex.mcq_count} câu TN`
+                    : "Dạng 2 · 40 câu TN"
+                  : "Dạng 1 · 3 phần";
+                return `
                     <article class="mock-exam-card" id="mock-card-${ex.id}">
-                      <div class="mock-exam-card-head">
-                        <div class="mock-exam-kicker">${escapeHtml(ex.header_label || "PHÒNG LUYỆN TẬP")}</div>
+                      <div class="mock-exam-card-head ${isMcq40 ? "is-mcq40-head" : ""}">
+                        <div class="mock-exam-card-toprow">
+                          <div class="mock-exam-kicker">${escapeHtml(ex.header_label || "PHÒNG LUYỆN TẬP")}</div>
+                          <span class="mock-format-badge ${isMcq40 ? "is-mcq40" : "is-3parts"}">${escapeHtml(fmtBadgeTxt)}</span>
+                        </div>
                         <div class="mock-exam-stt-row">
                           <h3 class="mock-exam-title">${escapeHtml(ex.title || `Đề số ${ex.order_number}`)}</h3>
-                          <span class="mock-exam-time-badge">⏱ Thời gian: ${ex.duration_minutes || 45} phút</span>
+                          <span class="mock-exam-time-badge">⏱ Thời gian: ${ex.duration_minutes || (isMcq40 ? 50 : 45)} phút</span>
                         </div>
                         ${ex.subtitle
-                  ? `<div class="mock-exam-subtitle">${escapeHtml(ex.subtitle)}</div>`
-                  : ""
-                }
+                    ? `<div class="mock-exam-subtitle">${escapeHtml(ex.subtitle)}</div>`
+                    : ""
+                  }
                       </div>
 
+                      ${isMcq40
+                    ? `
+                      <div class="mock-exam-meta-grid cols-3">
+                        <div class="mock-meta-chip"><strong>${ex.mcq_count}</strong><span>Câu trắc nghiệm</span></div>
+                        <div class="mock-meta-chip"><strong>0,25đ</strong><span>Mỗi câu đúng</span></div>
+                        <div class="mock-meta-chip accent"><strong>${formatScoreVN(ex.max_score)}</strong><span>Thang điểm</span></div>
+                      </div>
+                    `
+                    : `
                       <div class="mock-exam-meta-grid">
                         <div class="mock-meta-chip"><strong>${ex.mcq_count}</strong><span>Phần I (TN)</span></div>
                         <div class="mock-meta-chip"><strong>${ex.tf_count}</strong><span>Phần II (Đ/S)</span></div>
                         <div class="mock-meta-chip"><strong>${ex.sa_count}</strong><span>Phần III (TLN)</span></div>
                         <div class="mock-meta-chip accent"><strong>${formatScoreVN(ex.max_score)}</strong><span>Thang điểm</span></div>
                       </div>
+                    `
+                  }
 
                       <div class="mock-exam-status-row">
                         <span>Tổng <strong>${ex.question_count}</strong> câu hỏi</span>
                         ${isTeacher
-                  ? `<span style="color:var(--text-muted);font-size:0.78rem;">Quản lý đề thi (Giáo viên)</span>`
-                  : ex.my_attempt_count > 0
-                  ? `<span class="pill pill-emerald">Điểm cao nhất: <strong>${formatScoreVN(ex.my_best_score)}/${formatScoreVN(ex.max_score)}</strong> (${ex.my_attempt_count} lượt)</span>`
-                  : `<span style="color:var(--text-muted);font-size:0.78rem;">Chưa làm bài</span>`
-                }
+                    ? `<span style="color:var(--text-muted);font-size:0.78rem;">Quản lý đề thi (Giáo viên)</span>`
+                    : ex.my_attempt_count > 0
+                      ? `<span class="pill pill-emerald">Điểm cao nhất: <strong>${formatScoreVN(ex.my_best_score)}/${formatScoreVN(ex.max_score)}</strong> (${ex.my_attempt_count} lượt)</span>`
+                      : `<span style="color:var(--text-muted);font-size:0.78rem;">Chưa làm bài</span>`
+                  }
                       </div>
 
                       ${canAdd
-                  ? `
+                    ? `
                             <div style="font-size:0.76rem;color:var(--text-muted);padding:0 16px 8px;display:flex;justify-content:space-between;gap:8px;">
                               <span>Người tạo: ${escapeHtml(ex.created_by_name || "Hệ thống")}</span>
                               <span>Tổng lượt làm: <strong>${ex.total_attempts || 0}</strong></span>
                             </div>
                           `
-                  : ""
-                }
+                    : ""
+                  }
 
                       <div class="mock-exam-actions">
                         ${!isTeacher
-                  ? `<button type="button" class="btn btn-primary btn-sm" data-start-exam="${ex.id}" style="flex:1;">
+                    ? `<button type="button" class="btn btn-primary btn-sm" data-start-exam="${ex.id}" style="flex:1;">
                              ▶ Bắt đầu làm bài
                            </button>`
-                  : ""
-                }
+                    : ""
+                  }
                         ${!isTeacher && ex.my_last_attempt_id
-                  ? `<button type="button" class="btn btn-secondary btn-sm" data-review-attempt="${ex.my_last_attempt_id}">Xem lại</button>`
-                  : ""
-                }
+                    ? `<button type="button" class="btn btn-secondary btn-sm" data-review-attempt="${ex.my_last_attempt_id}">Xem lại</button>`
+                    : ""
+                  }
                         ${canAdd
-                  ? `<button type="button" class="btn btn-secondary btn-sm" data-view-attempts="${ex.id}">Bảng điểm</button>`
-                  : ""
-                }
+                    ? `<button type="button" class="btn btn-secondary btn-sm" data-view-attempts="${ex.id}">Bảng điểm</button>`
+                    : ""
+                  }
                         ${canEditPublished
-                  ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-exam="${ex.id}">Sửa đề</button>`
-                  : ""
-                }
+                    ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-exam="${ex.id}">Sửa đề</button>`
+                    : ""
+                  }
                         ${canDelete
-                  ? `<button type="button" class="btn btn-danger btn-sm" data-delete-exam="${ex.id}" data-exam-stt="${ex.order_number}">Xoá</button>`
-                  : ""
-                }
+                    ? `<button type="button" class="btn btn-danger btn-sm" data-delete-exam="${ex.id}" data-exam-stt="${ex.order_number}">Xoá</button>`
+                    : ""
+                  }
                       </div>
                     </article>
-                  `
-            )
-            .join("")}
+                  `;
+              })
+              .join("")}
               </div>
+                `
+          }
             `
       }
     `;
 
-    // Bind upload events
+    // Bind lobby format filter
+    container.querySelectorAll("[data-lobby-fmt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        st.lobbyFormatFilter = btn.dataset.lobbyFmt || "all";
+        render();
+      });
+    });
+
+    // Bind upload format selector & file upload events
+    document.getElementById("mock-upload-format")?.addEventListener("change", (e) => {
+      st.uploadFormat = e.target.value || "auto";
+    });
+
     const fileInput = document.getElementById("mock-file-input");
     document.getElementById("btn-upload-mock-file")?.addEventListener("click", () => fileInput?.click());
     fileInput?.addEventListener("change", async (e) => {
@@ -766,19 +876,23 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       st.uploadPhase = "uploading";
       render();
       try {
-        const res = await api.parseMockExamBinary(file, (p) => {
-          st.uploadPercent = p.percent || 0;
-          st.uploadPhase = p.phase || "uploading";
-          const bar = document.querySelector(".mock-upload-progress-bar");
-          if (bar) bar.style.width = `${st.uploadPercent}%`;
-        });
+        const res = await api.parseMockExamBinary(
+          file,
+          (p) => {
+            st.uploadPercent = p.percent || 0;
+            st.uploadPhase = p.phase || "uploading";
+            const bar = document.querySelector(".mock-upload-progress-bar");
+            if (bar) bar.style.width = `${st.uploadPercent}%`;
+          },
+          st.uploadFormat
+        );
         st.editingExamId = null;
         st.draft = res.draft;
         st.draftWarnings = res.warnings || [];
         st.editorFilter = "all";
         st.view = "editor";
         showToast(
-          `Đã phân tích xong ${res.stats?.total_questions || 0} câu hỏi và ${res.stats?.images_count || 0} hình ảnh! Hãy kiểm tra & chau chuốt trước khi lưu.`,
+          `Đã phân tích xong (${res.stats?.exam_format_label || "Đề thi"}) — ${res.stats?.total_questions || 0} câu hỏi và ${res.stats?.images_count || 0} hình ảnh! Hãy kiểm tra & chau chuốt trước khi lưu.`,
           "success"
         );
       } catch (err) {
@@ -790,17 +904,20 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       }
     });
 
-    document.getElementById("btn-create-blank-mock")?.addEventListener("click", () => {
+    const openBlankDraft = (examFormat) => {
+      const isMcq40 = examFormat === EXAM_FORMAT_MCQ40;
       const nextStt = (st.exams.reduce((m, e) => Math.max(m, Number(e.order_number || 0)), 0) || 0) + 1;
       st.editingExamId = null;
       st.draft = {
         order_number: nextStt,
         header_label: "PHÒNG LUYỆN TẬP",
         title: `Đề số ${nextStt}`,
-        subtitle: "",
-        duration_minutes: 45,
+        subtitle: isMcq40 ? "Đề thi thử 40 câu trắc nghiệm" : "",
+        duration_minutes: isMcq40 ? 50 : 45,
+        exam_format: examFormat,
         source_filename: "",
         content: {
+          exam_format: examFormat,
           mcq: [
             {
               id: "mcq-1",
@@ -821,6 +938,13 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       st.editorFilter = "all";
       st.view = "editor";
       render();
+    };
+
+    document.getElementById("btn-create-blank-mock")?.addEventListener("click", () => {
+      openBlankDraft(EXAM_FORMAT_3PARTS);
+    });
+    document.getElementById("btn-create-mcq40-mock")?.addEventListener("click", () => {
+      openBlankDraft(EXAM_FORMAT_MCQ40);
     });
 
     // Bind exam actions
@@ -926,6 +1050,10 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
     }
     const stats = calcDraftStats(d);
     const c = d.content || { mcq: [], true_false: [], short_answer: [] };
+    const draftFmt = getExamFormat(d);
+    const isMcq40 = draftFmt === EXAM_FORMAT_MCQ40;
+    d.exam_format = draftFmt;
+    c.exam_format = draftFmt;
 
     const renderImagesBar = (partKey, qIdx, imgs) => `
       <div class="mock-ed-imgs-wrap">
@@ -964,20 +1092,29 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       </div>
     `;
 
-    const showMcq = st.editorFilter === "all" || st.editorFilter === "mcq";
-    const showTf = st.editorFilter === "all" || st.editorFilter === "true_false";
-    const showSa = st.editorFilter === "all" || st.editorFilter === "short_answer";
+    const showMcq = isMcq40 ? true : (st.editorFilter === "all" || st.editorFilter === "mcq");
+    const showTf = !isMcq40 && (st.editorFilter === "all" || st.editorFilter === "true_false");
+    const showSa = !isMcq40 && (st.editorFilter === "all" || st.editorFilter === "short_answer");
+
+    const edRangeChips = [];
+    if (isMcq40 && c.mcq.length > 10) {
+      for (let s = 1; s <= c.mcq.length; s += 10) {
+        const e = Math.min(c.mcq.length, s + 9);
+        edRangeChips.push({ start: s, label: `Câu ${s}–${e}` });
+      }
+    }
 
     container.innerHTML = `
       <div class="card mock-editor-topbar">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;">
           <div>
             <div class="mock-hero-kicker">XEM TRƯỚC &amp; CHỈNH SỬA ĐỀ THI TRƯỚC KHI XUẤT BẢN</div>
-            <h2 style="margin:4px 0 4px;font-size:1.2rem;">
-              ${escapeHtml(d.header_label || "PHÒNG LUYỆN TẬP")} — ${escapeHtml(d.title || `Đề số ${d.order_number}`)}
+            <h2 style="margin:4px 0 4px;font-size:1.2rem;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span>${escapeHtml(d.header_label || "PHÒNG LUYỆN TẬP")} — ${escapeHtml(d.title || `Đề số ${d.order_number}`)}</span>
+              <span class="mock-format-badge-inline ${isMcq40 ? "is-mcq40" : "is-3parts"}">${escapeHtml(getExamFormatLabel(d))}</span>
             </h2>
             <div style="font-size:0.82rem;color:var(--text-secondary);">
-              Thời gian: <strong>${d.duration_minutes || 45} phút</strong>
+              Thời gian: <strong>${d.duration_minutes || (isMcq40 ? 50 : 45)} phút</strong>
               ${d.source_filename ? ` · Nguồn: <code>${escapeHtml(d.source_filename)}</code>` : ""}
             </div>
           </div>
@@ -1001,7 +1138,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
           </div>
         </div>
 
-        <div class="mock-ed-meta-inputs">
+        <div class="mock-ed-meta-inputs has-format">
           <div class="form-group" style="margin:0;">
             <label>Tiêu đề số đề (mặc định theo STT upload)</label>
             <input type="text" class="form-control" id="ed-title" value="${escapeHtml(d.title || `Đề số ${d.order_number}`)}" />
@@ -1010,9 +1147,16 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
             <label>Ghi chú phụ (không bắt buộc)</label>
             <input type="text" class="form-control" id="ed-subtitle" placeholder="VD: Đề minh hoạ THPT 2026 - Sở GD..." value="${escapeHtml(d.subtitle || "")}" />
           </div>
-          <div class="form-group" style="margin:0;max-width:150px;">
+          <div class="form-group" style="margin:0;">
+            <label>Dạng đề thi</label>
+            <select class="form-control" id="ed-exam-format">
+              <option value="${EXAM_FORMAT_3PARTS}" ${!isMcq40 ? "selected" : ""}>Dạng 1 · 3 phần chuẩn 2025</option>
+              <option value="${EXAM_FORMAT_MCQ40}" ${isMcq40 ? "selected" : ""}>Dạng 2 · 40 câu trắc nghiệm</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;max-width:140px;">
             <label>Thời gian (phút)</label>
-            <input type="number" class="form-control" id="ed-duration" min="5" max="180" value="${Number(d.duration_minutes || 45)}" />
+            <input type="number" class="form-control" id="ed-duration" min="5" max="180" value="${Number(d.duration_minutes || (isMcq40 ? 50 : 45))}" />
           </div>
         </div>
 
@@ -1032,12 +1176,26 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
         : ""
       }
 
-        <div class="mock-ed-filter-bar">
-          <button type="button" class="btn btn-sm ${st.editorFilter === "all" ? "btn-primary" : "btn-secondary"}" data-ed-filter="all">Tất cả (${stats.total})</button>
-          <button type="button" class="btn btn-sm ${st.editorFilter === "mcq" ? "btn-primary" : "btn-secondary"}" data-ed-filter="mcq">Phần I · TN 4 chọn (${stats.mcq})</button>
-          <button type="button" class="btn btn-sm ${st.editorFilter === "true_false" ? "btn-primary" : "btn-secondary"}" data-ed-filter="true_false">Phần II · Đúng/Sai (${stats.tf})</button>
-          <button type="button" class="btn btn-sm ${st.editorFilter === "short_answer" ? "btn-primary" : "btn-secondary"}" data-ed-filter="short_answer">Phần III · Trả lời ngắn (${stats.sa})</button>
-        </div>
+        ${isMcq40
+        ? edRangeChips.length
+          ? `
+              <div class="mock-ed-filter-bar">
+                <span style="font-size:0.78rem;font-weight:700;color:var(--text-muted);align-self:center;">Đi nhanh:</span>
+                ${edRangeChips
+              .map((ch) => `<button type="button" class="btn btn-sm btn-secondary" data-ed-jump-mcq="ed-q-mcq-${ch.start}">${ch.label}</button>`)
+              .join("")}
+              </div>
+            `
+          : ""
+        : `
+            <div class="mock-ed-filter-bar">
+              <button type="button" class="btn btn-sm ${st.editorFilter === "all" ? "btn-primary" : "btn-secondary"}" data-ed-filter="all">Tất cả (${stats.total})</button>
+              <button type="button" class="btn btn-sm ${st.editorFilter === "mcq" ? "btn-primary" : "btn-secondary"}" data-ed-filter="mcq">Phần I · TN 4 chọn (${stats.mcq})</button>
+              <button type="button" class="btn btn-sm ${st.editorFilter === "true_false" ? "btn-primary" : "btn-secondary"}" data-ed-filter="true_false">Phần II · Đúng/Sai (${stats.tf})</button>
+              <button type="button" class="btn btn-sm ${st.editorFilter === "short_answer" ? "btn-primary" : "btn-secondary"}" data-ed-filter="short_answer">Phần III · Trả lời ngắn (${stats.sa})</button>
+            </div>
+          `
+      }
       </div>
 
       ${st.showGenotypeTool
@@ -1117,15 +1275,21 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       ${showMcq
         ? `
             <div class="mock-part-heading-bar">
-              <h3>PHẦN I. Trắc nghiệm nhiều phương án lựa chọn (${c.mcq.length} câu · 0,25đ/câu)</h3>
-              <button type="button" class="btn btn-sm btn-secondary" data-add-q="mcq">+ Thêm câu Phần I</button>
+              <h3>${isMcq40 ? `DẠNG 2 · ĐỀ TRẮC NGHIỆM 4 LỰA CHỌN (${c.mcq.length} câu · 0,25đ/câu)` : `PHẦN I. Trắc nghiệm nhiều phương án lựa chọn (${c.mcq.length} câu · 0,25đ/câu)`}</h3>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-secondary" data-add-q="mcq">${isMcq40 ? "+ Thêm câu" : "+ Thêm câu Phần I"}</button>
+                ${isMcq40 && c.mcq.length < 40
+            ? `<button type="button" class="btn btn-sm btn-primary" id="btn-ed-fill-40">+ Thêm nhanh đủ 40 câu</button>`
+            : ""
+          }
+              </div>
             </div>
             ${c.mcq
           .map(
             (q, idx) => `
-                <div class="card mock-ed-qcard">
+                <div class="card mock-ed-qcard" id="ed-q-mcq-${idx + 1}">
                   <div class="mock-ed-qhead">
-                    <span class="pill pill-primary">Phần I · Câu ${idx + 1}</span>
+                    <span class="pill pill-primary">${isMcq40 ? `Câu ${idx + 1}` : `Phần I · Câu ${idx + 1}`}</span>
                     <div style="display:flex;align-items:center;gap:8px;">
                       <span class="pill ${q.correct_index !== null && q.correct_index !== undefined ? "pill-emerald" : "pill-amber"}">
                         ${q.correct_index !== null && q.correct_index !== undefined ? `Đáp án: ${LETTERS[q.correct_index]}` : "Chưa chọn đáp án"}
@@ -1288,7 +1452,58 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       d.subtitle = e.target.value;
     });
     document.getElementById("ed-duration")?.addEventListener("input", (e) => {
-      d.duration_minutes = Math.max(5, Math.min(180, Number(e.target.value) || 45));
+      d.duration_minutes = Math.max(5, Math.min(180, Number(e.target.value) || (isMcq40 ? 50 : 45)));
+    });
+    document.getElementById("ed-exam-format")?.addEventListener("change", (e) => {
+      const nextFmt = e.target.value === EXAM_FORMAT_MCQ40 ? EXAM_FORMAT_MCQ40 : EXAM_FORMAT_3PARTS;
+      if (nextFmt === EXAM_FORMAT_MCQ40) {
+        const hasOther = (d.content.true_false || []).length > 0 || (d.content.short_answer || []).length > 0;
+        if (
+          hasOther &&
+          !window.confirm(
+            "Chuyển sang Dạng 2 (40 câu trắc nghiệm) sẽ bỏ các câu ở Phần II (Đúng/Sai) và Phần III (Trả lời ngắn). Thầy/Cô có muốn chuyển không?"
+          )
+        ) {
+          e.target.value = EXAM_FORMAT_3PARTS;
+          return;
+        }
+        d.content.true_false = [];
+        d.content.short_answer = [];
+        if (Number(d.duration_minutes) === 45) d.duration_minutes = 50;
+      } else {
+        if (Number(d.duration_minutes) === 50) d.duration_minutes = 45;
+      }
+      d.exam_format = nextFmt;
+      d.content.exam_format = nextFmt;
+      st.editorFilter = "all";
+      render();
+    });
+
+    document.querySelectorAll("[data-ed-jump-mcq]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const el = document.getElementById(btn.dataset.edJumpMcq);
+        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+
+    document.getElementById("btn-ed-fill-40")?.addEventListener("click", () => {
+      const arr = d.content.mcq || [];
+      while (arr.length < 40) {
+        const nextNum = arr.length + 1;
+        arr.push({
+          id: `mcq-${nextNum}`,
+          orig_num: nextNum,
+          question: "",
+          images: [],
+          tables: [],
+          options: ["", "", "", ""],
+          correct_index: null,
+          explanation: "",
+        });
+      }
+      d.content.mcq = arr;
+      showToast("Đã bổ sung đủ khung 40 câu trắc nghiệm!", "success");
+      render();
     });
 
     document.getElementById("btn-ed-cancel")?.addEventListener("click", () => {
@@ -1469,7 +1684,14 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
         showToast("Đề thi cần ít nhất 1 câu hỏi.", "error");
         return;
       }
-      // Chuẩn hóa lại ID từng câu trước khi lưu
+      // Chuẩn hóa lại ID từng câu & dạng đề trước khi lưu
+      const saveFmt = getExamFormat(d);
+      d.exam_format = saveFmt;
+      d.content.exam_format = saveFmt;
+      if (saveFmt === EXAM_FORMAT_MCQ40) {
+        d.content.true_false = [];
+        d.content.short_answer = [];
+      }
       (d.content.mcq || []).forEach((q, i) => {
         q.id = `mcq-${i + 1}`;
         q.orig_num = i + 1;
@@ -1489,7 +1711,8 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
         const payload = {
           title: (d.title || "").trim() || `Đề số ${d.order_number || 1}`,
           subtitle: (d.subtitle || "").trim(),
-          duration_minutes: Number(d.duration_minutes || 45),
+          duration_minutes: Number(d.duration_minutes || (saveFmt === EXAM_FORMAT_MCQ40 ? 50 : 45)),
+          exam_format: saveFmt,
           source_filename: d.source_filename || "",
           content: d.content,
         };
@@ -1497,6 +1720,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
           ? await api.updateMockExam(st.editingExamId, payload)
           : await api.createMockExam(payload);
         showToast(res.message || "Đã lưu đề thi thành công!", "success");
+        st.savingDraft = false;
         st.draft = null;
         st.editingExamId = null;
         st.view = "lobby";
@@ -1690,14 +1914,15 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
     });
   }
 
-  // ================== VIEW 3: TAKING EXAM (45-MIN CLOCK + STRICT 100% SUBMIT) ==================
+  // ================== VIEW 3: TAKING EXAM (LIVE CLOCK + STRICT 100% SUBMIT) ==================
   function startExamSession(exam) {
     stopMockExamTimers();
     const now = new Date();
+    const durMin = Number(exam.duration_minutes) || (getExamFormat(exam) === EXAM_FORMAT_MCQ40 ? 50 : 45);
     st.activeExam = exam;
     st.startedAtDate = now;
     st.startedAtIso = nowVnIso();
-    st.durationSecondsLimit = (Number(exam.duration_minutes) || 45) * 60;
+    st.durationSecondsLimit = durMin * 60;
     st.elapsedSeconds = 0;
     st.answers = { mcq: {}, true_false: {}, short_answer: {} };
     st.submitting = false;
@@ -1716,7 +1941,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       }
       if (remaining === 0 && !st.submitting) {
         stopMockExamTimers();
-        showToast("Hết thời gian 45 phút! Hệ thống đang tự động nộp bài và chấm điểm...", "info");
+        showToast(`Hết thời gian ${durMin} phút! Hệ thống đang tự động nộp bài và chấm điểm...`, "info");
         submitActiveExam(true);
       }
     }, 1000);
@@ -1861,17 +2086,27 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       return render();
     }
     const c = ex.content || { mcq: [], true_false: [], short_answer: [] };
+    const isMcq40 = getExamFormat(ex) === EXAM_FORMAT_MCQ40;
+    const durMin = Number(ex.duration_minutes) || (isMcq40 ? 50 : 45);
     const comp = calcCompletion(ex, st.answers);
     const remaining = Math.max(0, st.durationSecondsLimit - st.elapsedSeconds);
     const startClock = st.startedAtDate ? formatClockHMS(st.startedAtDate) : "--:--:--";
     const startDay = st.startedAtDate ? formatDateDMY(st.startedAtDate) : "";
 
+    const mcqJumpRanges = [];
+    if (isMcq40 && (c.mcq || []).length > 10) {
+      for (let i = 0; i < c.mcq.length; i += 10) {
+        const end = Math.min(c.mcq.length, i + 10);
+        mcqJumpRanges.push({ targetId: `mock-q-${c.mcq[i].id}`, label: `Câu ${i + 1}–${end}` });
+      }
+    }
+
     container.innerHTML = `
       <!-- Official Exam Header -->
-      <div class="mock-exam-paper-header">
-        <div class="mock-paper-kicker">${escapeHtml(ex.header_label || "PHÒNG LUYỆN TẬP")}</div>
+      <div class="mock-exam-paper-header ${isMcq40 ? "is-mcq40-head" : ""}">
+        <div class="mock-paper-kicker">${escapeHtml(ex.header_label || "PHÒNG LUYỆN TẬP")} · ${escapeHtml(getExamFormatLabel(ex).toUpperCase())}</div>
         <h1 class="mock-paper-title">${escapeHtml(ex.title || `Đề số ${ex.order_number}`)}</h1>
-        <div class="mock-paper-time">Thời gian: ${ex.duration_minutes || 45} phút</div>
+        <div class="mock-paper-time">Thời gian: ${durMin} phút</div>
         ${ex.subtitle ? `<div class="mock-paper-sub">${escapeHtml(ex.subtitle)}</div>` : ""}
       </div>
 
@@ -1891,7 +2126,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
           <div class="mock-clock-item highlight">
             <span class="mock-clock-lbl">Thời gian còn lại</span>
             <strong class="mock-clock-val countdown" id="mock-clock-remaining">${formatDuration(remaining)}</strong>
-            <span class="mock-clock-sub">Đếm ngược ${ex.duration_minutes || 45} phút</span>
+            <span class="mock-clock-sub">Đếm ngược ${durMin} phút</span>
           </div>
         </div>
 
@@ -1917,15 +2152,23 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
           </div>
         </div>
 
-        ${(c.mcq || []).length || (c.true_false || []).length || (c.short_answer || []).length
-        ? `
+        ${isMcq40
+        ? mcqJumpRanges.length
+          ? `
+              <div class="mock-part-jump-bar" aria-label="Chuyển nhanh nhóm câu hỏi">
+                ${mcqJumpRanges.map((rg) => `<button type="button" class="mock-part-chip" data-jump-mock-part="${rg.targetId}">${rg.label}</button>`).join("")}
+              </div>
+            `
+          : ""
+        : (c.mcq || []).length || (c.true_false || []).length || (c.short_answer || []).length
+          ? `
               <div class="mock-part-jump-bar" aria-label="Chuyển nhanh phần thi">
                 ${(c.mcq || []).length ? `<button type="button" class="mock-part-chip" data-jump-mock-part="mock-part-1">Phần I (${c.mcq.length} câu)</button>` : ""}
                 ${(c.true_false || []).length ? `<button type="button" class="mock-part-chip" data-jump-mock-part="mock-part-2">Phần II (${c.true_false.length} câu)</button>` : ""}
                 ${(c.short_answer || []).length ? `<button type="button" class="mock-part-chip" data-jump-mock-part="mock-part-3">Phần III (${c.short_answer.length} câu)</button>` : ""}
               </div>
             `
-        : ""
+          : ""
       }
       </div>
 
@@ -1935,8 +2178,11 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
           ${(c.mcq || []).length
         ? `
                 <div class="mock-section-banner" id="mock-part-1">
-                  <strong>PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn</strong>
-                  <span>Thí sinh trả lời từ câu 1 đến câu ${c.mcq.length}. Mỗi câu hỏi thí sinh chỉ chọn một phương án (0,25 điểm/câu).</span>
+                  <strong>${isMcq40 ? `ĐỀ THI TRẮC NGHIỆM KHÁCH QUAN (${c.mcq.length} CÂU)` : "PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn"}</strong>
+                  <span>${isMcq40
+            ? `Thí sinh trả lời từ câu 1 đến câu ${c.mcq.length}. Mỗi câu hỏi thí sinh chỉ chọn một phương án (0,25 điểm/câu · Tổng ${formatScoreVN(c.mcq.length * 0.25)} điểm).`
+            : `Thí sinh trả lời từ câu 1 đến câu ${c.mcq.length}. Mỗi câu hỏi thí sinh chỉ chọn một phương án (0,25 điểm/câu).`
+          }</span>
                 </div>
                 ${c.mcq
           .map(
@@ -2049,7 +2295,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
           <div style="font-weight:700;font-size:0.88rem;margin-bottom:8px;">Bảng điều hướng câu hỏi</div>
           ${(c.mcq || []).length
         ? `
-                <div class="mock-nav-group-title">Phần I (${c.mcq.length} câu)</div>
+                <div class="mock-nav-group-title">${isMcq40 ? `Danh sách câu hỏi (${c.mcq.length} câu)` : `Phần I (${c.mcq.length} câu)`}</div>
                 <div class="mock-nav-chips">
                   ${c.mcq.map((q, i) => `<button type="button" class="mock-nav-chip" data-nav-q="${q.id}">${i + 1}</button>`).join("")}
                 </div>
@@ -2076,7 +2322,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       }
           <div style="margin-top:12px;font-size:0.74rem;color:var(--text-muted);line-height:1.5;">
             <span class="mock-legend-dot done"></span> Đã xong &nbsp;
-            <span class="mock-legend-dot partial"></span> Làm dở &nbsp;
+            ${isMcq40 ? "" : `<span class="mock-legend-dot partial"></span> Làm dở &nbsp;`}
             <span class="mock-legend-dot"></span> Chưa làm
           </div>
         </aside>
@@ -2166,6 +2412,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
     const ex = rd.exam;
     const res = rd.result;
     const c = ex.content || { mcq: [], true_false: [], short_answer: [] };
+    const isMcq40 = getExamFormat(ex) === EXAM_FORMAT_MCQ40;
     const mcqMap = Object.fromEntries((res.details?.mcq || []).map((x) => [x.id, x]));
     const tfMap = Object.fromEntries((res.details?.true_false || []).map((x) => [x.id, x]));
     const saMap = Object.fromEntries((res.details?.short_answer || []).map((x) => [x.id, x]));
@@ -2174,7 +2421,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       <div class="card mock-result-hero">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;">
           <div>
-            <div class="mock-hero-kicker">${escapeHtml(ex.header_label || "PHÒNG LUYỆN TẬP")} · KẾT QUẢ CHẤM ĐIỂM CHÍNH THỨC</div>
+            <div class="mock-hero-kicker">${escapeHtml(ex.header_label || "PHÒNG LUYỆN TẬP")} · ${escapeHtml(getExamFormatLabel(ex).toUpperCase())} · KẾT QUẢ CHẤM ĐIỂM</div>
             <h2 style="margin:4px 0 6px;font-size:1.3rem;">${escapeHtml(ex.title || `Đề số ${ex.order_number}`)}</h2>
             <div style="font-size:0.84rem;color:var(--text-secondary);display:flex;flex-wrap:wrap;gap:12px;">
               ${rd.reviewerName ? `<span>Thí sinh: <strong>${escapeHtml(rd.reviewerName)}</strong></span>` : ""}
@@ -2189,28 +2436,51 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
           </div>
         </div>
 
-        <div class="mock-rubric-grid">
-          <div class="mock-rubric-card">
-            <div class="mock-rubric-title">Phần I · Trắc nghiệm 4 lựa chọn</div>
-            <div class="mock-rubric-score">${formatScoreVN(res.part1_score)} / ${formatScoreVN(res.part1_max)} điểm</div>
-            <div class="mock-rubric-sub">Đúng ${res.part1_correct} / ${c.mcq.length} câu (0,25đ / câu)</div>
-          </div>
-          <div class="mock-rubric-card">
-            <div class="mock-rubric-title">Phần II · Trắc nghiệm Đúng / Sai</div>
-            <div class="mock-rubric-score">${formatScoreVN(res.part2_score)} / ${formatScoreVN(res.part2_max)} điểm</div>
-            <div class="mock-rubric-sub">Đúng trọn 4 ý: ${res.part2_correct_full} / ${c.true_false.length} câu (0,1 / 0,25 / 0,5 / 1,0đ)</div>
-          </div>
-          <div class="mock-rubric-card">
-            <div class="mock-rubric-title">Phần III · Trả lời ngắn</div>
-            <div class="mock-rubric-score">${formatScoreVN(res.part3_score)} / ${formatScoreVN(res.part3_max)} điểm</div>
-            <div class="mock-rubric-sub">Đúng ${res.part3_correct} / ${c.short_answer.length} câu (0,25đ / câu)</div>
-          </div>
-        </div>
+        ${isMcq40
+        ? `
+            <div class="mock-rubric-grid cols-2">
+              <div class="mock-rubric-card">
+                <div class="mock-rubric-title">Trắc nghiệm 4 lựa chọn (Dạng 2)</div>
+                <div class="mock-rubric-score">Đúng ${res.part1_correct} / ${c.mcq.length} câu</div>
+                <div class="mock-rubric-sub">Mỗi câu trả lời đúng được tính 0,25 điểm (sai/bỏ trống: 0 điểm)</div>
+              </div>
+              <div class="mock-rubric-card">
+                <div class="mock-rubric-title">Tổng điểm &amp; Tỉ lệ đạt</div>
+                <div class="mock-rubric-score">${formatScoreVN(res.score)} / ${formatScoreVN(res.max_score)} điểm</div>
+                <div class="mock-rubric-sub">Tỉ lệ chính xác: <strong>${c.mcq.length ? Math.round((res.part1_correct / c.mcq.length) * 100) : 0}%</strong></div>
+              </div>
+            </div>
 
-        <div class="mock-rubric-note">
-          <strong>Thang điểm công bố (Bộ GD&amp;ĐT — CT GDPT 2018):</strong>
-          Phần I tính <strong>0,25 điểm/câu</strong>; Phần II tính lũy tiến theo số ý đúng trong mỗi câu (1 ý = <strong>0,1đ</strong>, 2 ý = <strong>0,25đ</strong>, 3 ý = <strong>0,5đ</strong>, 4 ý = <strong>1,0đ</strong>); Phần III tính <strong>0,25 điểm/câu</strong>.
-        </div>
+            <div class="mock-rubric-note">
+              <strong>Thang điểm áp dụng (Dạng 2 · 40 câu trắc nghiệm):</strong>
+              Gồm 1 phần trắc nghiệm 4 phương án A, B, C, D — mỗi câu trả lời đúng được <strong>0,25 điểm</strong> (40 câu = <strong>10,00 điểm</strong>).
+            </div>
+          `
+        : `
+            <div class="mock-rubric-grid">
+              <div class="mock-rubric-card">
+                <div class="mock-rubric-title">Phần I · Trắc nghiệm 4 lựa chọn</div>
+                <div class="mock-rubric-score">${formatScoreVN(res.part1_score)} / ${formatScoreVN(res.part1_max)} điểm</div>
+                <div class="mock-rubric-sub">Đúng ${res.part1_correct} / ${c.mcq.length} câu (0,25đ / câu)</div>
+              </div>
+              <div class="mock-rubric-card">
+                <div class="mock-rubric-title">Phần II · Trắc nghiệm Đúng / Sai</div>
+                <div class="mock-rubric-score">${formatScoreVN(res.part2_score)} / ${formatScoreVN(res.part2_max)} điểm</div>
+                <div class="mock-rubric-sub">Đúng trọn 4 ý: ${res.part2_correct_full} / ${c.true_false.length} câu (0,1 / 0,25 / 0,5 / 1,0đ)</div>
+              </div>
+              <div class="mock-rubric-card">
+                <div class="mock-rubric-title">Phần III · Trả lời ngắn</div>
+                <div class="mock-rubric-score">${formatScoreVN(res.part3_score)} / ${formatScoreVN(res.part3_max)} điểm</div>
+                <div class="mock-rubric-sub">Đúng ${res.part3_correct} / ${c.short_answer.length} câu (0,25đ / câu)</div>
+              </div>
+            </div>
+
+            <div class="mock-rubric-note">
+              <strong>Thang điểm công bố (Bộ GD&amp;ĐT — CT GDPT 2018):</strong>
+              Phần I tính <strong>0,25 điểm/câu</strong>; Phần II tính lũy tiến theo số ý đúng trong mỗi câu (1 ý = <strong>0,1đ</strong>, 2 ý = <strong>0,25đ</strong>, 3 ý = <strong>0,5đ</strong>, 4 ý = <strong>1,0đ</strong>); Phần III tính <strong>0,25 điểm/câu</strong>.
+            </div>
+          `
+      }
 
         <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
           <button type="button" class="btn btn-primary" id="btn-retake-mock">↻ Làm lại đề này</button>
@@ -2222,7 +2492,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       <div class="mock-review-list">
         ${c.mcq.length
         ? `
-              <div class="mock-section-banner"><strong>PHẦN I · Chi tiết chấm bài &amp; Đáp án gợi ý</strong></div>
+              <div class="mock-section-banner"><strong>${isMcq40 ? `Chi tiết chấm bài (${c.mcq.length} câu trắc nghiệm) &amp; Đáp án gợi ý` : "PHẦN I · Chi tiết chấm bài &amp; Đáp án gợi ý"}</strong></div>
               ${c.mcq
           .map((q, idx) => {
             const r = mcqMap[q.id] || {};
@@ -2377,14 +2647,16 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
 
   function renderAttempts() {
     const ex = st.attemptsExam;
+    const isMcq40 = getExamFormat(ex) === EXAM_FORMAT_MCQ40;
     const attPage = attemptsPgStore.paginate("mock_attempts_scoreboard", st.attemptsList || [], 10);
     container.innerHTML = `
       <div class="card" style="padding:20px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
           <div>
             <div class="mock-hero-kicker">BẢNG ĐIỂM &amp; LỊCH SỬ LÀM BÀI</div>
-            <h2 style="margin:2px 0 0;font-size:1.18rem;">
-              ${escapeHtml(ex?.header_label || "PHÒNG LUYỆN TẬP")} — ${escapeHtml(ex?.title || `Đề số ${ex?.order_number || ""}`)}
+            <h2 style="margin:2px 0 0;font-size:1.18rem;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span>${escapeHtml(ex?.header_label || "PHÒNG LUYỆN TẬP")} — ${escapeHtml(ex?.title || `Đề số ${ex?.order_number || ""}`)}</span>
+              <span class="mock-format-badge-inline ${isMcq40 ? "is-mcq40" : "is-3parts"}">${escapeHtml(getExamFormatLabel(ex))}</span>
             </h2>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-att-back">← Quay lại danh sách đề</button>
@@ -2402,7 +2674,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                       <th>Lớp</th>
                       <th>Bắt đầu</th>
                       <th>Thời gian làm</th>
-                      <th>Phần I / II / III</th>
+                      <th>${isMcq40 ? "Số câu đúng" : "Phần I / II / III"}</th>
                       <th>Tổng điểm</th>
                       <th>Chi tiết</th>
                     </tr>
@@ -2417,7 +2689,10 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                           <td>${escapeHtml(a.class_name || "—")}</td>
                           <td style="font-size:0.8rem;">${formatDateTimeVN(a.started_at)}</td>
                           <td>${formatDuration(a.duration_seconds)}</td>
-                          <td style="font-size:0.8rem;">${formatScoreVN(a.part1_score)} / ${formatScoreVN(a.part2_score)} / ${formatScoreVN(a.part3_score)}</td>
+                          <td style="font-size:0.8rem;">${isMcq40
+                ? `<strong>${a.correct_count || 0} / ${a.total_questions || 0}</strong> câu`
+                : `${formatScoreVN(a.part1_score)} / ${formatScoreVN(a.part2_score)} / ${formatScoreVN(a.part3_score)}`
+              }</td>
                           <td><strong style="color:var(--primary);font-size:0.95rem;">${formatScoreVN(a.score)} / ${formatScoreVN(a.max_score)}</strong></td>
                           <td><button type="button" class="btn btn-secondary btn-sm" data-open-att="${a.id}">Xem bài</button></td>
                         </tr>

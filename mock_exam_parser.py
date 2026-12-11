@@ -1,10 +1,12 @@
 """
 Bộ phân tích đề thi thử Tốt nghiệp THPT (Sinh học 12 - CT GDPT 2018) từ file Word (.docx) hoặc PDF (.pdf).
 Tính năng:
-  - Hỗ trợ chuẩn cấu trúc 3 phần Bộ GD&ĐT:
-      + Phần I: Trắc nghiệm nhiều phương án lựa chọn (A, B, C, D) — 0,25đ / câu
-      + Phần II: Trắc nghiệm Đúng / Sai (4 ý a, b, c, d) — 0,1 / 0,25 / 0,5 / 1,0đ
-      + Phần III: Trắc nghiệm trả lời ngắn — 0,25đ / câu
+  - Hỗ trợ 2 dạng đề thi chuẩn:
+      + Dạng 1 (format_2025_3parts) — 3 phần chuẩn Bộ GD&ĐT 2025:
+          • Phần I: Trắc nghiệm nhiều phương án lựa chọn (A, B, C, D) — 0,25đ / câu
+          • Phần II: Trắc nghiệm Đúng / Sai (4 ý a, b, c, d) — 0,1 / 0,25 / 0,5 / 1,0đ
+          • Phần III: Trắc nghiệm trả lời ngắn — 0,25đ / câu
+      + Dạng 2 (format_1part_mcq) — 40 câu trắc nghiệm (1 phần 4 phương án A, B, C, D — 0,25đ / câu)
   - Tự động trích xuất công thức toán/sinh Word OMML (<m:oMath>)
   - Tự động trích xuất hình ảnh nhúng trong .docx và .pdf dưới dạng Data URL gọn nhẹ (bền vững trên cả SQLite & Wasmer Edge MySQL)
   - Tự động nhận diện đáp án từ:
@@ -45,6 +47,40 @@ except ImportError:
 LETTER_TO_IDX = {"A": 0, "B": 1, "C": 2, "D": 3}
 IDX_TO_LETTER = {0: "A", 1: "B", 2: "C", 3: "D"}
 
+EXAM_FORMAT_3PARTS = "format_2025_3parts"
+EXAM_FORMAT_MCQ40 = "format_1part_mcq"
+
+
+def resolve_exam_format(content: Optional[Dict[str, Any]], explicit_format: Optional[str] = None) -> str:
+    """
+    Chuẩn hóa dạng đề thi thử TN THPT:
+      - 'format_2025_3parts': Dạng 1 — 3 phần chuẩn 2025 (Phần I TN 4 lựa chọn, Phần II Đúng/Sai, Phần III Trả lời ngắn)
+      - 'format_1part_mcq': Dạng 2 — 40 câu trắc nghiệm (1 phần chỉ gồm trắc nghiệm 4 lựa chọn, 0,25đ/câu)
+    Tương thích ngược 100% với đề cũ chưa lưu trường exam_format trong content_json.
+    """
+    cand = (explicit_format or "").strip()
+    if not cand and isinstance(content, dict):
+        cand = str(content.get("exam_format") or "").strip()
+    if cand in (EXAM_FORMAT_3PARTS, EXAM_FORMAT_MCQ40):
+        return cand
+    if isinstance(content, dict):
+        tf_cnt = len(content.get("true_false") or [])
+        sa_cnt = len(content.get("short_answer") or [])
+        mcq_cnt = len(content.get("mcq") or [])
+        if tf_cnt > 0 or sa_cnt > 0:
+            return EXAM_FORMAT_3PARTS
+        if mcq_cnt > 0:
+            return EXAM_FORMAT_MCQ40
+    return EXAM_FORMAT_3PARTS
+
+
+def get_exam_format_label(exam_format: str, mcq_count: int = 0) -> str:
+    if exam_format == EXAM_FORMAT_MCQ40:
+        if mcq_count and mcq_count != 40:
+            return f"Dạng 2 · Trắc nghiệm ({mcq_count} câu)"
+        return "Dạng 2 · 40 câu trắc nghiệm"
+    return "Dạng 1 · 3 phần chuẩn 2025"
+
 RE_PART1 = re.compile(
     r"^\s*(?:PHẦN\s*(?:I|1)\b|I\s*[\.\:\-]\s*(?:CÂU\s+HỎI\s+)?TRẮC\s+NGHIỆM\s+(?:NHIỀU|4\s+PHƯƠNG\s+ÁN|KHÁCH\s+QUAN))",
     re.IGNORECASE,
@@ -58,7 +94,7 @@ RE_PART3 = re.compile(
     re.IGNORECASE,
 )
 RE_ANSWER_SECTION = re.compile(
-    r"^\s*(?:BẢNG\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN\s*(?:CHÍNH\s+THỨC|CHI\s+TIẾT|THAM\s+KHẢO|VÀ\s+HƯỚNG\s+DẪN(?:\s+GIẢI(?:\s+CHI\s+TIẾT)?)?|&\s*HƯỚNG\s+DẪN(?:\s+GIẢI(?:\s+CHI\s+TIẾT)?)?|ĐỀ\s+THI)?|HƯỚNG\s+DẪN\s+CHẤM|HƯỚNG\s+DẪN\s+GIẢI\s+CHI\s+TIẾT|LỜI\s+GIẢI\s+CHI\s+TIẾT)\s*[:\-–.]?\s*$",
+    r"^\s*(?:BẢNG\s+ĐÁP\s+ÁN(?:\s+(?:CHÍNH\s+THỨC|CHI\s+TIẾT|THAM\s+KHẢO|ĐỀ\s+THI|ĐỀ\s+SỐ\s*\d+|MÃ\s+ĐỀ\s*\w+))?|ĐÁP\s+ÁN\s*(?:CHÍNH\s+THỨC|CHI\s+TIẾT|THAM\s+KHẢO|VÀ\s+HƯỚNG\s+DẪN(?:\s+GIẢI(?:\s+CHI\s+TIẾT)?)?|&\s*HƯỚNG\s+DẪN(?:\s+GIẢI(?:\s+CHI\s+TIẾT)?)?|ĐỀ\s+THI|ĐỀ\s+SỐ\s*\d+|MÃ\s+ĐỀ\s*\w+)?|HƯỚNG\s+DẪN\s+CHẤM|HƯỚNG\s+DẪN\s+GIẢI\s+CHI\s+TIẾT|LỜI\s+GIẢI\s+CHI\s+TIẾT)\s*[:\-–.]?\s*$",
     re.IGNORECASE,
 )
 RE_Q_START = re.compile(r"^\s*(?:Câu|Question|Bài)\s*(\d+)\s*[:\.\-–\)]?\s*(.*)$", re.IGNORECASE)
@@ -559,6 +595,7 @@ def _extract_docx_elements(file_bytes: bytes) -> List[Dict[str, Any]]:
         def parse_table(tbl_el) -> Dict[str, Any]:
             rows: List[List[str]] = []
             spans: List[List[Dict[str, Any]]] = []
+            cell_marks: List[List[List[str]]] = []
             imgs: List[str] = []
             image_items: List[Dict[str, Any]] = []
             for tr in tbl_el:
@@ -566,6 +603,7 @@ def _extract_docx_elements(file_bytes: bytes) -> List[Dict[str, Any]]:
                     continue
                 row: List[str] = []
                 row_spans: List[Dict[str, Any]] = []
+                row_marks: List[List[str]] = []
                 for tc in tr:
                     if _local_tag(tc) != "tc":
                         continue
@@ -590,11 +628,15 @@ def _extract_docx_elements(file_bytes: bytes) -> List[Dict[str, Any]]:
                                     vmerge = "restart" if vm_val == "restart" else "continue"
                             break
                     cell_lines: List[str] = []
+                    c_marks: List[str] = []
                     for ch in tc:
                         if _local_tag(ch) == "p":
                             p = parse_paragraph(ch)
                             if p["text"]:
                                 cell_lines.append(p["text"])
+                            for ml in p.get("marked_letters") or []:
+                                if ml not in c_marks:
+                                    c_marks.append(ml)
                             for im_obj in p.get("image_items") or []:
                                 if im_obj["src"] not in imgs:
                                     imgs.append(im_obj["src"])
@@ -602,13 +644,23 @@ def _extract_docx_elements(file_bytes: bytes) -> List[Dict[str, Any]]:
                     cell_txt = "\n".join(cell_lines).strip()
                     row.append(cell_txt)
                     row_spans.append({"colspan": colspan, "vmerge": vmerge})
+                    row_marks.append(c_marks)
                     for _ in range(colspan - 1):
                         row.append("")
                         row_spans.append({"colspan": 0, "vmerge": ""})
+                        row_marks.append([])
                 if any(c for c in row) or any(sp.get("vmerge") for sp in row_spans):
                     rows.append(row)
                     spans.append(row_spans)
-            return {"type": "table", "rows": rows, "spans": spans, "images": imgs, "image_items": image_items}
+                    cell_marks.append(row_marks)
+            return {
+                "type": "table",
+                "rows": rows,
+                "spans": spans,
+                "cell_marks": cell_marks,
+                "images": imgs,
+                "image_items": image_items,
+            }
 
         if "word/document.xml" not in names:
             raise ValueError("File Word (.docx) không hợp lệ: thiếu word/document.xml.")
@@ -773,6 +825,7 @@ def _parse_tf_string(val_str: str) -> Optional[List[Optional[bool]]]:
 
 def _parse_answer_key_section(
     ans_elements: List[Dict[str, Any]],
+    force_mcq_only: bool = False,
 ) -> Tuple[Dict[int, int], Dict[int, List[Optional[bool]]], Dict[int, List[str]], Dict[Tuple[str, int], str]]:
     """
     Phân tích mục ĐÁP ÁN / HƯỚNG DẪN GIẢI ở cuối đề thi (cả văn bản lẫn bảng).
@@ -795,22 +848,22 @@ def _parse_answer_key_section(
                 cur_part = "mcq"
                 cur_exp_target = None
                 continue
-            if RE_PART2.match(txt) or re.search(r"PHẦN\s*(?:II|2)\b|ĐÚNG\s*[/\-–]?\s*SAI", txt, re.IGNORECASE):
+            if not force_mcq_only and (RE_PART2.match(txt) or re.search(r"PHẦN\s*(?:II|2)\b|ĐÚNG\s*[/\-–]?\s*SAI", txt, re.IGNORECASE)):
                 cur_part = "true_false"
                 cur_exp_target = None
                 continue
-            if RE_PART3.match(txt) or re.search(r"PHẦN\s*(?:III|3)\b|TRẢ\s+LỜI\s+NGẮN", txt, re.IGNORECASE):
+            if not force_mcq_only and (RE_PART3.match(txt) or re.search(r"PHẦN\s*(?:III|3)\b|TRẢ\s+LỜI\s+NGẮN", txt, re.IGNORECASE)):
                 cur_part = "short_answer"
                 cur_exp_target = None
                 continue
 
             if cur_part == "mcq":
-                # Bắt nhiều cặp trên cùng 1 dòng: "1.A  2.B  3.C" hoặc "1-A 2-B" hoặc "Câu 1: A"
-                pairs = re.findall(r"(?:Câu\s*)?(\d+)\s*[\.\:\-–\s]\s*([A-D])(?![a-zA-ZÀ-ỹ])", txt, re.IGNORECASE)
-                # Hoặc dạng dính liền "1A 2B 3C"
+                # Bắt nhiều cặp trên cùng 1 dòng: "1.A  2.B  3.C" hoặc "1-A 2-B" hoặc "Câu 81: A"
+                pairs = re.findall(r"(?:Câu\s*)?(\d{1,3})\s*[\.\:\-–\s]\s*([A-D])(?![a-zA-ZÀ-ỹ])", txt, re.IGNORECASE)
+                # Hoặc dạng dính liền "1A 2B 3C" / "81A 82B ... 120D"
                 if not pairs:
-                    pairs = re.findall(r"\b(\d{1,2})([A-D])\b", txt)
-                if pairs and len(pairs) >= 1 and len(txt) < 280 and not re.search(r"vì\s|do\s|giải\s*thích", txt, re.IGNORECASE):
+                    pairs = re.findall(r"\b(\d{1,3})([A-D])\b", txt)
+                if pairs and len(pairs) >= 1 and len(txt) < 420 and not re.search(r"vì\s|do\s|giải\s*thích", txt, re.IGNORECASE):
                     for num_s, let in pairs:
                         mcq_keys[int(num_s)] = LETTER_TO_IDX[let.upper()]
                     cur_exp_target = None
@@ -976,18 +1029,98 @@ def _parse_answer_key_section(
                         if mc and mv:
                             mcq_keys[int(mc.group(1))] = LETTER_TO_IDX[mv.group(1).upper()]
 
+            # Bảng đáp án dạng ô gọn (4×10, 5×8...): mỗi ô chứa "1.A", "81-B", "Câu 1: C", "12A", "101D"
+            if cur_part == "mcq":
+                for row in rows:
+                    for cell in row:
+                        cs = (cell or "").strip()
+                        if not cs or len(cs) > 40:
+                            continue
+                        m_sc = re.match(
+                            r"^(?:Câu\s*)?(\d{1,3})\s*[\.\:\-–\s]?\s*([A-D])$",
+                            cs,
+                            re.IGNORECASE,
+                        )
+                        if m_sc:
+                            mcq_keys[int(m_sc.group(1))] = LETTER_TO_IDX[m_sc.group(2).upper()]
+
     return mcq_keys, tf_keys, sa_keys, explanations
+
+
+def _extract_option_table(
+    tbl_el: Dict[str, Any],
+    existing_options: Optional[List[str]] = None,
+) -> Tuple[List[Tuple[str, str, bool]], List[str]]:
+    """
+    Nhận diện bảng bố cục 4 đáp án (2×2, 1×4, 4×1 hoặc hai bảng 1×2 liên tiếp) thường gặp trong đề Word 40 câu.
+    Trả về ([(letter, text, is_fixed), ...], [marked_letters]) nếu đúng là bảng phương án;
+    ngược lại trả về ([], []) để giữ nguyên như bảng dữ liệu trong đề bài.
+    """
+    rows = tbl_el.get("rows") or []
+    cell_marks = tbl_el.get("cell_marks") or []
+    if not rows or len(rows) > 4:
+        return [], []
+
+    parsed_opts: List[Tuple[str, str, bool]] = []
+    seen_letters: set = set()
+    marked_letters: List[str] = []
+    non_empty_cells = 0
+
+    for ri, row in enumerate(rows):
+        row_marks = cell_marks[ri] if ri < len(cell_marks) else []
+        for ci, cell in enumerate(row):
+            cs = (cell or "").strip()
+            if not cs:
+                continue
+            non_empty_cells += 1
+            if non_empty_cells > 4:
+                return [], []
+            prefix, cell_opts = _split_inline_options(cs)
+            if prefix or not cell_opts:
+                return [], []
+            c_marks = row_marks[ci] if ci < len(row_marks) else []
+            for lt, otxt, is_fixed in cell_opts:
+                if lt in seen_letters:
+                    return [], []
+                seen_letters.add(lt)
+                parsed_opts.append((lt, otxt, is_fixed))
+                if lt in c_marks and lt not in marked_letters:
+                    marked_letters.append(lt)
+
+    if len(parsed_opts) < 2 or len(parsed_opts) > 4:
+        return [], []
+
+    cur_opts = existing_options or []
+    # Nếu câu chưa có phương án nào -> bắt buộc phải bắt đầu có phương án A
+    if not any(o for o in cur_opts):
+        if "A" not in seen_letters:
+            return [], []
+    else:
+        # Cho phép bảng nối tiếp (ví dụ bảng 1×2 có A, B rồi bảng 1×2 có C, D) nhưng không ghi đè phương án đã có
+        for lt, _, _ in parsed_opts:
+            idx = LETTER_TO_IDX[lt]
+            if idx < len(cur_opts) and (cur_opts[idx] or "").strip():
+                return [], []
+
+    return parsed_opts, marked_letters
 
 
 def parse_mock_exam_document(
     file_bytes: bytes,
     filename: str,
     next_order_number: int = 1,
+    requested_format: str = "auto",
 ) -> Dict[str, Any]:
     """
     Phân tích file Word (.docx) hoặc PDF (.pdf) thành bản nháp Đề thi thử Tốt nghiệp THPT
+    (hỗ trợ cả Dạng 1 — 3 phần chuẩn 2025 và Dạng 2 — 40 câu trắc nghiệm)
     để Giáo viên/Quản trị viên xem trước, làm đẹp ảnh và chỉnh sửa từng câu trước khi lưu.
     """
+    req_fmt = (requested_format or "auto").strip()
+    if req_fmt not in ("auto", EXAM_FORMAT_3PARTS, EXAM_FORMAT_MCQ40):
+        req_fmt = "auto"
+    force_mcq_only = req_fmt == EXAM_FORMAT_MCQ40
+
     ext = os.path.splitext(filename or "")[1].lower()
     if ext == ".docx":
         elements = _extract_docx_elements(file_bytes)
@@ -1092,10 +1225,11 @@ def parse_mock_exam_document(
         qtype = cur_q.pop("_type")
 
         # Nếu phân loại mặc định là mcq nhưng không có phương án A-D, tự động nhận diện lại
-        if qtype == "mcq" and len(cur_q.get("options", [])) == 0:
+        # (không chuyển khi ép Dạng 2 — 40 câu TN; hoặc khi chế độ auto đang ở đề nhiều câu TN liên tiếp chưa gặp Phần II/III).
+        if qtype == "mcq" and len(cur_q.get("options", [])) == 0 and not force_mcq_only:
             if len(cur_q.get("statements", [])) >= 2:
                 qtype = "true_false"
-            elif cur_q.get("question"):
+            elif cur_q.get("question") and not (len(mcq_list) >= 15 and len(tf_list) == 0 and not seen_part3):
                 qtype = "short_answer"
 
         if qtype == "mcq":
@@ -1161,6 +1295,25 @@ def parse_mock_exam_document(
     for el in body_elements:
         if el["type"] == "table":
             if cur_q is not None and not in_explanation:
+                if cur_q["_type"] == "mcq":
+                    tbl_opts, tbl_marked = _extract_option_table(el, cur_q.get("options"))
+                    if tbl_opts:
+                        for lt, otxt, is_fixed in tbl_opts:
+                            idx = LETTER_TO_IDX[lt]
+                            while len(cur_q["options"]) <= idx:
+                                cur_q["options"].append("")
+                            cur_q["options"][idx] = otxt
+                            if is_fixed and idx not in cur_q["fixed_options"]:
+                                cur_q["fixed_options"].append(idx)
+                        if tbl_marked and len(tbl_marked) == 1 and cur_q["correct_index"] is None:
+                            cur_q["correct_index"] = LETTER_TO_IDX.get(tbl_marked[0])
+                        _append_stem_images(
+                            cur_q,
+                            el.get("image_items") or [],
+                            el.get("images") or [],
+                            add_to_blocks=False,
+                        )
+                        continue
                 if el.get("rows"):
                     cur_q["tables"].append(el["rows"])
                     tbl_blk: Dict[str, Any] = {"type": "table", "rows": el["rows"]}
@@ -1199,17 +1352,21 @@ def parse_mock_exam_document(
             if cur_group["has_questions"]:
                 start_new_group("g3", False, explicit=False)
             continue
-        if RE_PART2.match(txt):
+        if not force_mcq_only and RE_PART2.match(txt):
             finalize_current()
             cur_part = "true_false"
             if cur_group["has_questions"]:
                 start_new_group("g3", False, explicit=False)
             continue
-        if RE_PART3.match(txt):
+        if not force_mcq_only and RE_PART3.match(txt):
             finalize_current()
             cur_part = "short_answer"
             if cur_group["has_questions"]:
                 start_new_group("g3", False, explicit=False)
+            continue
+
+        if re.match(r"^\s*[-–—_=*·•\s]*HẾT[-–—_=*·•\s]*$", txt, re.IGNORECASE):
+            finalize_current()
             continue
 
         # Bắt đầu câu hỏi mới
@@ -1447,7 +1604,9 @@ def parse_mock_exam_document(
     finalize_current()
 
     # Áp dụng bảng đáp án cuối đề (nếu tìm thấy)
-    mcq_keys, tf_keys, sa_keys, ans_explanations = _parse_answer_key_section(ans_elements)
+    mcq_keys, tf_keys, sa_keys, ans_explanations = _parse_answer_key_section(
+        ans_elements, force_mcq_only=force_mcq_only
+    )
 
     for idx, q in enumerate(mcq_list, start=1):
         on = int(q.get("orig_num") or idx)
@@ -1518,20 +1677,32 @@ def parse_mock_exam_document(
             f"Có {total_q - (mcq_keyed + tf_keyed + sa_keyed)} câu chưa tự nhận diện được đáp án — vui lòng chọn/nhập bổ sung ngay tại khung xem trước bên dưới."
         )
 
+    # Nhận diện tự động 2 dạng đề chuẩn (hoặc áp dụng dạng đề giáo viên đã chọn):
+    #   - Dạng 1 (format_2025_3parts): Đề TN gồm 3 phần chuẩn 2025 (có Phần II Đúng/Sai hoặc Phần III Trả lời ngắn)
+    #   - Dạng 2 (format_1part_mcq): Đề TN gồm 1 phần chỉ có câu trắc nghiệm 4 đáp án (40 câu × 0,25đ = 10đ)
+    if req_fmt == EXAM_FORMAT_MCQ40:
+        exam_format = EXAM_FORMAT_MCQ40
+    elif req_fmt == EXAM_FORMAT_3PARTS:
+        exam_format = EXAM_FORMAT_3PARTS
+    else:
+        if len(tf_list) > 0 or len(sa_list) > 0:
+            exam_format = EXAM_FORMAT_3PARTS
+        else:
+            exam_format = EXAM_FORMAT_MCQ40
+    exam_format_label = get_exam_format_label(exam_format, len(mcq_list))
+
+    if exam_format == EXAM_FORMAT_MCQ40 and len(mcq_list) > 0 and len(mcq_list) != 40:
+        warnings.append(
+            f"Đề Dạng 2 (40 câu trắc nghiệm) hiện nhận diện được {len(mcq_list)} câu — Thầy/Cô có thể thêm hoặc chỉnh sửa lại trực tiếp trong trình biên tập."
+        )
+
     content_obj = {
+        "exam_format": exam_format,
         "mcq": mcq_list,
         "true_false": tf_list,
         "short_answer": sa_list,
     }
-    # Nhận diện tự động 2 dạng đề chuẩn:
-    #   - Dạng 1: Đề TN gồm 3 phần chuẩn 2025 (có Phần II Đúng/Sai hoặc Phần III Trả lời ngắn)
-    #   - Dạng 2: Đề TN gồm 1 phần chỉ có câu trắc nghiệm 4 đáp án (VD: 40 câu)
-    if len(tf_list) > 0 or len(sa_list) > 0:
-        exam_format = "format_2025_3parts"
-        exam_format_label = "Dạng 1 · Đề TN 3 phần chuẩn 2025"
-    else:
-        exam_format = "format_1part_mcq"
-        exam_format_label = f"Dạng 2 · Đề TN 1 phần ({len(mcq_list)} câu 4 đáp án)"
+    default_duration = 50 if exam_format == EXAM_FORMAT_MCQ40 else 45
 
     # Tổng hợp danh sách nhóm thẻ <g0>..<#g3> đã nhận diện
     grp_summary_map: Dict[str, Dict[str, Any]] = {}
@@ -1562,7 +1733,9 @@ def parse_mock_exam_document(
             "header_label": "PHÒNG LUYỆN TẬP",
             "title": f"Đề số {next_order_number}",
             "subtitle": "",
-            "duration_minutes": 45,
+            "duration_minutes": default_duration,
+            "exam_format": exam_format,
+            "exam_format_label": exam_format_label,
             "source_filename": filename or "",
             "content": content_obj,
         },
@@ -1713,6 +1886,7 @@ def grade_mock_exam_submission(content: Dict[str, Any], answers: Dict[str, Any])
     correct_count = p1_correct + p2_correct_full + p3_correct
 
     return {
+        "exam_format": resolve_exam_format(content),
         "score": total_score,
         "max_score": max_score,
         "part1_score": round(p1_score, 2),

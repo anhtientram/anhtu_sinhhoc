@@ -65,9 +65,12 @@ from exam_generator import (
 )
 from importer import build_sample_docx_template, cleanup_topic_uploads, parse_document_to_topic
 from mock_exam_parser import (
+    EXAM_FORMAT_MCQ40,
     compute_exam_max_score,
+    get_exam_format_label,
     grade_mock_exam_submission,
     parse_mock_exam_document,
+    resolve_exam_format,
 )
 from student_excel import (
     analyze_student_import_rows,
@@ -1866,6 +1869,10 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         c = json.loads(r["content_json"])
                     except Exception:
                         c = {"mcq": [], "true_false": [], "short_answer": []}
+                    mcq_cnt = len(c.get("mcq") or [])
+                    tf_cnt = len(c.get("true_false") or [])
+                    sa_cnt = len(c.get("short_answer") or [])
+                    exam_fmt = resolve_exam_format(c)
                     ms = my_map.get(r["id"])
                     exams.append({
                         "id": r["id"],
@@ -1873,12 +1880,14 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         "header_label": r["header_label"] or "PHÒNG LUYỆN TẬP",
                         "title": r["title"] or f"Đề số {r['order_number']}",
                         "subtitle": r["subtitle"] or "",
-                        "duration_minutes": r["duration_minutes"] or 45,
+                        "duration_minutes": r["duration_minutes"] or (50 if exam_fmt == EXAM_FORMAT_MCQ40 else 45),
+                        "exam_format": exam_fmt,
+                        "exam_format_label": get_exam_format_label(exam_fmt, mcq_cnt),
                         "source_filename": r["source_filename"] or "",
                         "question_count": r["question_count"],
-                        "mcq_count": len(c.get("mcq") or []),
-                        "tf_count": len(c.get("true_false") or []),
-                        "sa_count": len(c.get("short_answer") or []),
+                        "mcq_count": mcq_cnt,
+                        "tf_count": tf_cnt,
+                        "sa_count": sa_cnt,
                         "max_score": r["max_score"],
                         "created_by": r["created_by"],
                         "created_by_name": r["created_by_name"] or "",
@@ -1914,6 +1923,8 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 if not exam_row:
                     return self.send_json(404, {"error": "Đề thi không còn tồn tại."})
                 content = json.loads(exam_row["content_json"])
+                exam_fmt = resolve_exam_format(content)
+                content["exam_format"] = exam_fmt
                 answers = json.loads(att["answers_json"] or "{}")
                 result = grade_mock_exam_submission(content, answers)
                 return self.send_json(
@@ -1944,7 +1955,9 @@ class Bio12Handler(BaseHTTPRequestHandler):
                             "header_label": exam_row["header_label"] or "PHÒNG LUYỆN TẬP",
                             "title": exam_row["title"],
                             "subtitle": exam_row["subtitle"] or "",
-                            "duration_minutes": exam_row["duration_minutes"] or 45,
+                            "duration_minutes": exam_row["duration_minutes"] or (50 if exam_fmt == EXAM_FORMAT_MCQ40 else 45),
+                            "exam_format": exam_fmt,
+                            "exam_format_label": get_exam_format_label(exam_fmt, len(content.get("mcq") or [])),
                             "content": content,
                         },
                         "result": result,
@@ -1997,10 +2010,12 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 if not row:
                     return self.send_json(404, {"error": "Không tìm thấy đề thi thử."})
                 content = json.loads(row["content_json"])
+                exam_fmt = resolve_exam_format(content)
                 include_keys = (qs.get("include_keys", ["0"])[0] == "1") and user["role"] in ("admin", "teacher")
                 if not include_keys:
                     # Ẩn hoàn toàn đáp án & lời giải khi học sinh đang làm bài
                     sanitized = {
+                        "exam_format": exam_fmt,
                         "mcq": [
                             {
                                 "id": q.get("id"),
@@ -2039,7 +2054,8 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     }
                     content_out = sanitized
                 else:
-                    content_out = content
+                    content_out = dict(content)
+                    content_out["exam_format"] = exam_fmt
 
                 return self.send_json(
                     200,
@@ -2050,7 +2066,9 @@ class Bio12Handler(BaseHTTPRequestHandler):
                             "header_label": row["header_label"] or "PHÒNG LUYỆN TẬP",
                             "title": row["title"] or f"Đề số {row['order_number']}",
                             "subtitle": row["subtitle"] or "",
-                            "duration_minutes": row["duration_minutes"] or 45,
+                            "duration_minutes": row["duration_minutes"] or (50 if exam_fmt == EXAM_FORMAT_MCQ40 else 45),
+                            "exam_format": exam_fmt,
+                            "exam_format_label": get_exam_format_label(exam_fmt, len(content.get("mcq") or [])),
                             "source_filename": row["source_filename"] or "",
                             "question_count": row["question_count"],
                             "max_score": row["max_score"],
@@ -2177,6 +2195,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 "title": (qs.get("title", [""])[0] or "").strip(),
                 "subtitle": (qs.get("subtitle", [""])[0] or "").strip(),
                 "id": (qs.get("id", [""])[0] or "").strip(),
+                "exam_format": (qs.get("exam_format", [""])[0] or "").strip(),
                 "preview_only": qs.get("preview_only", ["1"])[0] not in ("0", "false", "False"),
                 "replace_review": qs.get("replace_review", ["1"])[0] not in ("0", "false", "False"),
             }
@@ -2583,8 +2602,14 @@ class Bio12Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
+        req_fmt = (body.get("exam_format") or qs.get("exam_format", ["auto"])[0] or "auto").strip()
         try:
-            parsed = parse_mock_exam_document(file_bytes, filename, next_order_number=next_order)
+            parsed = parse_mock_exam_document(
+                file_bytes,
+                filename,
+                next_order_number=next_order,
+                requested_format=req_fmt,
+            )
         except Exception as e:
             return self.send_json(400, {"error": f"Lỗi khi phân tích đề thi: {e}"})
 
@@ -4674,6 +4699,12 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 content = body.get("content")
                 if not isinstance(content, dict):
                     return self.send_json(400, {"error": "Nội dung đề thi không hợp lệ."})
+                exam_fmt = resolve_exam_format(content, body.get("exam_format"))
+                content = dict(content)
+                content["exam_format"] = exam_fmt
+                if exam_fmt == EXAM_FORMAT_MCQ40:
+                    content["true_false"] = []
+                    content["short_answer"] = []
                 total_q, max_score = compute_exam_max_score(content)
                 if total_q <= 0:
                     return self.send_json(400, {"error": "Đề thi phải có ít nhất 1 câu hỏi."})
@@ -4683,10 +4714,12 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 header_label = "PHÒNG LUYỆN TẬP"
                 title = (body.get("title") or "").strip() or f"Đề số {order_num}"
                 subtitle = (body.get("subtitle") or "").strip()
-                duration_minutes = int(body.get("duration_minutes") or 45)
+                default_dur = 50 if exam_fmt == EXAM_FORMAT_MCQ40 else 45
+                duration_minutes = int(body.get("duration_minutes") or default_dur)
                 if duration_minutes < 5 or duration_minutes > 180:
-                    duration_minutes = 45
+                    duration_minutes = default_dur
                 source_filename = (body.get("source_filename") or "").strip()
+                exam_fmt_label = get_exam_format_label(exam_fmt, len(content.get("mcq") or []))
                 ts = now_iso()
 
                 cur = conn.execute(
@@ -4725,12 +4758,14 @@ class Bio12Handler(BaseHTTPRequestHandler):
                             "title": title,
                             "subtitle": subtitle,
                             "duration_minutes": duration_minutes,
+                            "exam_format": exam_fmt,
+                            "exam_format_label": exam_fmt_label,
                             "question_count": total_q,
                             "max_score": max_score,
                             "created_by_name": staff["full_name"],
                             "created_at": ts,
                         },
-                        "message": f"Đã tạo thành công {header_label} — Đề số {order_num} ({total_q} câu, {duration_minutes} phút)!",
+                        "message": f"Đã tạo thành công {header_label} — Đề số {order_num} ({exam_fmt_label}, {total_q} câu, {duration_minutes} phút)!",
                     },
                 )
 
@@ -4744,10 +4779,12 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 if not row:
                     return self.send_json(404, {"error": "Không tìm thấy đề thi thử."})
                 content = json.loads(row["content_json"])
+                exam_fmt = resolve_exam_format(content)
+                content["exam_format"] = exam_fmt
                 answers = body.get("answers") or {}
                 auto_timeout = bool(body.get("auto_submitted_timeout"))
 
-                # Kiểm tra bắt buộc làm hết 100% câu hỏi mới được bấm Nộp bài (trừ khi hết giờ 45 phút tự nộp)
+                # Kiểm tra bắt buộc làm hết 100% câu hỏi mới được bấm Nộp bài (trừ khi hết giờ tự nộp)
                 if not auto_timeout:
                     ans_mcq = answers.get("mcq") or {}
                     ans_tf = answers.get("true_false") or {}
@@ -4756,7 +4793,7 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     for i, q in enumerate(content.get("mcq") or [], start=1):
                         v = ans_mcq.get(q.get("id"))
                         if v is None or str(v) == "":
-                            missing.append(f"Phần I - Câu {i}")
+                            missing.append(f"Câu {i}" if exam_fmt == EXAM_FORMAT_MCQ40 else f"Phần I - Câu {i}")
                     for i, q in enumerate(content.get("true_false") or [], start=1):
                         for st in (q.get("statements") or []):
                             if ans_tf.get(f"{q.get('id')}:{st.get('key')}") is None:
@@ -4822,7 +4859,9 @@ class Bio12Handler(BaseHTTPRequestHandler):
                             "header_label": row["header_label"] or "PHÒNG LUYỆN TẬP",
                             "title": row["title"],
                             "subtitle": row["subtitle"] or "",
-                            "duration_minutes": row["duration_minutes"] or 45,
+                            "duration_minutes": row["duration_minutes"] or (50 if exam_fmt == EXAM_FORMAT_MCQ40 else 45),
+                            "exam_format": exam_fmt,
+                            "exam_format_label": get_exam_format_label(exam_fmt, len(content.get("mcq") or [])),
                             "content": content,
                         },
                     },
@@ -5429,12 +5468,22 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 content = body.get("content")
                 if not isinstance(content, dict):
                     return self.send_json(400, {"error": "Nội dung đề thi không hợp lệ."})
+                exam_fmt = resolve_exam_format(content, body.get("exam_format"))
+                content = dict(content)
+                content["exam_format"] = exam_fmt
+                if exam_fmt == EXAM_FORMAT_MCQ40:
+                    content["true_false"] = []
+                    content["short_answer"] = []
                 total_q, max_score = compute_exam_max_score(content)
                 if total_q <= 0:
                     return self.send_json(400, {"error": "Đề thi phải có ít nhất 1 câu hỏi."})
                 title = (body.get("title") or row["title"]).strip()
                 subtitle = (body.get("subtitle") if "subtitle" in body else (row["subtitle"] or "")).strip()
-                duration_minutes = int(body.get("duration_minutes") or row["duration_minutes"] or 45)
+                default_dur = 50 if exam_fmt == EXAM_FORMAT_MCQ40 else 45
+                duration_minutes = int(body.get("duration_minutes") or row["duration_minutes"] or default_dur)
+                if duration_minutes < 5 or duration_minutes > 180:
+                    duration_minutes = default_dur
+                exam_fmt_label = get_exam_format_label(exam_fmt, len(content.get("mcq") or []))
                 ts = now_iso()
                 conn.execute(
                     """
@@ -5459,7 +5508,9 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     200,
                     {
                         "ok": True,
-                        "message": f"Đã cập nhật Đề số {row['order_number']} ({total_q} câu).",
+                        "exam_format": exam_fmt,
+                        "exam_format_label": exam_fmt_label,
+                        "message": f"Đã cập nhật Đề số {row['order_number']} ({exam_fmt_label}, {total_q} câu).",
                     },
                 )
 
