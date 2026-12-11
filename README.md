@@ -53,4 +53,4 @@ Sau đó mở trình duyệt tại địa chỉ: **http://localhost:8080**
 
 ## 5. Sẵn sàng mở rộng lên trực tuyến (Supabase / Cloud)
 
-- Thư mục [supabase/schema.sql](supabase/schema.sql) đã chuẩn bị sẵn cấu trúc bảng PostgreSQL tương ứng (`profiles`, `topics`, `study_sessions`, `quiz_attempts`, `lesson_progress`) để triển khai lên Supabase + Vercel/Render khi cần nhiều lớp truy cập từ xa.
+- Thư mục [supabase/schema.sql](supabase/schema.sql) đã chuẩn bị sẵn cấu trúc bảng PostgreSQL tương ứng (`profiles`, `topics`, `study_sessions`, `quiz_attempts`, `lesson_progress`) để triển khai lên Supabase + Vercel/Render khi cần nhiều lớp truy cập từ xa.b
