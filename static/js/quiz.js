@@ -260,6 +260,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
   let keyEditMode = false;
   let shuffleCount = 0;
   let submittingQuiz = false;
+  let filterBarCollapsed = false;
   let currentSubmissionUid = `qsub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   // Bộ câu hỏi đang hiển thị (được giữ cố định trong phiên làm bài và trộn mới hoàn toàn khi bấm "Làm mới câu hỏi")
@@ -2275,49 +2276,68 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       </div>
 
       <div class="sticky-sentinel" data-sticky-sub-sentinel aria-hidden="true"></div>
-      <div class="filter-bar sticky-subnav quiz-sticky-bar">
-        <div class="quiz-sticky-modes" aria-label="Chuyển nhanh phần ôn tập">
-          <button type="button" class="quiz-mini-mode ${activeMode === "mcq" ? "active" : ""}" data-qmode="mcq">3.1 TN</button>
-          <button type="button" class="quiz-mini-mode ${activeMode === "true_false" ? "active" : ""}" data-qmode="true_false">3.2 Đ/S</button>
-          <button type="button" class="quiz-mini-mode ${activeMode === "short_answer" ? "active" : ""}" data-qmode="short_answer">3.3 TLN</button>
-          <button type="button" class="quiz-mini-mode ${activeMode === "combined" ? "active" : ""}" data-qmode="combined">Tổng hợp</button>
+      <div class="filter-bar sticky-subnav quiz-sticky-bar ${filterBarCollapsed ? "is-collapsed" : ""}" id="quiz-sticky-bar">
+        <div class="exam-bar-compact-strip">
+          <div class="exam-bar-mini-info">
+            <span class="exam-bar-mini-pill">📝 <strong>${activeMode === "mcq" ? "3.1 TN" : activeMode === "true_false" ? "3.2 Đ/S" : activeMode === "short_answer" ? "3.3 TLN" : "Tổng hợp"}</strong></span>
+            <span class="exam-bar-mini-prog">${lists.mcq.length + lists.true_false.length + lists.short_answer.length} câu</span>
+          </div>
+          <button type="button" class="exam-bar-toggle-btn is-expand" id="btn-expand-quiz-bar" aria-expanded="false" title="Hiện thanh lọc ôn tập">
+            ▼ Hiện thanh lọc
+          </button>
         </div>
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted);">Bài học:</label>
-          <select id="quiz-lesson-filter" class="form-control form-control-sm" style="width:auto;min-width:200px;">
-            <option value="all" ${lessonFilter === "all" ? "selected" : ""}>Tất cả các bài</option>
-            ${lessons
+        <div class="exam-bar-full-body">
+          <div class="exam-bar-full-head">
+            <span class="exam-bar-full-title">Bộ lọc &amp; điều hướng ôn tập</span>
+            <button type="button" class="exam-bar-toggle-btn" id="btn-collapse-quiz-bar" aria-expanded="true" title="Ẩn thanh lọc để xem toàn màn hình">
+              ▲ Ẩn thanh
+            </button>
+          </div>
+          <div class="exam-bar-full-main">
+            <div class="quiz-sticky-modes" aria-label="Chuyển nhanh phần ôn tập">
+              <button type="button" class="quiz-mini-mode ${activeMode === "mcq" ? "active" : ""}" data-qmode="mcq">3.1 TN</button>
+              <button type="button" class="quiz-mini-mode ${activeMode === "true_false" ? "active" : ""}" data-qmode="true_false">3.2 Đ/S</button>
+              <button type="button" class="quiz-mini-mode ${activeMode === "short_answer" ? "active" : ""}" data-qmode="short_answer">3.3 TLN</button>
+              <button type="button" class="quiz-mini-mode ${activeMode === "combined" ? "active" : ""}" data-qmode="combined">Tổng hợp</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted);">Bài học:</label>
+              <select id="quiz-lesson-filter" class="form-control form-control-sm" style="width:auto;min-width:200px;">
+                <option value="all" ${lessonFilter === "all" ? "selected" : ""}>Tất cả các bài</option>
+                ${lessons
         .map(
           (ls) =>
             `<option value="${ls.id}" ${lessonFilter === ls.id ? "selected" : ""}>${escapeHtml(ls.number)}: ${escapeHtml(ls.title)}</option>`
         )
         .join("")}
-          </select>
+              </select>
 
-          <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted);">Mức độ:</label>
-          <select id="quiz-level-filter" class="form-control form-control-sm" style="width:auto;">
-            <option value="all" ${levelFilter === "all" ? "selected" : ""}>Tất cả mức độ</option>
-            <option value="nhan_biet" ${levelFilter === "nhan_biet" ? "selected" : ""}>Nhận biết</option>
-            <option value="thong_hieu" ${levelFilter === "thong_hieu" ? "selected" : ""}>Thông hiểu (Hiểu)</option>
-            <option value="van_dung" ${levelFilter === "van_dung" ? "selected" : ""}>Vận dụng</option>
-          </select>
+              <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted);">Mức độ:</label>
+              <select id="quiz-level-filter" class="form-control form-control-sm" style="width:auto;">
+                <option value="all" ${levelFilter === "all" ? "selected" : ""}>Tất cả mức độ</option>
+                <option value="nhan_biet" ${levelFilter === "nhan_biet" ? "selected" : ""}>Nhận biết</option>
+                <option value="thong_hieu" ${levelFilter === "thong_hieu" ? "selected" : ""}>Thông hiểu (Hiểu)</option>
+                <option value="van_dung" ${levelFilter === "van_dung" ? "selected" : ""}>Vận dụng</option>
+              </select>
 
-          <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted);">Hiển thị:</label>
-          <select id="quiz-batch-limit" class="form-control form-control-sm" style="width:auto;">
-            <option value="10" ${batchLimit === 10 ? "selected" : ""}>10 câu</option>
-            <option value="20" ${batchLimit === 20 ? "selected" : ""}>20 câu</option>
-            <option value="50" ${batchLimit === 50 ? "selected" : ""}>50 câu</option>
-            <option value="0" ${batchLimit === 0 ? "selected" : ""}>Tất cả</option>
-          </select>
-        </div>
-        ${!teacherBankOnly ? `<button type="button" class="btn btn-soft btn-sm" id="quiz-reset-btn">Làm mới câu hỏi</button>` : `<span class="pill pill-primary">🛠 Quản lý ngân hàng câu hỏi (Giáo viên)</span>`}
-        <div class="sticky-subnav-quick" aria-label="Chuyển nhanh mục học">
-          <button type="button" class="sticky-qtab" data-quick-tab="theory" title="1. Lý thuyết">LT</button>
-          <button type="button" class="sticky-qtab" data-quick-tab="knowledge" title="2. Hệ thống kiến thức">KT</button>
-          <button type="button" class="sticky-qtab active" data-quick-tab="review" title="3. Hệ thống ôn tập">Ôn tập</button>
-          <button type="button" class="sticky-qtab" data-quick-tab="mock_exam" title="Thi thử TN THPT">Thi thử</button>
-          <button type="button" class="sticky-qtab" data-quick-tab="honor_board" title="Bảng Vinh Danh Học Sinh">🏆</button>
-          <button type="button" class="sticky-qtab sticky-qtab-top" data-scroll-top title="Lên đầu trang">↑</button>
+              <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted);">Hiển thị:</label>
+              <select id="quiz-batch-limit" class="form-control form-control-sm" style="width:auto;">
+                <option value="10" ${batchLimit === 10 ? "selected" : ""}>10 câu</option>
+                <option value="20" ${batchLimit === 20 ? "selected" : ""}>20 câu</option>
+                <option value="50" ${batchLimit === 50 ? "selected" : ""}>50 câu</option>
+                <option value="0" ${batchLimit === 0 ? "selected" : ""}>Tất cả</option>
+              </select>
+            </div>
+            ${!teacherBankOnly ? `<button type="button" class="btn btn-soft btn-sm" id="quiz-reset-btn">Làm mới câu hỏi</button>` : `<span class="pill pill-primary">🛠 Quản lý ngân hàng câu hỏi (Giáo viên)</span>`}
+            <div class="sticky-subnav-quick" aria-label="Chuyển nhanh mục học">
+              <button type="button" class="sticky-qtab" data-quick-tab="theory" title="1. Lý thuyết">LT</button>
+              <button type="button" class="sticky-qtab" data-quick-tab="knowledge" title="2. Hệ thống kiến thức">KT</button>
+              <button type="button" class="sticky-qtab active" data-quick-tab="review" title="3. Hệ thống ôn tập">Ôn tập</button>
+              <button type="button" class="sticky-qtab" data-quick-tab="mock_exam" title="Thi thử TN THPT">Thi thử</button>
+              <button type="button" class="sticky-qtab" data-quick-tab="honor_board" title="Bảng Vinh Danh Học Sinh">🏆</button>
+              <button type="button" class="sticky-qtab sticky-qtab-top" data-scroll-top title="Lên đầu trang">↑</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -2645,6 +2665,14 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
     container.querySelector("#quiz-reset-btn")?.addEventListener("click", () => resetAttempt(activeMode, true));
     container.querySelector("#quiz-retry-btn")?.addEventListener("click", () => resetAttempt(activeMode, true));
     container.querySelector("#quiz-retry-same-btn")?.addEventListener("click", () => resetAttempt(activeMode, false));
+
+    const toggleQuizBar = (collapsed) => {
+      filterBarCollapsed = collapsed;
+      const bar = container.querySelector("#quiz-sticky-bar");
+      if (bar) bar.classList.toggle("is-collapsed", collapsed);
+    };
+    container.querySelector("#btn-collapse-quiz-bar")?.addEventListener("click", () => toggleQuizBar(true));
+    container.querySelector("#btn-expand-quiz-bar")?.addEventListener("click", () => toggleQuizBar(false));
 
     if (!teacherBankOnly) renderHistoryBlock();
     window.dispatchEvent(new CustomEvent("sh12:refresh-sticky"));

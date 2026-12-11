@@ -322,6 +322,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     pinDrafts: {}, // { [examId]: pinString }
     saveStatus: "idle", // 'idle' | 'saving' | 'saved' | 'offline' | 'error'
     lastSavedAt: "",
+    clockBarCollapsed: false,
     proctorOverlay: null, // { title, message, needFullscreen }
     proctorState: {
       violationCount: 0,
@@ -395,13 +396,20 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
   }
 
   function updateProctorPillDom() {
-    const pill = container.querySelector("#rev-proctor-live-pill");
-    if (!pill) return;
     const p = st.proctorState;
     const isDanger = p.violationCount >= Math.max(1, p.maxViolations - 1) || p.totalAwaySeconds >= Math.max(3, p.maxAwaySeconds - 5);
     const isWarn = p.violationCount > 0 || p.totalAwaySeconds > 0;
-    pill.className = `rev-proctor-pill ${isDanger ? "is-danger" : isWarn ? "is-warn" : "is-ok"}`;
-    pill.innerHTML = `🛡 Giám sát: <strong>${p.violationCount}/${p.maxViolations}</strong> vi phạm · <strong>${p.totalAwaySeconds}s/${p.maxAwaySeconds}s</strong> rời trang`;
+    const tone = isDanger ? "is-danger" : isWarn ? "is-warn" : "is-ok";
+    const pill = container.querySelector("#rev-proctor-live-pill");
+    if (pill) {
+      pill.className = `rev-proctor-pill ${tone}`;
+      pill.innerHTML = `🛡 Giám sát: <strong>${p.violationCount}/${p.maxViolations}</strong> vi phạm · <strong>${p.totalAwaySeconds}s/${p.maxAwaySeconds}s</strong> rời trang`;
+    }
+    const miniPill = container.querySelector("#rev-proctor-mini-pill");
+    if (miniPill) {
+      miniPill.className = `exam-bar-mini-proctor ${tone}`;
+      miniPill.textContent = `🛡 ${p.violationCount}/${p.maxViolations}`;
+    }
   }
 
   function stopProctoringWatchdog() {
@@ -790,11 +798,13 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       }
       st.remainingSeconds = Math.max(0, st.remainingSeconds - 1);
       const clockEl = container.querySelector("#rev-countdown-val");
-      if (clockEl) {
-        clockEl.textContent = fmtClock(st.remainingSeconds);
-        clockEl.classList.toggle("warn", st.remainingSeconds > 60 && st.remainingSeconds <= 180);
-        clockEl.classList.toggle("danger", st.remainingSeconds <= 60);
-      }
+      const clockMiniEl = container.querySelector("#rev-countdown-val-mini");
+      [clockEl, clockMiniEl].forEach((el) => {
+        if (!el) return;
+        el.textContent = fmtClock(st.remainingSeconds);
+        el.classList.toggle("warn", st.remainingSeconds > 60 && st.remainingSeconds <= 180);
+        el.classList.toggle("danger", st.remainingSeconds <= 60);
+      });
       if (st.remainingSeconds <= 0) {
         stopControlledReviewTimer();
         showToast("Hết thời gian làm bài! Hệ thống đang tự động nộp bài...", "info");
@@ -882,6 +892,8 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     const info = computeAnsweredState();
     const progTxt = container.querySelector("#rev-answered-counter");
     if (progTxt) progTxt.textContent = `${info.answered} / ${info.total} câu`;
+    const progMini = container.querySelector("#rev-answered-counter-mini");
+    if (progMini) progMini.textContent = `${info.answered}/${info.total} câu`;
     const progFill = container.querySelector("#rev-answered-fill");
     if (progFill) {
       const pct = info.total > 0 ? Math.round((info.answered * 100) / info.total) : 0;
@@ -978,6 +990,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       });
       st.session = res.session;
       st.foreignActiveSession = null;
+      st.clockBarCollapsed = false;
       st.starting = false;
       syncProctorStateFromSession(res.session);
       render();
@@ -1028,6 +1041,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
       });
       st.session = res.session;
       st.foreignActiveSession = null;
+      st.clockBarCollapsed = false;
       st.starting = false;
       render();
       startCountdown();
@@ -1521,52 +1535,77 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
         : "💾 Tự động lưu";
 
     return `
-      <!-- THANH ĐỒNG HỒ & ĐIỀU KHIỂN DÍNH -->
-      <div class="mock-sticky-clock-bar rev-sticky-bar ${isGraded && !isSubmitted ? "is-graded-active" : ""}">
-        <div class="mock-clock-metrics">
-          <div class="mock-clock-item highlight">
-            <span class="mock-clock-lbl">${isSubmitted ? "TRẠNG THÁI" : isGraded ? "KIỂM TRA LẤY ĐIỂM" : "THỜI GIAN CÒN LẠI"}</span>
-            <span class="mock-clock-val countdown ${!isSubmitted && st.remainingSeconds <= 60 ? "danger" : !isSubmitted && st.remainingSeconds <= 180 ? "warn" : ""}" id="rev-countdown-val">
-              ${isSubmitted ? "ĐÃ NỘP BÀI" : fmtClock(st.remainingSeconds)}
-            </span>
+      <!-- THANH ĐỒNG HỒ & ĐIỀU KHIỂN DÍNH (CÓ THỂ ẨN ĐỂ XEM TOÀN MÀN HÌNH) -->
+      <div class="mock-sticky-clock-bar rev-sticky-bar ${isGraded && !isSubmitted ? "is-graded-active" : ""} ${st.clockBarCollapsed ? "is-collapsed" : ""}" id="rev-sticky-clock-bar">
+        <div class="exam-bar-compact-strip">
+          <div class="exam-bar-mini-info">
+            <span class="exam-bar-mini-pill">${isSubmitted ? "✓" : "⏱"} <strong class="exam-bar-mini-clock ${!isSubmitted && st.remainingSeconds <= 60 ? "danger" : !isSubmitted && st.remainingSeconds <= 180 ? "warn" : ""}" id="rev-countdown-val-mini">${isSubmitted ? "ĐÃ NỘP" : fmtClock(st.remainingSeconds)}</strong></span>
+            <span class="exam-bar-mini-prog" id="rev-answered-counter-mini">${info.answered}/${info.total} câu</span>
+            ${
+              isGraded && !isSubmitted
+                ? `<span id="rev-proctor-mini-pill" class="exam-bar-mini-proctor ${pDanger ? "is-danger" : pWarn ? "is-warn" : "is-ok"}">🛡 ${pState.violationCount}/${pState.maxViolations}</span>`
+                : ""
+            }
           </div>
-          <div class="mock-clock-item">
-            <span class="mock-clock-lbl">TIẾN ĐỘ TRẢ LỜI</span>
-            <span class="mock-clock-val" id="rev-answered-counter">${info.answered} / ${info.total} câu</span>
-            <div class="mock-prog-track" style="margin-top:4px;"><div class="mock-prog-fill" id="rev-answered-fill" style="width:${pct}%;"></div></div>
-          </div>
-          <div class="mock-clock-item">
-            <span class="mock-clock-lbl">${isGraded ? `LƯỢT ${sess.attempt_number || 1}${sess.exam_code ? ` · MÃ ĐỀ ${escapeHtml(sess.exam_code)}` : ""}` : "PHẠM VI"}</span>
-            <span style="font-size:0.8rem;font-weight:700;color:var(--text);">${escapeHtml(isGraded && pol.exam_title ? pol.exam_title : sess.lesson_label)}</span>
-            <span class="mock-clock-sub">${escapeHtml(MODE_LABELS[sess.quiz_type] || sess.quiz_type)}</span>
-          </div>
+          <button type="button" class="exam-bar-toggle-btn is-expand" id="btn-expand-rev-bar" aria-expanded="false" title="Hiện bảng đồng hồ &amp; tiến độ">
+            ▼ Hiện bảng
+          </button>
         </div>
 
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          ${
-            !isSubmitted
-              ? `<span id="rev-autosave-badge" class="rev-autosave-pill ${st.saveStatus === "saved" ? "is-saved" : st.saveStatus === "saving" ? "is-saving" : st.saveStatus === "offline" || st.saveStatus === "error" ? "is-offline" : ""}">${saveBadgeText}</span>`
-              : ""
-          }
-          ${
-            isGraded && !isSubmitted
-              ? `<span id="rev-proctor-live-pill" class="rev-proctor-pill ${pDanger ? "is-danger" : pWarn ? "is-warn" : "is-ok"}">
-                   🛡 Giám sát: <strong>${pState.violationCount}/${pState.maxViolations}</strong> vi phạm · <strong>${pState.totalAwaySeconds}s/${pState.maxAwaySeconds}s</strong> rời trang
-                 </span>`
-              : ""
-          }
-          ${
-            !isGraded
-              ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-new-review-exam" ${!isSubmitted ? "disabled" : ""} title="${!isSubmitted ? "Phải nộp bài hiện tại mới được tạo đề mới" : "Tạo một bộ đề mới không trùng lặp"}">
-                   ${!isSubmitted ? "🔒 LÀM ĐỀ MỚI" : "↻ LÀM ĐỀ MỚI"}
-                 </button>`
-              : ""
-          }
-          ${
-            !isSubmitted
-              ? `<button type="button" class="btn btn-primary btn-sm" id="btn-submit-review-session" ${st.submitting ? "disabled" : ""}>${st.submitting ? "Đang chấm bài..." : "NỘP BÀI & CHẤM ĐIỂM"}</button>`
-              : `<button type="button" class="btn btn-soft btn-sm" id="btn-back-briefing">← Quay lại Hệ thống ôn tập</button>`
-          }
+        <div class="exam-bar-full-body">
+          <div class="exam-bar-full-head">
+            <span class="exam-bar-full-title">${isGraded && !isSubmitted ? "🛡 Giám sát &amp; đồng hồ kiểm tra" : "⏱ Đồng hồ &amp; tiến độ làm bài"}</span>
+            <button type="button" class="exam-bar-toggle-btn" id="btn-collapse-rev-bar" aria-expanded="true" title="Ẩn khung đồng hồ để xem toàn màn hình">
+              ▲ Ẩn thanh
+            </button>
+          </div>
+          <div class="exam-bar-full-main">
+            <div class="mock-clock-metrics">
+              <div class="mock-clock-item highlight">
+                <span class="mock-clock-lbl">${isSubmitted ? "TRẠNG THÁI" : isGraded ? "KIỂM TRA LẤY ĐIỂM" : "THỜI GIAN CÒN LẠI"}</span>
+                <span class="mock-clock-val countdown ${!isSubmitted && st.remainingSeconds <= 60 ? "danger" : !isSubmitted && st.remainingSeconds <= 180 ? "warn" : ""}" id="rev-countdown-val">
+                  ${isSubmitted ? "ĐÃ NỘP BÀI" : fmtClock(st.remainingSeconds)}
+                </span>
+              </div>
+              <div class="mock-clock-item">
+                <span class="mock-clock-lbl">TIẾN ĐỘ TRẢ LỜI</span>
+                <span class="mock-clock-val" id="rev-answered-counter">${info.answered} / ${info.total} câu</span>
+                <div class="mock-prog-track" style="margin-top:4px;"><div class="mock-prog-fill" id="rev-answered-fill" style="width:${pct}%;"></div></div>
+              </div>
+              <div class="mock-clock-item">
+                <span class="mock-clock-lbl">${isGraded ? `LƯỢT ${sess.attempt_number || 1}${sess.exam_code ? ` · MÃ ĐỀ ${escapeHtml(sess.exam_code)}` : ""}` : "PHẠM VI"}</span>
+                <span style="font-size:0.8rem;font-weight:700;color:var(--text);">${escapeHtml(isGraded && pol.exam_title ? pol.exam_title : sess.lesson_label)}</span>
+                <span class="mock-clock-sub">${escapeHtml(MODE_LABELS[sess.quiz_type] || sess.quiz_type)}</span>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              ${
+                !isSubmitted
+                  ? `<span id="rev-autosave-badge" class="rev-autosave-pill ${st.saveStatus === "saved" ? "is-saved" : st.saveStatus === "saving" ? "is-saving" : st.saveStatus === "offline" || st.saveStatus === "error" ? "is-offline" : ""}">${saveBadgeText}</span>`
+                  : ""
+              }
+              ${
+                isGraded && !isSubmitted
+                  ? `<span id="rev-proctor-live-pill" class="rev-proctor-pill ${pDanger ? "is-danger" : pWarn ? "is-warn" : "is-ok"}">
+                       🛡 Giám sát: <strong>${pState.violationCount}/${pState.maxViolations}</strong> vi phạm · <strong>${pState.totalAwaySeconds}s/${pState.maxAwaySeconds}s</strong> rời trang
+                     </span>`
+                  : ""
+              }
+              ${
+                !isGraded
+                  ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-new-review-exam" ${!isSubmitted ? "disabled" : ""} title="${!isSubmitted ? "Phải nộp bài hiện tại mới được tạo đề mới" : "Tạo một bộ đề mới không trùng lặp"}">
+                       ${!isSubmitted ? "🔒 LÀM ĐỀ MỚI" : "↻ LÀM ĐỀ MỚI"}
+                     </button>`
+                  : ""
+              }
+              ${
+                !isSubmitted
+                  ? `<button type="button" class="btn btn-primary btn-sm" id="btn-submit-review-session" ${st.submitting ? "disabled" : ""}>${st.submitting ? "Đang chấm bài..." : "NỘP BÀI & CHẤM ĐIỂM"}</button>`
+                  : `<button type="button" class="btn btn-soft btn-sm" id="btn-back-briefing">← Quay lại Hệ thống ôn tập</button>`
+              }
+            </div>
+          </div>
         </div>
       </div>
 
@@ -2017,6 +2056,14 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     container.querySelector("#btn-submit-review-session")?.addEventListener("click", () => handleSubmit(false));
     container.querySelector("#btn-submit-review-bottom")?.addEventListener("click", () => handleSubmit(false));
 
+    const toggleRevBar = (collapsed) => {
+      st.clockBarCollapsed = collapsed;
+      const bar = container.querySelector("#rev-sticky-clock-bar");
+      if (bar) bar.classList.toggle("is-collapsed", collapsed);
+    };
+    container.querySelector("#btn-collapse-rev-bar")?.addEventListener("click", () => toggleRevBar(true));
+    container.querySelector("#btn-expand-rev-bar")?.addEventListener("click", () => toggleRevBar(false));
+
     const startFresh = () => {
       if (st.session && st.session.status === "in_progress") {
         showToast("Phải nộp bài hiện tại mới được tạo đề mới!", "error");
@@ -2046,6 +2093,7 @@ export function mountControlledReviewSection(container, topic, user, showToast, 
     container.querySelector("#btn-open-honor-from-res")?.addEventListener("click", () => {
       opts.onOpenHonorBoard?.();
     });
+    window.dispatchEvent(new CustomEvent("sh12:refresh-sticky"));
   }
 
   loadInitial();

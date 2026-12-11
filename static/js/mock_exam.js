@@ -342,6 +342,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
     elapsedSeconds: 0,
     answers: { mcq: {}, true_false: {}, short_answer: {} },
     submitting: false,
+    clockBarCollapsed: false,
 
     // Result / Review state
     resultData: null,
@@ -1926,6 +1927,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
     st.elapsedSeconds = 0;
     st.answers = { mcq: {}, true_false: {}, short_answer: {} };
     st.submitting = false;
+    st.clockBarCollapsed = false;
     st.view = "taking";
 
     activeTimerInterval = setInterval(() => {
@@ -1933,11 +1935,17 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       const remaining = Math.max(0, st.durationSecondsLimit - st.elapsedSeconds);
       const elapsedEl = document.getElementById("mock-clock-elapsed");
       const remainEl = document.getElementById("mock-clock-remaining");
+      const remainMiniEl = document.getElementById("mock-clock-remaining-mini");
       if (elapsedEl) elapsedEl.textContent = formatDuration(st.elapsedSeconds);
       if (remainEl) {
         remainEl.textContent = formatDuration(remaining);
         remainEl.classList.toggle("warn", remaining <= 300 && remaining > 60);
         remainEl.classList.toggle("danger", remaining <= 60);
+      }
+      if (remainMiniEl) {
+        remainMiniEl.textContent = formatDuration(remaining);
+        remainMiniEl.classList.toggle("warn", remaining <= 300 && remaining > 60);
+        remainMiniEl.classList.toggle("danger", remaining <= 60);
       }
       if (remaining === 0 && !st.submitting) {
         stopMockExamTimers();
@@ -1999,28 +2007,33 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
 
     const progText = document.getElementById("mock-prog-text");
     if (progText) progText.textContent = `${comp.done} / ${comp.total} câu (${pct}%)`;
+    const progMini = document.getElementById("mock-prog-text-mini");
+    if (progMini) progMini.textContent = `${comp.done}/${comp.total} câu`;
     const progFill = document.getElementById("mock-prog-fill");
     if (progFill) progFill.style.width = `${pct}%`;
 
     const submitBtn = document.getElementById("btn-submit-mock-exam");
+    const submitBtnBot = document.getElementById("btn-submit-mock-exam-bottom");
     const hintEl = document.getElementById("mock-submit-hint");
     const jumpBtn = document.getElementById("btn-jump-missing");
+    const jumpBtnBot = document.getElementById("btn-jump-missing-bottom");
 
-    if (submitBtn) {
-      submitBtn.disabled = !comp.isComplete || st.submitting;
-      submitBtn.className = comp.isComplete ? "btn btn-primary" : "btn btn-secondary";
-      submitBtn.textContent = comp.isComplete
+    [submitBtn, submitBtnBot].forEach((b) => {
+      if (!b) return;
+      b.disabled = !comp.isComplete || st.submitting;
+      b.className = comp.isComplete ? "btn btn-primary" : "btn btn-secondary";
+      b.textContent = comp.isComplete
         ? "✅ Nộp bài & Chấm điểm"
         : `🔒 Nộp bài (còn thiếu ${comp.total - comp.done} câu)`;
-    }
+    });
     if (hintEl) {
       hintEl.textContent = comp.isComplete
         ? "Đã hoàn thành 100% câu hỏi — Em có thể bấm Nộp bài ngay!"
         : `Cần hoàn thành đủ ${comp.total}/${comp.total} câu mới mở khóa nút Nộp bài.`;
     }
-    if (jumpBtn) {
-      jumpBtn.style.display = comp.isComplete ? "none" : "inline-flex";
-    }
+    [jumpBtn, jumpBtnBot].forEach((jb) => {
+      if (jb) jb.style.display = comp.isComplete ? "none" : "inline-flex";
+    });
 
     // Cập nhật màu chip điều hướng
     const c = st.activeExam.content;
@@ -2110,49 +2123,67 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
         ${ex.subtitle ? `<div class="mock-paper-sub">${escapeHtml(ex.subtitle)}</div>` : ""}
       </div>
 
-      <!-- Sticky Live Clock & Strict Submit Bar -->
-      <div class="mock-sticky-clock-bar">
-        <div class="mock-clock-metrics">
-          <div class="mock-clock-item">
-            <span class="mock-clock-lbl">Bắt đầu lúc</span>
-            <strong class="mock-clock-val">${startClock}</strong>
-            <span class="mock-clock-sub">${startDay}</span>
+      <!-- Sticky Live Clock & Strict Submit Bar (Collapsible) -->
+      <div class="mock-sticky-clock-bar ${st.clockBarCollapsed ? "is-collapsed" : ""}" id="mock-sticky-clock-bar">
+        <div class="exam-bar-compact-strip">
+          <div class="exam-bar-mini-info">
+            <span class="exam-bar-mini-pill">⏱ <strong class="exam-bar-mini-clock ${remaining <= 60 ? "danger" : remaining <= 300 ? "warn" : ""}" id="mock-clock-remaining-mini">${formatDuration(remaining)}</strong></span>
+            <span class="exam-bar-mini-prog" id="mock-prog-text-mini">${comp.done}/${comp.total} câu</span>
           </div>
-          <div class="mock-clock-item">
-            <span class="mock-clock-lbl">Đã làm bài</span>
-            <strong class="mock-clock-val" id="mock-clock-elapsed">${formatDuration(st.elapsedSeconds)}</strong>
-            <span class="mock-clock-sub">Tính giờ trực tiếp</span>
-          </div>
-          <div class="mock-clock-item highlight">
-            <span class="mock-clock-lbl">Thời gian còn lại</span>
-            <strong class="mock-clock-val countdown" id="mock-clock-remaining">${formatDuration(remaining)}</strong>
-            <span class="mock-clock-sub">Đếm ngược ${durMin} phút</span>
-          </div>
+          <button type="button" class="exam-bar-toggle-btn is-expand" id="btn-expand-mock-bar" aria-expanded="false" title="Hiện bảng đồng hồ &amp; tiến độ">
+            ▼ Hiện bảng
+          </button>
         </div>
 
-        <div class="mock-clock-submit-zone">
-          <div style="flex:1;min-width:180px;">
-            <div style="display:flex;justify-content:space-between;font-size:0.78rem;font-weight:700;margin-bottom:4px;">
-              <span>Tiến độ hoàn thành</span>
-              <span id="mock-prog-text">${comp.done} / ${comp.total} câu</span>
-            </div>
-            <div class="mock-prog-track"><div class="mock-prog-fill" id="mock-prog-fill" style="width:${comp.total ? Math.round((comp.done / comp.total) * 100) : 0}%;"></div></div>
-            <div id="mock-submit-hint" style="font-size:0.73rem;color:var(--text-muted);margin-top:4px;">
-              ${comp.isComplete ? "Đã hoàn thành 100% câu hỏi — Em có thể bấm Nộp bài ngay!" : `Cần hoàn thành đủ ${comp.total}/${comp.total} câu mới mở khóa nút Nộp bài.`}
-            </div>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm btn-secondary" id="btn-jump-missing" style="${comp.isComplete ? "display:none;" : ""}">
-              Tới câu chưa làm
+        <div class="exam-bar-full-body">
+          <div class="exam-bar-full-head">
+            <span class="exam-bar-full-title">⏱ Đồng hồ &amp; tiến độ làm bài</span>
+            <button type="button" class="exam-bar-toggle-btn" id="btn-collapse-mock-bar" aria-expanded="true" title="Ẩn khung đồng hồ để xem toàn màn hình">
+              ▲ Ẩn thanh
             </button>
-            <button type="button" class="${comp.isComplete ? "btn btn-primary" : "btn btn-secondary"}" id="btn-submit-mock-exam" ${comp.isComplete ? "" : "disabled"}>
-              ${comp.isComplete ? "✅ Nộp bài & Chấm điểm" : `🔒 Nộp bài (còn thiếu ${comp.total - comp.done} câu)`}
-            </button>
-            <button type="button" class="btn btn-sm btn-ghost" id="btn-exit-exam">Thoát</button>
           </div>
-        </div>
+          <div class="exam-bar-full-main">
+            <div class="mock-clock-metrics">
+              <div class="mock-clock-item">
+                <span class="mock-clock-lbl">Bắt đầu lúc</span>
+                <strong class="mock-clock-val">${startClock}</strong>
+                <span class="mock-clock-sub">${startDay}</span>
+              </div>
+              <div class="mock-clock-item">
+                <span class="mock-clock-lbl">Đã làm bài</span>
+                <strong class="mock-clock-val" id="mock-clock-elapsed">${formatDuration(st.elapsedSeconds)}</strong>
+                <span class="mock-clock-sub">Tính giờ trực tiếp</span>
+              </div>
+              <div class="mock-clock-item highlight">
+                <span class="mock-clock-lbl">Thời gian còn lại</span>
+                <strong class="mock-clock-val countdown ${remaining <= 60 ? "danger" : remaining <= 300 ? "warn" : ""}" id="mock-clock-remaining">${formatDuration(remaining)}</strong>
+                <span class="mock-clock-sub">Đếm ngược ${durMin} phút</span>
+              </div>
+            </div>
 
-        ${isMcq40
+            <div class="mock-clock-submit-zone">
+              <div style="flex:1;min-width:180px;">
+                <div style="display:flex;justify-content:space-between;font-size:0.78rem;font-weight:700;margin-bottom:4px;">
+                  <span>Tiến độ hoàn thành</span>
+                  <span id="mock-prog-text">${comp.done} / ${comp.total} câu</span>
+                </div>
+                <div class="mock-prog-track"><div class="mock-prog-fill" id="mock-prog-fill" style="width:${comp.total ? Math.round((comp.done / comp.total) * 100) : 0}%;"></div></div>
+                <div id="mock-submit-hint" style="font-size:0.73rem;color:var(--text-muted);margin-top:4px;">
+                  ${comp.isComplete ? "Đã hoàn thành 100% câu hỏi — Em có thể bấm Nộp bài ngay!" : `Cần hoàn thành đủ ${comp.total}/${comp.total} câu mới mở khóa nút Nộp bài.`}
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-jump-missing" style="${comp.isComplete ? "display:none;" : ""}">
+                  Tới câu chưa làm
+                </button>
+                <button type="button" class="${comp.isComplete ? "btn btn-primary" : "btn btn-secondary"}" id="btn-submit-mock-exam" ${comp.isComplete ? "" : "disabled"}>
+                  ${comp.isComplete ? "✅ Nộp bài & Chấm điểm" : `🔒 Nộp bài (còn thiếu ${comp.total - comp.done} câu)`}
+                </button>
+                <button type="button" class="btn btn-sm btn-ghost" id="btn-exit-exam">Thoát</button>
+              </div>
+            </div>
+
+            ${isMcq40
         ? mcqJumpRanges.length
           ? `
               <div class="mock-part-jump-bar" aria-label="Chuyển nhanh nhóm câu hỏi">
@@ -2170,6 +2201,8 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
             `
           : ""
       }
+          </div>
+        </div>
       </div>
 
       <div class="mock-exam-layout">
@@ -2288,6 +2321,14 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
               `
         : ""
       }
+          <div class="mock-bottom-submit-bar">
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-jump-missing-bottom" style="${comp.isComplete ? "display:none;" : ""}">
+              Tới câu chưa làm
+            </button>
+            <button type="button" class="${comp.isComplete ? "btn btn-primary" : "btn btn-secondary"}" id="btn-submit-mock-exam-bottom" ${comp.isComplete ? "" : "disabled"}>
+              ${comp.isComplete ? "✅ Nộp bài & Chấm điểm" : `🔒 Nộp bài (còn thiếu ${comp.total - comp.done} câu)`}
+            </button>
+          </div>
         </div>
 
         <!-- Question Navigator Palette -->
@@ -2369,7 +2410,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       });
     });
 
-    document.getElementById("btn-jump-missing")?.addEventListener("click", () => {
+    const jumpToFirstMissing = () => {
       const latest = calcCompletion(st.activeExam, st.answers);
       if (latest.missingIds.length) {
         const target = document.getElementById(`mock-q-${latest.missingIds[0]}`);
@@ -2377,11 +2418,24 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
         target?.classList.add("mock-q-pulse");
         setTimeout(() => target?.classList.remove("mock-q-pulse"), 1400);
       }
-    });
+    };
+    document.getElementById("btn-jump-missing")?.addEventListener("click", jumpToFirstMissing);
+    document.getElementById("btn-jump-missing-bottom")?.addEventListener("click", jumpToFirstMissing);
 
     document.getElementById("btn-submit-mock-exam")?.addEventListener("click", () => {
       submitActiveExam(false);
     });
+    document.getElementById("btn-submit-mock-exam-bottom")?.addEventListener("click", () => {
+      submitActiveExam(false);
+    });
+
+    const toggleClockBar = (collapsed) => {
+      st.clockBarCollapsed = collapsed;
+      const bar = document.getElementById("mock-sticky-clock-bar");
+      if (bar) bar.classList.toggle("is-collapsed", collapsed);
+    };
+    document.getElementById("btn-collapse-mock-bar")?.addEventListener("click", () => toggleClockBar(true));
+    document.getElementById("btn-expand-mock-bar")?.addEventListener("click", () => toggleClockBar(false));
 
     document.getElementById("btn-exit-exam")?.addEventListener("click", () => {
       if (!window.confirm("Thoát phòng thi sẽ không lưu bài làm hiện tại. Bạn chắc chắn muốn thoát?")) return;
