@@ -12710,11 +12710,11 @@ body.sh12-protected img {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 11px;
+  padding: 8px 11px;
   border-radius: 999px;
   border: 1px solid var(--primary-border);
-  background: #f0fdfa;
-  color: #0f766e;
+  background: #008b6b;
+  color: #ffffff;
   font-family: inherit;
   font-size: 0.75rem;
   font-weight: 700;
