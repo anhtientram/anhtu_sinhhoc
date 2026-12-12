@@ -1015,6 +1015,151 @@ function renderPlainTable(rows, editableEmptyCells = false, merges = null) {
   `;
 }
 
+// ================== RICH THEORY STYLING HELPERS (100% backward-compatible) ==================
+const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const FONT_FAMILY_CSS = {
+  sans: "'Inter', 'Be Vietnam Pro', -apple-system, sans-serif",
+  serif: "Georgia, 'Times New Roman', serif",
+  mono: "ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace",
+};
+
+function safeHexColor(val) {
+  const s = String(val || "").trim();
+  return SAFE_HEX_COLOR_RE.test(s) ? s : "";
+}
+
+function toRomanNumeral(num) {
+  const n = Math.max(1, Math.min(50, Number(num) || 1));
+  const map = [
+    [50, "L"],
+    [40, "XL"],
+    [10, "X"],
+    [9, "IX"],
+    [5, "V"],
+    [4, "IV"],
+    [1, "I"],
+  ];
+  let rem = n;
+  let out = "";
+  for (const [v, sym] of map) {
+    while (rem >= v) {
+      out += sym;
+      rem -= v;
+    }
+  }
+  return out;
+}
+
+export function computeSectionAutoNumbers(sections = []) {
+  let majorCount = 0;
+  let subCount = 0;
+  let minorCount = 0;
+  return (sections || []).map((sec) => {
+    const st = sec?.sec_style;
+    if (!st || !st.auto_number) return "";
+    const lvl = st.level || "h2";
+    if (lvl === "major") {
+      majorCount += 1;
+      subCount = 0;
+      minorCount = 0;
+      return `${toRomanNumeral(majorCount)}. `;
+    }
+    if (lvl === "h1" || lvl === "h2") {
+      subCount += 1;
+      minorCount = 0;
+      return `${subCount}. `;
+    }
+    minorCount += 1;
+    return `${Math.max(1, subCount)}.${minorCount}. `;
+  });
+}
+
+export function getSectionRenderMeta(sec, autoPrefix = "") {
+  const st = sec?.sec_style;
+  const headingText = String(sec?.heading || "");
+  if (!st || typeof st !== "object" || !Object.keys(st).length) {
+    return {
+      sectionClass: "",
+      sectionInlineStyle: "",
+      headingClass: "",
+      headingInlineStyle: "",
+      displayHeadingHtml: formatBioHtml(headingText),
+    };
+  }
+  const lvl = ["major", "h1", "h2", "h3"].includes(st.level) ? st.level : "h2";
+  const secCls = [`theory-sec-lvl-${lvl}`];
+  const secStyleParts = [];
+  if (st.space_before !== undefined && st.space_before !== null && Number(st.space_before) >= 0) {
+    secStyleParts.push(`margin-top:${Math.min(72, Math.round(Number(st.space_before)))}px`);
+  }
+  if (st.space_after !== undefined && st.space_after !== null && Number(st.space_after) >= 0) {
+    secStyleParts.push(`margin-bottom:${Math.min(72, Math.round(Number(st.space_after)))}px`);
+  }
+
+  const hCls = [`theory-h-lvl-${lvl}`];
+  if (st.border && ["none", "left", "bottom", "box"].includes(st.border)) {
+    hCls.push(`theory-h-border-${st.border}`);
+  }
+  const hStyleParts = [];
+  const col = safeHexColor(st.color);
+  const bg = safeHexColor(st.bg);
+  if (col) hStyleParts.push(`color:${col}`);
+  if (bg) {
+    hStyleParts.push(`background:${bg}`);
+    hCls.push("theory-h-has-bg");
+  }
+  if (st.font_size && Number(st.font_size) >= 12 && Number(st.font_size) <= 36) {
+    hStyleParts.push(`font-size:${Math.round(Number(st.font_size))}px`);
+  }
+  if (st.font_family && FONT_FAMILY_CSS[st.font_family]) {
+    hStyleParts.push(`font-family:${FONT_FAMILY_CSS[st.font_family]}`);
+  }
+  if (st.bold === false) hStyleParts.push("font-weight:500");
+  else if (st.bold === true) hStyleParts.push("font-weight:800");
+  if (st.align && ["left", "center", "right", "justify"].includes(st.align)) {
+    hStyleParts.push(`text-align:${st.align}`);
+    if (st.align !== "left") hCls.push(`theory-h-align-${st.align}`);
+  }
+
+  const hasExistingPrefix =
+    autoPrefix &&
+    /^(?:[IVXLCDM]+|\d+(?:\.\d+)*)\.\s*/i.test(headingText.trim());
+  const prefixHtml = autoPrefix && !hasExistingPrefix ? `<span class="theory-sec-autonum">${escapeHtml(autoPrefix)}</span>` : "";
+
+  return {
+    sectionClass: secCls.join(" "),
+    sectionInlineStyle: secStyleParts.join(";"),
+    headingClass: hCls.join(" "),
+    headingInlineStyle: hStyleParts.join(";"),
+    displayHeadingHtml: `${prefixHtml}${formatBioHtml(headingText)}`,
+  };
+}
+
+function buildRichBlockInlineStyle(b) {
+  const st = b?.style;
+  if (!st || typeof st !== "object") return "";
+  const parts = [];
+  if (st.italic) parts.push("font-style:italic");
+  const decs = [];
+  if (st.underline) decs.push("underline");
+  if (st.strike) decs.push("line-through");
+  if (decs.length) parts.push(`text-decoration:${decs.join(" ")}`);
+  if (st.font_size && Number(st.font_size) >= 11 && Number(st.font_size) <= 36) {
+    parts.push(`font-size:${Math.round(Number(st.font_size))}px`);
+  }
+  if (st.font_family && FONT_FAMILY_CSS[st.font_family]) {
+    parts.push(`font-family:${FONT_FAMILY_CSS[st.font_family]}`);
+  }
+  const col = safeHexColor(st.color);
+  const bg = safeHexColor(st.bg);
+  if (col) parts.push(`color:${col}`);
+  if (bg) parts.push(`background:${bg}`);
+  if (st.align && ["left", "center", "right", "justify"].includes(st.align)) {
+    parts.push(`text-align:${st.align}`);
+  }
+  return parts.join(";");
+}
+
 // ================== MAIN BLOCKS RENDERER ==================
 export function collectInteractiveUnitIds(blocks) {
   const ids = new Set();
@@ -1078,15 +1223,24 @@ export function renderDocumentBlocksInteractive(blocks, editableEmptyCells = fal
   });
 
   let rollingHeading = "";
+  let numberedCounter = 0;
+  let prevNumberedIndent = -1;
   return blocks
     .map((b, idx) => {
       if (b.hidden_by_group) return "";
 
-      if (b.type === "paragraph" && (b.text || "").trim()) {
+      if ((b.type === "paragraph" || b.type === "text") && (b.text || "").trim()) {
         const txt = b.text.trim();
         if (b.is_bold || /^(Câu|Ví dụ|Bài|Hoạt động|Phiếu|Bảng)\s*\d*/i.test(txt)) {
           rollingHeading = txt;
         }
+      }
+
+      const indentLvl = Math.max(0, Math.min(3, Number(b.indent || 0)));
+      const indentCls = indentLvl > 0 ? ` prose-indent-${indentLvl}` : "";
+      if (b.block_kind !== "numbered" || indentLvl !== prevNumberedIndent) {
+        numberedCounter = 0;
+        prevNumberedIndent = -1;
       }
 
       let html = "";
@@ -1095,7 +1249,7 @@ export function renderDocumentBlocksInteractive(blocks, editableEmptyCells = fal
         const hasCustomAlign = b.align === "left" || b.align === "center" || b.align === "right";
         if (!hasCustomW && !hasCustomAlign) {
           html = `
-            <figure class="lesson-hero-figure">
+            <figure class="lesson-hero-figure${indentCls}">
               <img src="${withBase(b.src)}" alt="${escapeHtml(b.caption || "Hình minh họa Sinh học 12")}" loading="lazy" />
               ${b.caption ? `<figcaption>${formatBioHtml(b.caption)}</figcaption>` : ""}
             </figure>
@@ -1104,7 +1258,7 @@ export function renderDocumentBlocksInteractive(blocks, editableEmptyCells = fal
           const align = hasCustomAlign ? b.align : "center";
           const w = hasCustomW ? Math.max(140, Math.min(900, Number(b.width))) : null;
           html = `
-            <div class="theory-img-row is-align-${align}">
+            <div class="theory-img-row is-align-${align}${indentCls}">
               <figure class="lesson-hero-figure theory-img-fig"${w ? ` style="width:${w}px;max-width:100%;"` : ""}>
                 <img src="${withBase(b.src)}" alt="${escapeHtml(b.caption || "Hình minh họa Sinh học 12")}" loading="lazy"${w ? ` style="width:100%;height:auto;max-height:none;"` : ""} />
                 ${b.caption ? `<figcaption>${formatBioHtml(b.caption)}</figcaption>` : ""}
@@ -1122,15 +1276,52 @@ export function renderDocumentBlocksInteractive(blocks, editableEmptyCells = fal
           `
           )
           .join("");
-        html =
+        const tblHtml =
           (b.interactive ? renderInteractiveTable(b, rollingHeading) : renderPlainTable(b.rows, editableEmptyCells, b.merges)) +
           extraImgs;
+        html = indentCls ? `<div class="${indentCls.trim()}">${tblHtml}</div>` : tblHtml;
       } else {
-        const textHtml = formatBioHtml(b.text || "");
-        const isBullet = /^[-–+•]\s*/.test(b.text || "");
-        if (b.is_bold) html = `<p class="prose-p-bold">${textHtml}</p>`;
-        else if (isBullet) html = `<p class="prose-bullet">${textHtml}</p>`;
-        else html = `<p class="prose-p">${textHtml}</p>`;
+        const rawText = String(b.text || "");
+        const kind = b.block_kind || "";
+        const st = b.style || null;
+        const hasRichMeta = Boolean(kind || indentLvl > 0 || (st && Object.keys(st).length > 0));
+
+        if (!hasRichMeta) {
+          const textHtml = formatBioHtml(rawText);
+          const isBullet = /^[-–+•]\s*/.test(rawText);
+          if (b.is_bold) html = `<p class="prose-p-bold">${textHtml}</p>`;
+          else if (isBullet) html = `<p class="prose-bullet">${textHtml}</p>`;
+          else html = `<p class="prose-p">${textHtml}</p>`;
+        } else {
+          const inlineStyle = buildRichBlockInlineStyle(b);
+          const bgCls = st && safeHexColor(st.bg) ? " prose-has-bg" : "";
+          const borderCls = st?.border && st.border !== "none" ? ` prose-border-${st.border}` : "";
+          const styleAttr = inlineStyle ? ` style="${inlineStyle}"` : "";
+          const boldCls = b.is_bold ? " is-bold" : "";
+
+          if (kind === "h1" || kind === "h2" || kind === "h3") {
+            const tag = kind === "h1" ? "h4" : kind === "h2" ? "h5" : "h6";
+            html = `<${tag} class="prose-subhead prose-sub-${kind}${boldCls}${indentCls}${bgCls}${borderCls}"${styleAttr}>${formatBioHtml(rawText)}</${tag}>`;
+          } else if (kind === "numbered") {
+            numberedCounter += 1;
+            prevNumberedIndent = indentLvl;
+            const stripped = rawText.replace(/^\d+[.)]\s*/, "");
+            html = `<p class="prose-numbered${boldCls}${indentCls}${bgCls}${borderCls}"${styleAttr}><span class="prose-num-marker">${numberedCounter}.</span><span class="prose-num-body">${formatBioHtml(stripped)}</span></p>`;
+          } else if (kind === "note") {
+            const tone = ["teal", "amber", "blue", "rose"].includes(st?.note_tone) ? st.note_tone : "teal";
+            html = `<div class="prose-callout prose-note is-tone-${tone}${boldCls}${indentCls}${borderCls}"${styleAttr}><span class="prose-callout-ico" aria-hidden="true">📝</span><div class="prose-callout-body">${formatBioHtml(rawText)}</div></div>`;
+          } else if (kind === "highlight") {
+            const tone = ["teal", "amber", "blue", "rose"].includes(st?.note_tone) ? st.note_tone : "amber";
+            html = `<div class="prose-callout prose-highlight is-tone-${tone}${boldCls}${indentCls}${borderCls}"${styleAttr}><span class="prose-callout-ico" aria-hidden="true">★</span><div class="prose-callout-body">${formatBioHtml(rawText)}</div></div>`;
+          } else if (kind === "formula") {
+            html = `<div class="prose-formula-box${boldCls}${indentCls}${borderCls}"${styleAttr}>${formatBioHtml(rawText)}</div>`;
+          } else {
+            const isBullet = kind === "bullet" || /^[-–+•]\s*/.test(rawText);
+            const baseCls = b.is_bold ? "prose-p-bold" : isBullet ? "prose-bullet" : "prose-p";
+            const outText = kind === "bullet" && !/^[-–+•]\s*/.test(rawText) && rawText.trim() ? `- ${rawText}` : rawText;
+            html = `<p class="${baseCls}${indentCls}${bgCls}${borderCls}"${styleAttr}>${formatBioHtml(outText)}</p>`;
+          }
+        }
       }
 
       // Gắn ô nhập đơn lẻ cho câu hỏi dạng paragraph

@@ -16,6 +16,7 @@ import {
   mountInteractiveLectureStudio,
   stopInteractiveStudioTimers,
 } from "./interactive_lecture_studio.js?v=20261206-v40";
+import { mountInlineTheoryEditor } from "./theory_editor.js?v=20261212-v52";
 
 const AVATAR_PALETTE = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"];
 
@@ -410,6 +411,15 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   let addQuestionMode = "file"; // 'file' (Word/PDF hàng loạt) | 'manual' (thêm từng câu thủ công)
   let newQuestionType = "mcq";
   let editLessonId = (activeTopic?.lessons || [])[0]?.id || "__new__";
+  let unmountAdminTheoryEditor = null;
+  const cleanupAdminTheoryEditor = () => {
+    if (typeof unmountAdminTheoryEditor === "function") {
+      try {
+        unmountAdminTheoryEditor();
+      } catch {}
+      unmountAdminTheoryEditor = null;
+    }
+  };
   let bulkQDraft = {
     file: null,
     loading: false,
@@ -1823,37 +1833,30 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         })()
         : contentSubMode === "edit_lesson"
           ? `
-              <div class="card">
-                <h3 class="card-title">Chỉnh sửa hoặc Thêm bài Lý thuyết — ${escapeHtml(t.title)}</h3>
-                <div class="form-group" style="max-width:380px;">
-                  <label>Chọn bài học để sửa hoặc tạo bài mới</label>
-                  <select class="form-control" id="admin-edit-lesson-select">
-                    <option value="__new__" ${editLessonId === "__new__" ? "selected" : ""}>+ Thêm bài học mới vào chủ đề này</option>
-                    ${lessons
-            .map(
-              (l) => `<option value="${l.id}" ${editLessonId === l.id ? "selected" : ""}>${escapeHtml(l.number)}: ${escapeHtml(l.title)}</option>`
-            )
-            .join("")}
-                  </select>
+              <div style="display:flex;flex-direction:column;gap:14px;">
+                <div class="card" style="padding:14px 18px;">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;">
+                    <div>
+                      <h3 class="card-title" style="margin:0 0 3px;">Biên soạn &amp; Sửa Lý thuyết — ${escapeHtml(t.title)}</h3>
+                      <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                        Chọn bài học có sẵn để chỉnh sửa trực quan theo chuẩn Word + Notion, hoặc chọn <strong>+ Thêm bài học mới</strong>.
+                      </p>
+                    </div>
+                    <div class="form-group" style="margin:0;min-width:280px;flex:0 1 420px;">
+                      <label style="font-size:0.78rem;">Chọn bài học đang biên soạn</label>
+                      <select class="form-control form-control-sm" id="admin-edit-lesson-select">
+                        <option value="__new__" ${editLessonId === "__new__" ? "selected" : ""}>＋ Thêm bài học mới vào chủ đề này</option>
+                        ${lessons
+                .map(
+                  (l) => `<option value="${l.id}" ${editLessonId === l.id ? "selected" : ""}>${escapeHtml(l.number)}: ${escapeHtml(l.title)}</option>`
+                )
+                .join("")}
+                      </select>
+                    </div>
+                  </div>
                 </div>
 
-                <form id="admin-lesson-form">
-                  <div class="form-row-2">
-                    <div class="form-group">
-                      <label>Số hiệu bài *</label>
-                      <input class="form-control" name="lesson_number" required value="${escapeHtml(editingLesson?.number || `Bài ${lessons.length + 1}`)}" />
-                    </div>
-                    <div class="form-group">
-                      <label>Tiêu đề bài học *</label>
-                      <input class="form-control" name="lesson_title" required value="${escapeHtml(editingLesson?.title || "")}" placeholder="Tên bài học mới..." />
-                    </div>
-                  </div>
-                  <div class="form-group">
-                    <label>Nội dung lý thuyết (dùng dòng bắt đầu bằng <code>## Tên mục</code> để tách các phần)</label>
-                    <textarea class="form-control" name="lesson_body" rows="10" required placeholder="## I. Khái niệm&#10;Nội dung kiến thức...">${escapeHtml(lessonPlainText)}</textarea>
-                  </div>
-                  <button type="submit" class="btn btn-primary">${editingLesson ? "Lưu thay đổi bài học" : "Thêm bài học mới"}</button>
-                </form>
+                <div id="admin-theory-pro-mount"></div>
               </div>
             `
           : contentSubMode === "add_topic"
@@ -5187,6 +5190,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       container.querySelectorAll("[data-csub]").forEach((btn) => {
         btn.addEventListener("click", () => {
           stopInteractiveStudioTimers();
+          cleanupAdminTheoryEditor();
           contentSubMode = btn.dataset.csub;
           clientCache.setTeacherData({ contentSubMode });
           onSubRouteChange?.({ subtab, contentSubMode, examMixerMode });
@@ -5509,64 +5513,39 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       });
 
       container.querySelector("#admin-edit-lesson-select")?.addEventListener("change", (e) => {
+        cleanupAdminTheoryEditor();
         editLessonId = e.target.value;
         render();
       });
 
-      container.querySelector("#admin-lesson-form")?.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        const number = String(fd.get("lesson_number") || "").trim();
-        const title = String(fd.get("lesson_title") || "").trim();
-        const rawBody = String(fd.get("lesson_body") || "").trim();
-
-        // Chuyển văn bản thành các sections với blocks chuẩn
-        const sections = [];
-        let curSec = { heading: "Nội dung trọng tâm", blocks: [] };
-        rawBody.split(/\r?\n/).forEach((line) => {
-          const t = line.trim();
-          if (!t) return;
-          if (t.startsWith("## ")) {
-            if (curSec.blocks.length) sections.push(curSec);
-            curSec = { heading: t.slice(3).trim(), blocks: [] };
-          } else {
-            curSec.blocks.push({ type: "paragraph", text: t, is_bold: false });
-          }
+      const adminTheoryMount = container.querySelector("#admin-theory-pro-mount");
+      if (adminTheoryMount && contentSubMode === "edit_lesson") {
+        cleanupAdminTheoryEditor();
+        const isNew = editLessonId === "__new__" || !(activeTopic.lessons || []).some((l) => l.id === editLessonId);
+        unmountAdminTheoryEditor = mountInlineTheoryEditor(adminTheoryMount, {
+          topic: activeTopic,
+          lessonId: isNew ? "" : editLessonId,
+          isNewLesson: isNew,
+          embedMode: true,
+          showToast,
+          onAutoSaved: (savedTopic) => {
+            activeTopic = savedTopic;
+            onTopicUpdated(savedTopic);
+            examPool = null;
+            clientCache.setTeacherData({ examPool: null });
+          },
+          onSaved: (savedTopic, _updatedAt, savedLessonId) => {
+            activeTopic = savedTopic;
+            onTopicUpdated(savedTopic);
+            examPool = null;
+            clientCache.setTeacherData({ examPool: null });
+            if (savedLessonId && isNew) {
+              editLessonId = savedLessonId;
+              render();
+            }
+          },
         });
-        if (curSec.blocks.length || !sections.length) sections.push(curSec);
-
-        activeTopic.lessons = activeTopic.lessons || [];
-        const existingIdx = activeTopic.lessons.findIndex((l) => l.id === editLessonId);
-        if (existingIdx >= 0) {
-          activeTopic.lessons[existingIdx] = {
-            ...activeTopic.lessons[existingIdx],
-            number,
-            title,
-            sections,
-          };
-        } else {
-          const newId = `${activeTopic.id}-bai-${activeTopic.lessons.length + 1}-${Date.now().toString().slice(-3)}`;
-          activeTopic.lessons.push({
-            id: newId,
-            number,
-            title,
-            sections,
-          });
-          editLessonId = newId;
-        }
-
-        try {
-          const res = await api.updateTopic(activeTopic.id, activeTopic);
-          activeTopic = res.topic;
-          onTopicUpdated(res.topic);
-          examPool = null;
-          clientCache.setTeacherData({ examPool: null });
-          showToast("Đã lưu nội dung bài học Lý thuyết!", "success");
-          render();
-        } catch (err) {
-          showToast(err.message, "error");
-        }
-      });
+      }
 
       container.querySelector("#btn-clear-cache")?.addEventListener("click", async () => {
         cacheClearing = true;

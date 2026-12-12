@@ -12902,3 +12902,1300 @@ body.sh12-devtools-locked #toast-container {
     flex: 1 1 auto;
   }
 }
+
+/* ============================================================================
+   TRÌNH SOẠN THẢO LÝ THUYẾT PHONG CÁCH MICROSOFT WORD + NOTION (v52)
+   & HIỂN THỊ PHÂN CẤP 4 CẤP ĐỒNG BỘ GIAO DIỆN HỌC SINH
+   ============================================================================ */
+
+/* --- 1. Hiển thị nội dung nâng cao trên giao diện Học sinh & Xem trước --- */
+.theory-section.theory-sec-lvl-major {
+  padding-top: 4px;
+}
+
+.theory-sec-head h3.theory-h-lvl-major {
+  width: 100%;
+  font-size: 1.24rem;
+  font-weight: 800;
+  color: var(--brand-navy, #0b252b);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #e6f7f4;
+  border-left: 4px solid #0f766e;
+  letter-spacing: -0.01em;
+}
+
+.theory-sec-head h3.theory-h-lvl-h1 {
+  font-size: 1.16rem;
+  font-weight: 800;
+}
+
+.theory-sec-head h3.theory-h-lvl-h3 {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.theory-sec-head h3.theory-h-has-bg {
+  padding: 8px 13px;
+  border-radius: 10px;
+  flex: 1 1 auto;
+}
+
+.theory-sec-head h3.theory-h-border-none {
+  border: none !important;
+  padding-left: 0;
+}
+.theory-sec-head h3.theory-h-border-none.theory-h-has-bg {
+  padding-left: 13px;
+}
+.theory-sec-head h3.theory-h-border-left {
+  border-left: 4px solid #0f766e;
+  padding-left: 12px;
+}
+.theory-sec-head h3.theory-h-border-bottom {
+  border-bottom: 2px solid #99f6e4;
+  padding-bottom: 6px;
+  flex: 1 1 auto;
+}
+.theory-sec-head h3.theory-h-border-box {
+  border: 1.5px solid #99f6e4;
+  border-radius: 10px;
+  padding: 8px 13px;
+  flex: 1 1 auto;
+}
+
+.theory-sec-head h3.theory-h-align-center,
+.theory-sec-head h3.theory-h-align-right,
+.theory-sec-head h3.theory-h-align-justify {
+  flex: 1 1 auto;
+}
+
+.theory-sec-autonum {
+  display: inline-block;
+  margin-right: 4px;
+  font-weight: 800;
+  color: #0f766e;
+}
+
+.prose-subhead {
+  margin: 14px 0 6px;
+  line-height: 1.4;
+  color: var(--brand-navy, #0b252b);
+  font-weight: 800;
+}
+.prose-subhead.prose-sub-h1 { font-size: 1.14rem; color: #0b252b; }
+.prose-subhead.prose-sub-h2 { font-size: 1.03rem; color: #0f5c55; }
+.prose-subhead.prose-sub-h3 { font-size: 0.96rem; color: #0f766e; }
+
+.prose-numbered {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 8px;
+  line-height: 1.72;
+  color: var(--text-secondary);
+}
+.prose-numbered.is-bold {
+  font-weight: 700;
+  color: var(--text);
+}
+.prose-num-marker {
+  font-weight: 800;
+  color: #0f766e;
+  min-width: 22px;
+  flex-shrink: 0;
+}
+.prose-num-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.prose-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  margin: 10px 0;
+  border: 1px solid #99f6e4;
+  border-left: 4px solid #0f766e;
+  background: #f0fdfa;
+  color: #0f4c46;
+  line-height: 1.68;
+}
+.prose-callout.is-tone-amber {
+  background: #fffbeb;
+  border-color: #fde68a;
+  border-left-color: #d97706;
+  color: #78350f;
+}
+.prose-callout.is-tone-blue {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  border-left-color: #2563eb;
+  color: #1e3a8a;
+}
+.prose-callout.is-tone-rose {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  border-left-color: #e11d48;
+  color: #881337;
+}
+.prose-callout.is-bold {
+  font-weight: 600;
+}
+.prose-callout-ico {
+  font-size: 1rem;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+.prose-callout-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.prose-formula-box {
+  margin: 10px 0;
+  padding: 11px 16px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #f0fdfa 0%, #f8fafc 100%);
+  border: 1.5px solid #99f6e4;
+  color: #0b252b;
+  font-size: 1.02rem;
+  font-weight: 600;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.prose-has-bg {
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+
+.prose-indent-1 { margin-left: 24px !important; }
+.prose-indent-2 { margin-left: 48px !important; }
+.prose-indent-3 { margin-left: 72px !important; }
+
+/* --- 2. Khung Trình soạn thảo Word + Notion (v52) --- */
+.te-pro-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.te-pro-shell.is-painter-cursor .te-doc-sec-head,
+.te-pro-shell.is-painter-cursor .te-notion-blk {
+  cursor: crosshair;
+}
+
+.te-doc-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 13px 18px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #0b252b 0%, #0f4c46 65%, #0f766e 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 20px rgba(11, 37, 43, 0.14);
+}
+
+.te-doc-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.te-doc-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #99f6e4;
+}
+
+.te-doc-title-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.te-doc-title-line h2 {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.te-doc-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.te-doc-header .btn-secondary {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+.te-doc-header .btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+.te-doc-header .btn-ghost {
+  color: #e2e8f0;
+}
+.te-doc-header .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.te-hdr-cluster {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 9px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.te-hdr-ico-btn {
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.te-hdr-ico-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+}
+.te-hdr-ico-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.te-autosave-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #ccfbf1;
+  background: rgba(255, 255, 255, 0.1);
+  padding: 4px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  user-select: none;
+  margin: 0;
+}
+
+.te-save-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.15);
+  color: #e2e8f0;
+}
+.te-save-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+.te-save-badge.is-saving { background: rgba(245, 158, 11, 0.22); color: #fde68a; }
+.te-save-badge.is-saving .te-save-dot { background: #fbbf24; }
+.te-save-badge.is-saved { background: rgba(16, 185, 129, 0.24); color: #a7f3d0; }
+.te-save-badge.is-saved .te-save-dot { background: #34d399; }
+.te-save-badge.is-dirty { background: rgba(251, 191, 36, 0.2); color: #fef3c7; }
+.te-save-badge.is-dirty .te-save-dot { background: #f59e0b; }
+.te-save-badge.is-error { background: rgba(239, 68, 68, 0.28); color: #fecaca; }
+.te-save-badge.is-error .te-save-dot { background: #f87171; }
+.te-retry-link {
+  border: none;
+  background: none;
+  color: #ffffff;
+  text-decoration: underline;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0;
+  font-size: inherit;
+}
+
+/* --- 3. Thanh công cụ định dạng 4 nhóm (Sticky Word Ribbon) --- */
+.te-ribbon-sticky {
+  position: sticky;
+  top: 58px;
+  z-index: 45;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 13px;
+  box-shadow: 0 8px 24px rgba(11, 37, 43, 0.08);
+}
+
+.te-pro-shell.is-embedded .te-ribbon-sticky {
+  top: 12px;
+}
+
+.te-ribbon-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+}
+
+.te-rib-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.te-rib-grp-lbl {
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  margin-right: 2px;
+  user-select: none;
+}
+
+.te-rib-sep {
+  width: 1px;
+  height: 24px;
+  background: #e2e8f0;
+  flex-shrink: 0;
+}
+
+.te-rib-select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0b252b;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.te-rib-select:focus {
+  outline: none;
+  border-color: #0f766e;
+  background: #ffffff;
+}
+.te-rib-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.te-rib-select.te-rib-font { max-width: 145px; }
+.te-rib-select.te-rib-size { width: 96px; }
+
+.te-rib-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #1e293b;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.te-rib-btn:hover:not(:disabled) {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+  color: #0f766e;
+}
+.te-rib-btn.is-on {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+.te-rib-btn.is-painter-on {
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
+}
+.te-rib-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.te-rib-color-btn {
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 8px;
+  line-height: 1;
+}
+.te-color-underline {
+  width: 16px;
+  height: 3px;
+  border-radius: 99px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+}
+
+.te-ribbon-sub {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border-top: 1px solid #f1f5f9;
+  background: #f8fafc;
+  border-radius: 0 0 12px 12px;
+  font-size: 0.75rem;
+}
+
+.te-target-indicator {
+  font-weight: 700;
+  color: #0f5c55;
+}
+
+.te-shortcut-hint {
+  color: #64748b;
+}
+.te-shortcut-hint code {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-size: 0.7rem;
+  color: #334155;
+}
+
+.te-sec-extra-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.te-mini-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 0.74rem;
+  color: #475569;
+  font-weight: 600;
+}
+.te-mini-ctrl select {
+  height: 24px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 0.73rem;
+  padding: 0 5px;
+  color: #0b252b;
+}
+
+.te-tone-pill {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #334155;
+  cursor: pointer;
+}
+.te-tone-pill.is-on {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+
+/* --- 4. Popovers (Bảng màu giáo dục & Menu + Thêm nội dung) --- */
+.te-pop-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.te-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 90;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 13px;
+  box-shadow: 0 18px 42px rgba(11, 37, 43, 0.18);
+  padding: 12px;
+}
+
+.te-color-popover {
+  width: 328px;
+  max-width: 90vw;
+  left: auto;
+  right: 0;
+}
+
+.te-add-menu-popover {
+  width: 440px;
+  max-width: 92vw;
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.te-pop-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 0.82rem;
+  color: #0b252b;
+}
+
+.te-pop-close {
+  border: none;
+  background: #f1f5f9;
+  color: #475569;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 700;
+}
+.te-pop-close:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.te-pop-sec {
+  margin-bottom: 10px;
+}
+.te-pop-lbl {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+
+.te-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.te-swatch {
+  width: 100%;
+  height: 26px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(15, 23, 42, 0.14);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.te-swatch:hover {
+  transform: scale(1.08);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.15);
+}
+.te-swatch.is-cur {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+}
+
+.te-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.te-theme-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+.te-theme-chip span {
+  font-weight: 900;
+  font-size: 0.82rem;
+}
+
+.te-custom-color-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.te-custom-color-row input[type="color"] {
+  width: 34px;
+  height: 30px;
+  padding: 1px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  cursor: pointer;
+  background: #ffffff;
+}
+
+.te-saved-colors-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.te-saved-swatch-wrap {
+  position: relative;
+  display: inline-flex;
+  width: 28px;
+}
+.te-swatch-del {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: none;
+  background: #334155;
+  color: #ffffff;
+  font-size: 0.65rem;
+  line-height: 1;
+  cursor: pointer;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.te-saved-swatch-wrap:hover .te-swatch-del {
+  display: inline-flex;
+}
+
+.te-pop-foot {
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.te-add-menu-scroll {
+  max-height: 370px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.te-add-menu-grp-lbl {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #0f766e;
+  letter-spacing: 0.04em;
+  margin-bottom: 5px;
+}
+.te-add-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.te-add-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.te-add-menu-item:hover {
+  background: #f0fdfa;
+  border-color: #14b8a6;
+}
+.te-add-menu-ico {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #0f766e;
+  flex-shrink: 0;
+}
+.te-add-menu-txt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.te-add-menu-txt strong {
+  font-size: 0.8rem;
+  color: #0b252b;
+  line-height: 1.25;
+}
+.te-add-menu-txt small {
+  font-size: 0.7rem;
+  color: #64748b;
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+.te-geno-panel {
+  position: static;
+  margin-bottom: 0;
+  border: 1.5px solid #99f6e4;
+}
+
+/* --- 5. Trang soạn thảo sạch kiểu Word + Notion (Paper Canvas) --- */
+.te-paper-canvas {
+  background: #ffffff;
+  border: 1px solid #dbe4e8;
+  border-radius: 16px;
+  padding: 24px 28px;
+  box-shadow: 0 4px 20px rgba(11, 37, 43, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.te-lesson-meta-clean {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1.5px solid #e2e8f0;
+}
+.te-meta-num-col {
+  width: 130px;
+}
+.te-meta-title-col {
+  flex: 1 1 300px;
+}
+.te-lesson-meta-clean label {
+  display: block;
+  font-size: 0.73rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  margin-bottom: 4px;
+}
+
+/* --- 6. Đề mục (Cấp 1 & Cấp 2) --- */
+.te-doc-sec {
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 14px 16px 12px;
+  background: #ffffff;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  position: relative;
+}
+.te-doc-sec:hover {
+  border-color: #cbd5e1;
+}
+.te-doc-sec.is-selected-sec {
+  border-color: #14b8a6;
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.11);
+}
+.te-doc-sec.is-major {
+  border-color: #99f6e4;
+  background: linear-gradient(180deg, #f0fdfa 0%, #ffffff 74px);
+}
+.te-doc-sec.is-yccd {
+  background: linear-gradient(180deg, #e5f5f0 0%, #f8fdfb 100%);
+  border-left: 4px solid #107c78;
+}
+.te-doc-sec.is-dragging {
+  opacity: 0.45;
+}
+.te-doc-sec.is-drop-before {
+  border-top: 3px solid #0f766e;
+}
+.te-doc-sec.is-drop-after {
+  border-bottom: 3px solid #0f766e;
+}
+
+.te-doc-sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #f1f5f9;
+}
+.te-doc-sec.is-collapsed .te-doc-sec-head {
+  border-bottom: none;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+.te-doc-sec-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.te-sec-collapse-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #475569;
+  font-size: 0.9rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.te-sec-collapse-btn:hover {
+  background: #e2e8f0;
+  color: #0b252b;
+}
+
+.te-lvl-badge {
+  font-size: 0.67rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  color: #475569;
+  flex-shrink: 0;
+}
+.te-lvl-badge.is-major {
+  background: #0f766e;
+  color: #ffffff;
+}
+
+.te-sec-autonum-chip {
+  font-weight: 800;
+  color: #0f766e;
+  font-size: 0.96rem;
+  flex-shrink: 0;
+}
+
+.te-sec-title-inp {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 1.04rem;
+  font-weight: 800;
+  color: #0f5c55;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.te-doc-sec.is-major .te-sec-title-inp {
+  font-size: 1.18rem;
+  color: #0b252b;
+}
+.te-sec-title-inp:hover {
+  background: rgba(241, 245, 249, 0.7);
+}
+.te-sec-title-inp:focus {
+  outline: none;
+  background: #ffffff;
+  border-color: #14b8a6;
+}
+
+.te-sec-hover-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.35;
+  transition: opacity 0.15s ease;
+  flex-shrink: 0;
+}
+.te-doc-sec:hover .te-sec-hover-ops,
+.te-doc-sec.is-selected-sec .te-sec-hover-ops,
+.te-doc-sec:focus-within .te-sec-hover-ops {
+  opacity: 1;
+}
+
+.te-sec-blk-count {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 2px 7px;
+  border-radius: 999px;
+  margin-right: 3px;
+}
+
+.te-sec-collapsed-note {
+  margin-top: 6px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.te-sec-collapsed-note:hover {
+  background: #f0fdfa;
+  color: #0f766e;
+}
+
+.te-doc-sec-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 24px;
+}
+
+.te-empty-sec-hint {
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px dashed #cbd5e1;
+  color: #64748b;
+  font-size: 0.83rem;
+  text-align: center;
+}
+
+/* --- 7. Khối nội dung kiểu Notion (Hover/Selected Floating Controls) --- */
+.te-notion-blk {
+  position: relative;
+  border-radius: 10px;
+  border: 1.5px solid transparent;
+  padding: 4px 8px;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.te-notion-blk:hover {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+.te-notion-blk.is-selected {
+  background: #f0fdfa;
+  border-color: #5eead4;
+}
+.te-notion-blk.is-dragging {
+  opacity: 0.4;
+}
+.te-notion-blk.is-drop-before {
+  box-shadow: inset 0 3px 0 0 #0f766e;
+}
+.te-notion-blk.is-drop-after {
+  box-shadow: inset 0 -3px 0 0 #0f766e;
+}
+
+/* Cấp 4: Thụt lề nội dung con có đường dẫn cấp dọc nhẹ */
+.te-notion-blk.te-indent-1 {
+  margin-left: 24px;
+  border-left: 2px solid #cbd5e1;
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+.te-notion-blk.te-indent-2 {
+  margin-left: 48px;
+  border-left: 2px solid #99f6e4;
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+.te-notion-blk.te-indent-3 {
+  margin-left: 72px;
+  border-left: 2px solid #14b8a6;
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+
+/* Thanh điều khiển nổi của khối — CHỈ HIỆN khi hover hoặc đang chọn */
+.te-blk-ctrl-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  margin-bottom: 0;
+  transition: opacity 0.14s ease, max-height 0.16s ease, margin 0.14s ease;
+}
+.te-notion-blk:hover .te-blk-ctrl-bar,
+.te-notion-blk.is-selected .te-blk-ctrl-bar,
+.te-notion-blk:focus-within .te-blk-ctrl-bar {
+  max-height: 40px;
+  opacity: 1;
+  pointer-events: auto;
+  margin-bottom: 4px;
+}
+
+.te-drag-handle {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.9rem;
+  font-weight: 800;
+  padding: 2px 5px;
+  border-radius: 5px;
+  cursor: grab;
+  line-height: 1;
+}
+.te-drag-handle:hover {
+  background: #e2e8f0;
+  color: #0b252b;
+}
+.te-drag-handle:active {
+  cursor: grabbing;
+}
+
+.te-blk-kind-mini {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f5c55;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.te-blk-type-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #0f766e;
+  background: #e6f7f4;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.te-ctrl-ico {
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  background: #ffffff;
+  color: #475569;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.te-ctrl-ico:hover:not(:disabled) {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+  color: #0f766e;
+}
+.te-ctrl-ico.is-danger:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #dc2626;
+}
+.te-ctrl-ico:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.te-blk-body-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.te-blk-gutter {
+  flex-shrink: 0;
+  margin-top: 6px;
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: #0f766e;
+}
+.te-blk-gutter.is-h {
+  font-size: 0.68rem;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: #e6f7f4;
+}
+
+.te-blk-input-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.te-clean-ta {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 6px 9px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 0.94rem;
+  line-height: 1.65;
+  color: #1e293b;
+  resize: none;
+  overflow: hidden;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.te-clean-ta:focus {
+  outline: none;
+  background: #ffffff;
+  border-color: #5eead4;
+}
+
+/* Phong cách trực quan trong vùng soạn theo từng loại khối */
+.te-kind-h1 .te-clean-ta { font-size: 1.15rem; font-weight: 800; color: #0b252b; }
+.te-kind-h2 .te-clean-ta { font-size: 1.04rem; font-weight: 800; color: #0f5c55; }
+.te-kind-h3 .te-clean-ta { font-size: 0.96rem; font-weight: 700; color: #0f766e; }
+
+.te-kind-note {
+  background: #f0fdfa;
+  border-left: 4px solid #0f766e !important;
+  padding: 8px 12px;
+}
+.te-kind-note.is-tone-amber,
+.te-kind-highlight.is-tone-amber {
+  background: #fffbeb;
+  border-left: 4px solid #d97706 !important;
+  padding: 8px 12px;
+}
+.te-kind-note.is-tone-blue,
+.te-kind-highlight.is-tone-blue {
+  background: #eff6ff;
+  border-left: 4px solid #2563eb !important;
+  padding: 8px 12px;
+}
+.te-kind-note.is-tone-rose,
+.te-kind-highlight.is-tone-rose {
+  background: #fff1f2;
+  border-left: 4px solid #e11d48 !important;
+  padding: 8px 12px;
+}
+.te-kind-highlight {
+  background: #fffbeb;
+  border-left: 4px solid #d97706 !important;
+  padding: 8px 12px;
+}
+.te-kind-formula {
+  background: linear-gradient(135deg, #f0fdfa 0%, #f8fafc 100%);
+  border: 1.5px dashed #5eead4 !important;
+  padding: 8px 12px;
+}
+
+.te-blk-collapsed {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+.te-collapsed-summary {
+  padding: 6px 10px;
+  font-size: 0.83rem;
+  color: #475569;
+  cursor: pointer;
+}
+.te-collapsed-summary:hover {
+  color: #0f766e;
+}
+
+.te-inner-media-card {
+  margin: 0;
+  border: 1px solid #e2e8f0;
+  box-shadow: none;
+}
+
+.te-formula-prev-body {
+  font-size: 0.96rem;
+  line-height: 1.6;
+  color: #0b252b;
+}
+
+/* Nút "+ Thêm nội dung" tập trung gọn gàng */
+.te-sec-add-row {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #e2e8f0;
+  display: flex;
+  align-items: center;
+}
+
+.te-add-content-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 9px;
+  border: 1.5px dashed #5eead4;
+  background: #f0fdfa;
+  color: #0f766e;
+  font-size: 0.81rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.te-add-content-btn:hover,
+.te-add-content-btn.is-open {
+  background: #0f766e;
+  border-style: solid;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+
+.te-canvas-bottom-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 16px;
+  border-top: 1.5px solid #e2e8f0;
+}
+
+@media (max-width: 768px) {
+  .te-paper-canvas {
+    padding: 14px 12px;
+  }
+  .te-ribbon-sticky {
+    position: static;
+  }
+  .te-add-menu-grid {
+    grid-template-columns: 1fr;
+  }
+  .te-notion-blk .te-blk-ctrl-bar {
+    max-height: 80px;
+    opacity: 1;
+    pointer-events: auto;
+    margin-bottom: 4px;
+  }
+  .te-notion-blk.te-indent-1 { margin-left: 14px; }
+  .te-notion-blk.te-indent-2 { margin-left: 28px; }
+  .te-notion-blk.te-indent-3 { margin-left: 42px; }
+}

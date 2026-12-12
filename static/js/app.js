@@ -24,19 +24,21 @@ import {
   bindInteractiveExerciseEvents,
   clearExerciseState,
   collectInteractiveUnitIds,
+  computeSectionAutoNumbers,
   getLessonExerciseSummary,
+  getSectionRenderMeta,
   hydrateExerciseState,
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
-} from "./interactive_blocks.js?v=20261208-v46";
-import { mountInlineTheoryEditor } from "./theory_editor.js?v=20261212-v51";
+} from "./interactive_blocks.js?v=20261212-v52";
+import { mountInlineTheoryEditor } from "./theory_editor.js?v=20261212-v52";
 import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v29";
 import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261211-v48";
 import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
 import { mountQuizSection } from "./quiz.js?v=20261211-v48";
 import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261211-v50";
 import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261206-v39";
-import { mountTeacherDashboard } from "./teacher.js?v=20261208-v45";
+import { mountTeacherDashboard } from "./teacher.js?v=20261212-v52";
 import { stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261208-v45";
 import {
   mountInteractiveLectureView,
@@ -1949,6 +1951,14 @@ function renderTheoryTab(container) {
       onDirtyChange: (d) => {
         state.theoryEditDirty = Boolean(d);
       },
+      onAutoSaved: (updatedTopic, updatedAt) => {
+        state.activeTopic = updatedTopic;
+        if (updatedTopic?.id) {
+          state.topicCache[updatedTopic.id] = updatedTopic;
+          const metaItem = (state.topicsList || []).find((t) => t.id === updatedTopic.id);
+          if (metaItem && updatedAt) metaItem.updated_at = updatedAt;
+        }
+      },
       onSaved: (updatedTopic, updatedAt) => {
         state.activeTopic = updatedTopic;
         if (updatedTopic?.id) {
@@ -1992,19 +2002,21 @@ function renderTheoryTab(container) {
   const lessonInteractiveIds = collectInteractiveUnitIds(allLessonBlocks);
 
   // Render trước các khối bài học để cập nhật bộ đếm câu hỏi bài tập trong unitStatsRegistry
+  const secAutoNums = computeSectionAutoNumbers(lessonSections);
   const sectionsHtml = lessonSections
     .map((sec, sIdx) => {
       const isYccd = /yêu cầu cần đạt/i.test(sec.heading || "");
       const secKey = `sec-${sIdx}`;
       const secHeading = (sec.heading || `Mục ${sIdx + 1}`).trim();
       const isSecChecked = checkedSet.has(secKey);
+      const secMeta = getSectionRenderMeta(sec, secAutoNums[sIdx] || "");
       const secBlocksHtml = (sec.blocks || []).length
         ? renderDocumentBlocks(sec.blocks, false)
         : `<ul style="margin:0;padding-left:20px;color:var(--text-secondary);">${(sec.points || []).map((pt) => `<li>${formatBioHtml(pt)}</li>`).join("")}</ul>`;
       return `
-        <section class="theory-section ${isYccd ? "yccd-box" : ""} ${!isTeacherPreview && isSecChecked ? "is-sec-done" : ""}" data-section-key="${secKey}" data-section-heading="${escapeHtml(secHeading)}">
+        <section class="theory-section ${isYccd ? "yccd-box" : ""} ${!isTeacherPreview && isSecChecked ? "is-sec-done" : ""} ${secMeta.sectionClass}"${secMeta.sectionInlineStyle ? ` style="${secMeta.sectionInlineStyle}"` : ""} data-section-key="${secKey}" data-section-heading="${escapeHtml(secHeading)}">
           <div class="theory-sec-head">
-            <h3>${formatBioHtml(sec.heading)}</h3>
+            <h3${secMeta.headingClass ? ` class="${secMeta.headingClass}"` : ""}${secMeta.headingInlineStyle ? ` style="${secMeta.headingInlineStyle}"` : ""}>${secMeta.displayHeadingHtml}</h3>
             <div class="theory-sec-head-actions">
               ${canEditTheory
           ? `<button type="button" class="q-edit-btn" data-edit-theory-sec="${sIdx}" title="Chỉnh sửa nhanh đề mục này">✏️ Sửa mục</button>`
