@@ -29,7 +29,7 @@ import {
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
 } from "./interactive_blocks.js?v=20261208-v46";
-import { mountInlineTheoryEditor } from "./theory_editor.js?v=20261211-v48";
+import { mountInlineTheoryEditor } from "./theory_editor.js?v=20261212-v51";
 import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v29";
 import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261211-v48";
 import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";

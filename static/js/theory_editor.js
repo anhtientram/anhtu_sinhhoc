@@ -132,11 +132,20 @@ function nextUid(prefix = "te") {
   return `${prefix}-${_uidSeq}-${Date.now().toString(36).slice(-4)}`;
 }
 
+function isTextBlock(b) {
+  if (!b || typeof b !== "object") return false;
+  const t = String(b.type || "paragraph").toLowerCase();
+  if (t === "paragraph" || t === "text") return true;
+  if (t !== "image" && t !== "table" && typeof b.text === "string") return true;
+  return false;
+}
+
 function isLockedTheoryBlock(b) {
   if (!b || typeof b !== "object") return false;
   if (b.interactive || b.exercise || b.exercise_group || b.hidden_by_group) return true;
-  const t = b.type || "paragraph";
-  return t !== "paragraph" && t !== "image" && t !== "table";
+  const t = String(b.type || "paragraph").toLowerCase();
+  if (t === "image" || t === "table" || isTextBlock(b)) return false;
+  return true;
 }
 
 function getParagraphStyleKind(blk) {
@@ -168,7 +177,7 @@ function cloneLessonToDraft(origLesson) {
           _raw: JSON.parse(JSON.stringify(b)),
         };
       }
-      const bType = b.type || "paragraph";
+      const bType = String(b.type || "paragraph").toLowerCase();
       if (bType === "image") {
         return {
           _uid: nextUid("img"),
@@ -202,9 +211,17 @@ function cloneLessonToDraft(origLesson) {
           _pasteOpen: false,
         };
       }
+      const blkExtra = {};
+      Object.keys(b).forEach((k) => {
+        if (k !== "type" && k !== "text" && k !== "is_bold") {
+          blkExtra[k] = b[k];
+        }
+      });
       return {
         _uid: nextUid("p"),
         _locked: false,
+        _origType: b.type || "text",
+        _extra: blkExtra,
         type: "paragraph",
         text: String(b.text || ""),
         is_bold: Boolean(b.is_bold),
@@ -287,16 +304,21 @@ function serializeDraftLesson(draftLesson) {
         const txt = String(blk.text || "").trim();
         if (!txt) continue;
         blocks.push({
-          type: "paragraph",
+          ...(blk._extra || {}),
+          type: blk._origType || "text",
           text: txt,
           is_bold: Boolean(blk.is_bold),
         });
       }
     }
+    const points = blocks
+      .filter((b) => !b.hidden_by_group && isTextBlock(b) && String(b.text || "").trim())
+      .map((b) => String(b.text || "").trim());
     return {
       ...(sec._extra || {}),
       heading: String(sec.heading || "").trim() || "Đề mục mới",
       blocks,
+      points,
     };
   });
 
