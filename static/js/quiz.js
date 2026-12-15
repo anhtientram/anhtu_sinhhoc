@@ -12,7 +12,7 @@ import {
 } from "./bio_math_toolbar.js?v=20261215-v54";
 import { resolveTopicImageUrl } from "./brand.js?v=20261129-v24";
 import { escapeHtml, formatBioHtml } from "./format.js";
-import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v29";
+import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261215-v58";
 
 const LEVEL_MAP = {
   nhan_biet: { label: "Nhận biết", shortLabel: "Nhận biết", fullLabel: "Nhận biết", cls: "pill-muted" },

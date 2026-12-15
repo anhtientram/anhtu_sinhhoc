@@ -6,6 +6,10 @@ const TOPIC_STORAGE_PREFIX = "sh12_topic_v1:";
 
 const _topicMemCache = new Map();
 const _attemptsMemCache = new Map();
+const _honorBoardMemCache = new Map();
+const _honorStudentMemCache = new Map();
+const HONOR_BOARD_CACHE_MS = 45 * 1000;
+const HONOR_STUDENT_CACHE_MS = 25 * 1000;
 const _teacherMemState = {
   overview: null,
   cacheInfo: null,
@@ -86,6 +90,45 @@ export const clientCache = {
   invalidateAttempts(topicId = "") {
     if (topicId) _attemptsMemCache.delete(topicId);
     else _attemptsMemCache.clear();
+    this.invalidateHonorBoard();
+  },
+
+  getHonorBoard(userId = "", period = "all") {
+    const key = `${userId || "anon"}:${period || "all"}`;
+    const entry = _honorBoardMemCache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.ts > HONOR_BOARD_CACHE_MS) {
+      _honorBoardMemCache.delete(key);
+      return null;
+    }
+    return entry.data;
+  },
+
+  setHonorBoard(userId = "", period = "all", data = null) {
+    if (!data) return;
+    const key = `${userId || "anon"}:${period || "all"}`;
+    _honorBoardMemCache.set(key, { ts: Date.now(), data });
+  },
+
+  getHonorStudent(userId) {
+    if (!userId) return null;
+    const entry = _honorStudentMemCache.get(String(userId));
+    if (!entry) return null;
+    if (Date.now() - entry.ts > HONOR_STUDENT_CACHE_MS) {
+      _honorStudentMemCache.delete(String(userId));
+      return null;
+    }
+    return entry.data;
+  },
+
+  setHonorStudent(userId, data) {
+    if (!userId || !data) return;
+    _honorStudentMemCache.set(String(userId), { ts: Date.now(), data });
+  },
+
+  invalidateHonorBoard() {
+    _honorBoardMemCache.clear();
+    _honorStudentMemCache.clear();
   },
 
   getTeacherData() {
@@ -106,6 +149,7 @@ export const clientCache = {
   clearAll() {
     this.invalidateTopic("");
     _attemptsMemCache.clear();
+    this.invalidateHonorBoard();
     this.invalidateTeacherData();
     _teacherMemState.subtab = "members";
     _teacherMemState.contentSubMode = "add_topic";

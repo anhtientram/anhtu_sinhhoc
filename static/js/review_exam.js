@@ -9,7 +9,7 @@ import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./
 import { resolveTopicImageUrl } from "./brand.js?v=20261129-v24";
 import { isDevtoolsBlocked, subscribeDevtoolsDetected } from "./content_guard.js?v=20261211-v50";
 import { escapeHtml, formatBioHtml } from "./format.js";
-import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v29";
+import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261215-v58";
 
 let _activeReviewTimer = null;
 let _proctorCleanupFn = null;

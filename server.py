@@ -87,6 +87,7 @@ from honor_board import (
     award_badge_for_quiz_attempt,
     build_honor_board_payload,
     build_student_honor_detail,
+    invalidate_honor_cache,
     record_daily_learning_activity,
     verify_and_grade_review_submission,
 )
@@ -3159,6 +3160,8 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 )
                 conn.commit()
                 invalidate_token_cache(user_id=user["id"])
+                if user["role"] == "student":
+                    invalidate_honor_cache()
                 updated = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
                 if updated["role"] in ("teacher", "student"):
                     record_password_change(conn, updated, reason="first_login_setup")
@@ -4266,6 +4269,8 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     (uname, email, hash_password(pwd), display_name, role_in, class_name, school_name, phone, avatar_color, must_change, admin["id"], ts, ts),
                 )
                 conn.commit()
+                if role_in == "student":
+                    invalidate_honor_cache()
                 row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
                 return self.send_json(
                     201,
@@ -4324,6 +4329,8 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     return self.send_json(403, {"error": "Không thể xoá tài khoản Quản trị viên."})
                 conn.execute("DELETE FROM users WHERE id = ?", (uid,))
                 conn.commit()
+                if target["role"] == "student":
+                    invalidate_honor_cache()
                 return self.send_json(
                     200,
                     {"ok": True, "message": f"Đã xoá tài khoản '{target['username']}' khỏi hệ thống."},
@@ -4423,6 +4430,8 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     )
 
                 conn.commit()
+                if created:
+                    invalidate_honor_cache()
                 if not created and errors:
                     return self.send_json(400, {"error": errors[0], "errors": errors, "skipped": skipped})
                 if not created and skipped:
@@ -4652,6 +4661,8 @@ class Bio12Handler(BaseHTTPRequestHandler):
                         skipped_matched.append(uname)
 
                 conn.commit()
+                if created or updated_schools or overwritten_conflicts:
+                    invalidate_honor_cache()
                 parts_msg = []
                 if created:
                     parts_msg.append(f"tạo mới {len(created)} HS")
@@ -5328,6 +5339,8 @@ class Bio12Handler(BaseHTTPRequestHandler):
                     conn.execute("DELETE FROM auth_tokens WHERE user_id = ?", (uid,))
                 conn.commit()
                 invalidate_token_cache(user_id=uid)
+                if new_role == "student" or target["role"] == "student":
+                    invalidate_honor_cache()
                 updated = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
                 return self.send_json(
                     200,
@@ -5401,6 +5414,8 @@ class Bio12Handler(BaseHTTPRequestHandler):
                 )
                 conn.commit()
                 invalidate_token_cache(user_id=user["id"])
+                if user["role"] == "student":
+                    invalidate_honor_cache()
                 updated = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
                 if new_password and updated["role"] in ("teacher", "student"):
                     record_password_change(conn, updated, reason="profile_change")

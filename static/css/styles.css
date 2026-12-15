@@ -15445,3 +15445,160 @@ body.sh12-devtools-locked #toast-container {
   flex-direction: column;
   gap: 4px;
 }
+
+/* ================== BẢNG VINH DANH — TỐI ƯU UX & TÌM KIẾM NHANH (v58) ================== */
+.hb-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hb-search-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 210px;
+  max-width: 260px;
+  flex: 1 1 200px;
+}
+
+.hb-search-ico {
+  position: absolute;
+  left: 9px;
+  font-size: 0.8rem;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.hb-search-input {
+  width: 100%;
+  padding-left: 28px !important;
+  padding-right: 26px !important;
+}
+
+.hb-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.hb-search-clear:hover {
+  background: #cbd5e1;
+  color: #0f172a;
+}
+
+.hb-podium-card.is-readonly {
+  cursor: default;
+}
+
+.hb-podium-card.is-readonly:hover {
+  transform: translateY(-2px);
+}
+
+.hb-podium-card.podium-1.is-readonly:hover {
+  transform: translateY(-10px);
+}
+
+.hb-my-rank-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f0fdfa 0%, #ecfdf5 100%);
+  border: 1.5px solid #5eead4;
+  box-shadow: 0 4px 12px rgba(15, 118, 110, 0.08);
+}
+
+.hb-my-rank-strip-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.hb-my-rank-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.hb-my-rank-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hb-my-rank-info strong {
+  font-size: 0.88rem;
+  color: #0b252b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hb-my-rank-info > span {
+  font-size: 0.77rem;
+  color: #0f5c55;
+  font-weight: 600;
+}
+
+.hb-my-rank-strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@keyframes hbJumpRowPulse {
+  0% { background: #99f6e4; box-shadow: inset 0 0 0 2px #0f766e; }
+  65% { background: #ccfbf1; box-shadow: inset 0 0 0 2px #14b8a6; }
+  100% { background: #f0fdfa; box-shadow: none; }
+}
+
+tr.hb-row-me.is-jump-highlight td {
+  animation: hbJumpRowPulse 1.6s ease-out;
+}
+
+@media (max-width: 680px) {
+  .hb-search-box {
+    max-width: 100%;
+    width: 100%;
+  }
+  .hb-lb-filters {
+    width: 100%;
+  }
+  .hb-lb-filters select {
+    flex: 1 1 130px;
+  }
+  .hb-my-rank-strip-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
