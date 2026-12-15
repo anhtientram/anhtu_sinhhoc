@@ -16,8 +16,12 @@ import {
   mountInteractiveLectureStudio,
   stopInteractiveStudioTimers,
 } from "./interactive_lecture_studio.js?v=20261206-v40";
-import { mountInlineTheoryEditor, mountKnowledgeUnitEditor } from "./theory_editor.js?v=20261215-v53";
-import { insertSnippetIntoField, mountBioMathToolbar } from "./bio_math_toolbar.js?v=20261215-v53";
+import { mountInlineTheoryEditor, mountKnowledgeUnitEditor } from "./theory_editor.js?v=20261215-v54";
+import {
+  bindQuickBioMathStrip,
+  closeFloatingBioMathPalette,
+  renderQuickBioMathStripHtml,
+} from "./bio_math_toolbar.js?v=20261215-v54";
 
 const AVATAR_PALETTE = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"];
 
@@ -572,6 +576,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
 
   function render() {
     closeRowActionMenu();
+    closeFloatingBioMathPalette(true);
     if (!overview) {
       container.innerHTML = `<div class="card" style="text-align:center;padding:40px;"><div class="spinner" style="margin:0 auto 12px;"></div>Đang tải dữ liệu quản trị...</div>`;
       return;
@@ -1746,8 +1751,8 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                   }
                 `
               : `
-                <!-- CHẾ ĐỘ 2: THÊM TỪNG CÂU THỦ CÔNG (GIỮ NGUYÊN 100% + CÔNG CỤ KIỂU GENE & PHÂN SỐ) -->
-                <div id="admin-addq-bmt-host" style="margin-bottom:12px;"></div>
+                <!-- CHẾ ĐỘ 2: THÊM TỪNG CÂU THỦ CÔNG (GIỮ NGUYÊN 100% + CÔNG CỤ KIỂU GENE & PHÂN SỐ NỔI) -->
+                <div style="margin-bottom:12px;">${renderQuickBioMathStripHtml("addq")}</div>
                 <form id="admin-add-question-form">
                   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;">
                     <div class="form-group">
@@ -5553,8 +5558,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
       });
 
       const addQFormEl = container.querySelector("#admin-add-question-form");
-      const addQBmtHost = container.querySelector("#admin-addq-bmt-host");
-      if (addQFormEl && addQBmtHost) {
+      if (addQFormEl) {
         let lastAddQField = addQFormEl.querySelector("#admin-addq-question-ta");
         addQFormEl.querySelectorAll("textarea, input[type='text']").forEach((el) => {
           el.addEventListener("focus", () => {
@@ -5572,16 +5576,11 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
             qPrev.innerHTML = formatBioHtml(val);
           }
         });
-        mountBioMathToolbar(addQBmtHost, {
-          initialTab: addQBioMathTab,
-          compact: true,
-          title: "🧬 Chèn Kiểu gene & Phân số toán học",
+        bindQuickBioMathStrip(container, "addq", {
+          getTargetField: () => (lastAddQField && addQFormEl.contains(lastAddQField) ? lastAddQField : qTa),
+          getTab: () => addQBioMathTab,
           onTabChange: (t) => {
             addQBioMathTab = t;
-          },
-          onInsert: (snippet) => {
-            const target = lastAddQField && addQFormEl.contains(lastAddQField) ? lastAddQField : qTa;
-            if (target) insertSnippetIntoField(target, snippet);
           },
           showToast,
         });

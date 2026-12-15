@@ -9,7 +9,11 @@
 //  - Phân quyền chặt chẽ: Quản trị viên (toàn quyền) | Giáo viên (chỉ thêm, không xoá) | Học sinh (chỉ làm bài)
 
 import { api, formatDateTimeVN, formatDuration, nowVnIso, VN_TIMEZONE } from "./api.js";
-import { insertSnippetIntoField, mountBioMathToolbar } from "./bio_math_toolbar.js?v=20261215-v53";
+import {
+  closeFloatingBioMathPalette,
+  isFloatingBioMathOpen,
+  openFloatingBioMathPalette,
+} from "./bio_math_toolbar.js?v=20261215-v54";
 import { escapeHtml, formatBioHtml } from "./format.js";
 import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v24";
 
@@ -330,7 +334,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
     draft: null,
     draftWarnings: [],
     editorFilter: "all", // 'all' | 'mcq' | 'true_false' | 'short_answer'
-    showGenotypeTool: true,
+    showGenotypeTool: false,
     genoTab: "fraction", // 'fraction' | 'genotype' | 'linked' | 'sex' | 'multi' | 'biochem'
     polishingAll: false,
     savingDraft: false,
@@ -1122,8 +1126,8 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary" id="btn-ed-cancel">← Quay lại</button>
-            <button type="button" class="btn btn-secondary" id="btn-ed-toggle-geno">
-              ${st.showGenotypeTool ? "🧬 Ẩn công cụ Kiểu gene" : "🧬 Công cụ gõ Kiểu gene"}
+            <button type="button" class="btn btn-secondary" id="btn-ed-toggle-geno" title="Mở bảng nổi Kiểu gene & Phân số ngay cạnh ô đang gõ">
+              🧬 Kiểu gene &amp; Phân số
             </button>
             <button type="button" class="btn btn-secondary" id="btn-ed-std-geno" title="Tự động chuẩn hoá AB/ab, X^AX^a, I^AI^O, A-B-, dấu × toàn đề">
               🧬 Chuẩn hoá kiểu gene toàn đề
@@ -1200,8 +1204,6 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       }
       </div>
 
-      ${st.showGenotypeTool ? `<div id="mock-geno-toolbar-host"></div>` : ""}
-
       ${showMcq
         ? `
             <div class="mock-part-heading-bar">
@@ -1224,6 +1226,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                       <span class="pill ${q.correct_index !== null && q.correct_index !== undefined ? "pill-emerald" : "pill-amber"}">
                         ${q.correct_index !== null && q.correct_index !== undefined ? `Đáp án: ${LETTERS[q.correct_index]}` : "Chưa chọn đáp án"}
                       </span>
+                      <button type="button" class="btn btn-sm btn-secondary" data-ed-open-biomath="1" title="Mở bảng chèn Kiểu gene & Phân số ngay tại câu này">🧬 Kiểu gene / Phân số</button>
                       <button type="button" class="btn btn-sm btn-danger" data-del-q="mcq:${idx}">Xoá câu</button>
                     </div>
                   </div>
@@ -1285,7 +1288,10 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                 <div class="card mock-ed-qcard">
                   <div class="mock-ed-qhead">
                     <span class="pill pill-primary">Phần II · Câu ${idx + 1}</span>
-                    <button type="button" class="btn btn-sm btn-danger" data-del-q="true_false:${idx}">Xoá câu</button>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-sm btn-secondary" data-ed-open-biomath="1" title="Mở bảng chèn Kiểu gene & Phân số ngay tại câu này">🧬 Kiểu gene / Phân số</button>
+                      <button type="button" class="btn btn-sm btn-danger" data-del-q="true_false:${idx}">Xoá câu</button>
+                    </div>
                   </div>
 
                   <div class="mock-ed-preview-box">
@@ -1341,7 +1347,10 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                 <div class="card mock-ed-qcard">
                   <div class="mock-ed-qhead">
                     <span class="pill pill-primary">Phần III · Câu ${idx + 1}</span>
-                    <button type="button" class="btn btn-sm btn-danger" data-del-q="short_answer:${idx}">Xoá câu</button>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-sm btn-secondary" data-ed-open-biomath="1" title="Mở bảng chèn Kiểu gene & Phân số ngay tại câu này">🧬 Kiểu gene / Phân số</button>
+                      <button type="button" class="btn btn-sm btn-danger" data-del-q="short_answer:${idx}">Xoá câu</button>
+                    </div>
                   </div>
 
                   <div class="mock-ed-preview-box">
@@ -1437,6 +1446,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
     });
 
     document.getElementById("btn-ed-cancel")?.addEventListener("click", () => {
+      closeFloatingBioMathPalette(true);
       st.view = "lobby";
       st.draft = null;
       st.editingExamId = null;
@@ -1450,7 +1460,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       });
     });
 
-    // Bật/tắt & vận hành Công cụ hỗ trợ Kiểu gene chuẩn SGK
+    // Bật/tắt bảng nổi thông minh Kiểu gene & Phân số ngay cạnh ô đang gõ
     let lastFocusedField = null;
     container.querySelectorAll("textarea[data-q-field], input[data-mcq-opt], input[data-tf-text], input[data-sa-ans]").forEach((el) => {
       el.addEventListener("focus", () => {
@@ -1458,40 +1468,66 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       });
     });
 
-    const insertAtFocusedField = (snippet) => {
-      const target =
-        lastFocusedField && document.body.contains(lastFocusedField)
-          ? lastFocusedField
-          : container.querySelector("textarea[data-q-field]");
-      if (!target) {
-        showToast("Hãy đặt con trỏ vào một ô câu hỏi hoặc đáp án trước khi chèn.", "info");
-        return;
+    const resolveMockTargetField = () =>
+      lastFocusedField && document.body.contains(lastFocusedField)
+        ? lastFocusedField
+        : container.querySelector("textarea[data-q-field]");
+
+    const syncMockGenoBtn = () => {
+      const b = document.getElementById("btn-ed-toggle-geno");
+      if (b) {
+        const isOn = st.showGenotypeTool && isFloatingBioMathOpen();
+        b.classList.toggle("btn-primary", isOn);
+        b.classList.toggle("btn-secondary", !isOn);
       }
-      insertSnippetIntoField(target, snippet);
     };
 
-    document.getElementById("btn-ed-toggle-geno")?.addEventListener("click", () => {
-      st.showGenotypeTool = !st.showGenotypeTool;
-      render();
-    });
-
-    const mockGenoHost = document.getElementById("mock-geno-toolbar-host");
-    if (mockGenoHost && st.showGenotypeTool) {
-      mountBioMathToolbar(mockGenoHost, {
+    const openMockBioMathNear = (anchorEl = null) => {
+      st.showGenotypeTool = true;
+      const target = anchorEl || resolveMockTargetField();
+      openFloatingBioMathPalette({
+        anchorEl: target || document.getElementById("btn-ed-toggle-geno"),
+        getTargetField: () => resolveMockTargetField(),
         initialTab: st.genoTab,
-        title: "🧬 Công cụ hỗ trợ nhập Kiểu gene & Phân số toán học",
-        hint: "Đặt con trỏ vào bất kỳ ô câu hỏi / đáp án / lời giải nào bên dưới rồi bấm chèn ngay!",
+        title: "🧬 Kiểu gene & Phân số toán học",
         onTabChange: (t) => {
           st.genoTab = t;
         },
-        onInsert: (snippet) => insertAtFocusedField(snippet),
         onClose: () => {
           st.showGenotypeTool = false;
-          render();
+          syncMockGenoBtn();
         },
         showToast,
       });
-    }
+      syncMockGenoBtn();
+    };
+
+    const topGenoBtn = document.getElementById("btn-ed-toggle-geno");
+    topGenoBtn?.addEventListener("mousedown", (e) => e.preventDefault());
+    topGenoBtn?.addEventListener("click", () => {
+      if (st.showGenotypeTool && isFloatingBioMathOpen()) {
+        closeFloatingBioMathPalette();
+      } else {
+        openMockBioMathNear(resolveMockTargetField() || topGenoBtn);
+      }
+    });
+
+    container.querySelectorAll("[data-ed-open-biomath]").forEach((btn) => {
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
+      btn.addEventListener("click", () => {
+        const card = btn.closest(".mock-ed-qcard");
+        let field =
+          lastFocusedField && card && card.contains(lastFocusedField)
+            ? lastFocusedField
+            : card?.querySelector("textarea[data-q-field], input[data-mcq-opt], input[data-tf-text], input[data-sa-ans]");
+        if (field) {
+          lastFocusedField = field;
+          if (document.activeElement !== field) field.focus();
+        }
+        openMockBioMathNear(field || btn);
+      });
+    });
+    syncMockGenoBtn();
 
     // Chuẩn hoá kiểu gene toàn đề 1 chạm
     document.getElementById("btn-ed-std-geno")?.addEventListener("click", () => {
@@ -1585,6 +1621,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
           ? await api.updateMockExam(st.editingExamId, payload)
           : await api.createMockExam(payload);
         showToast(res.message || "Đã lưu đề thi thành công!", "success");
+        closeFloatingBioMathPalette(true);
         st.savingDraft = false;
         st.draft = null;
         st.editingExamId = null;

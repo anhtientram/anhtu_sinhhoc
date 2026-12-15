@@ -6,7 +6,11 @@
 // - Giữ nguyên 100% thanh công cụ ký tự Sinh học, trình sửa Bảng gộp/tách ô, chỉnh Hình ảnh và bảo toàn 100% dữ liệu & bài tập tương tác cũ
 
 import { api, clientCache, withBase } from "./api.js";
-import { insertSnippetIntoField, mountBioMathToolbar } from "./bio_math_toolbar.js?v=20261215-v53";
+import {
+  closeFloatingBioMathPalette,
+  isFloatingBioMathOpen,
+  openFloatingBioMathPalette,
+} from "./bio_math_toolbar.js?v=20261215-v54";
 import { escapeHtml, formatBioHtml } from "./format.js";
 import {
   buildTableMergeLookup,
@@ -14,7 +18,7 @@ import {
   getSectionRenderMeta,
   renderDocumentBlocksInteractive,
 } from "./interactive_blocks.js?v=20261212-v52";
-import { standardizeGenotypeText } from "./mock_exam.js?v=20261215-v53";
+import { standardizeGenotypeText } from "./mock_exam.js?v=20261215-v54";
 
 const IMG_SIZE_PRESETS = [
   { label: "Nhỏ (260px)", w: 260 },
@@ -790,17 +794,45 @@ export function mountInlineTheoryEditor(
     delete tblPickAnchor[blk._uid];
   };
 
-  const insertAtFocusedField = (snippet) => {
-    if (!snippet) return;
-    const target =
-      lastFocusedEl && container.contains(lastFocusedEl)
-        ? lastFocusedEl
-        : container.querySelector(".te-sections-list textarea, .te-sections-list input[type='text']");
-    if (!target) {
-      showToast("Hãy đặt con trỏ vào một ô nội dung (tiêu đề, đoạn văn, chú thích ảnh hoặc ô bảng) trước khi chèn.", "info");
-      return;
+  const resolveActiveTargetField = () => {
+    if (lastFocusedEl && container.contains(lastFocusedEl)) return lastFocusedEl;
+    if (selectedTarget?.type === "block" && selectedTarget.blkUid) {
+      const byBlk = container.querySelector(
+        `[data-te-ptext="${selectedTarget.blkUid}"], [data-te-img-caption="${selectedTarget.blkUid}"], [data-te-blk="${selectedTarget.blkUid}"] textarea, [data-te-blk="${selectedTarget.blkUid}"] input[type="text"]`
+      );
+      if (byBlk) return byBlk;
     }
-    insertSnippetIntoField(target, snippet);
+    if (selectedTarget?.type === "section" && selectedTarget.secUid) {
+      const bySec = container.querySelector(`[data-te-sec-heading="${selectedTarget.secUid}"]`);
+      if (bySec) return bySec;
+    }
+    return container.querySelector(".te-sections-list textarea, .te-sections-list input[type='text']");
+  };
+
+  const syncGenoBtnState = () => {
+    const btn = container.querySelector("#te-toggle-geno-btn");
+    if (btn) btn.classList.toggle("is-on", showGenoTool && isFloatingBioMathOpen());
+  };
+
+  const openBioMathNear = (anchorEl = null) => {
+    if (previewMode) return;
+    showGenoTool = true;
+    const targetEl = anchorEl || resolveActiveTargetField();
+    openFloatingBioMathPalette({
+      anchorEl: targetEl || container.querySelector("#te-toggle-geno-btn"),
+      getTargetField: () => resolveActiveTargetField(),
+      initialTab: genoTab,
+      title: "🧬 Kiểu gene, Phân số & Ký tự Sinh học 12",
+      onTabChange: (t) => {
+        genoTab = t;
+      },
+      onClose: () => {
+        showGenoTool = false;
+        syncGenoBtnState();
+      },
+      showToast,
+    });
+    syncGenoBtnState();
   };
 
   const autoSizeTextarea = (ta) => {
@@ -952,8 +984,6 @@ export function mountInlineTheoryEditor(
       } else if (act === "highlight") {
         baseStyle.note_tone = "amber";
         isBold = true;
-      } else if (act === "formula") {
-        showGenoTool = true;
       }
       newBlk = {
         _uid: nextUid("p"),
@@ -979,6 +1009,12 @@ export function mountInlineTheoryEditor(
     renderAll();
     if (newBlk.type === "paragraph") {
       focusFieldBySelector(`[data-te-ptext="${newBlk._uid}"]`);
+      if (act === "formula") {
+        requestAnimationFrame(() => {
+          const el = container.querySelector(`[data-te-ptext="${newBlk._uid}"]`);
+          openBioMathNear(el);
+        });
+      }
     }
   };
 
@@ -1144,6 +1180,7 @@ export function mountInlineTheoryEditor(
       return;
     }
     if (autoSaveTimer) clearTimeout(autoSaveTimer);
+    closeFloatingBioMathPalette(true);
     markDirty(false, false);
     onCancel();
   };
@@ -1344,7 +1381,7 @@ export function mountInlineTheoryEditor(
             <button type="button" class="te-rib-btn ${copiedFormat ? "is-painter-on" : ""}" id="te-rib-format-painter" ${isSec || isTxtBlk ? "" : "disabled"} title="${copiedFormat ? "Đang bật Sao chép định dạng — bấm vào đoạn/đề mục đích để dán (Esc để huỷ)" : "Sao chép định dạng từ đoạn/đề mục đang chọn"}">
               🖌 ${copiedFormat ? "Chọn đoạn đích..." : "Chép định dạng"}
             </button>
-            <button type="button" class="te-rib-btn ${showGenoTool ? "is-on" : ""}" id="te-toggle-geno-btn" title="Mở/ẩn công cụ viết Kiểu gene, Phân số toán học & Ký tự Sinh học">
+            <button type="button" class="te-rib-btn ${showGenoTool && isFloatingBioMathOpen() ? "is-on" : ""}" id="te-toggle-geno-btn" title="Mở/đóng bảng nổi Kiểu gene & Phân số ngay cạnh ô đang gõ (Alt + G)">
               🧬 Kiểu gene &amp; Phân số
             </button>
             <button type="button" class="te-rib-btn" id="te-std-geno-btn" title="Tự động chuẩn hoá AB/ab, X^AX^a, I^AI^O, DNA/RNA toàn bài này">
@@ -1411,34 +1448,11 @@ export function mountInlineTheoryEditor(
                   .join("")}
               </div>
             `
-            : `<span class="te-shortcut-hint">Phím tắt: <code>Ctrl+S</code> Lưu · <code>Ctrl+Z</code> Hoàn tác · <code>Ctrl+B/I/U</code> Định dạng · Kéo <code>⋮⋮</code> để sắp xếp</span>`
+            : `<span class="te-shortcut-hint">Phím tắt: <code>Ctrl+S</code> Lưu · <code>Ctrl+Z</code> Hoàn tác · <code>Alt+G</code> Kiểu gene &amp; Phân số · Kéo <code>⋮⋮</code> sắp xếp</span>`
           }
         </div>
       </div>
     `;
-  };
-
-  // ================== CÔNG CỤ KIỂU GENE & PHÂN SỐ TOÁN HỌC (DÙNG CHUNG) ==================
-  const renderGenoToolbarOnly = () => {
-    const host = container.querySelector("#te-geno-toolbar-host");
-    if (!host) return;
-    if (!showGenoTool || previewMode) {
-      host.innerHTML = "";
-      return;
-    }
-    mountBioMathToolbar(host, {
-      initialTab: genoTab,
-      title: "🧬 Công cụ viết Kiểu gene, Phân số toán học & Ký tự Sinh học 12",
-      onInsert: (snippet) => insertAtFocusedField(snippet),
-      onTabChange: (t) => {
-        genoTab = t;
-      },
-      onClose: () => {
-        showGenoTool = false;
-        renderAll();
-      },
-      showToast,
-    });
   };
 
   // ================== MENU "+ THÊM NỘI DUNG" (10 LOẠI KHỐI) ==================
@@ -1491,6 +1505,7 @@ export function mountInlineTheoryEditor(
           `
           : `<span class="te-blk-type-tag">${blk.type === "image" ? "🖼 Hình ảnh" : "📊 Bảng"}</span>`
         }
+        <button type="button" class="te-ctrl-ico te-ctrl-biomath" data-te-blk-biomath="${blk._uid}" title="Chèn Kiểu gene & Phân số ngay tại khối này (Alt + G)">🧬</button>
         <button type="button" class="te-ctrl-ico" data-te-blk-collapse="${blk._uid}" title="${blk._collapsed ? "Mở rộng khối" : "Thu gọn khối"}">${blk._collapsed ? "▸" : "▾"}</button>
         <button type="button" class="te-ctrl-ico" data-te-blk-indent="${blk._uid}" data-delta="-1" ${indent <= 0 ? "disabled" : ""} title="Lùi cấp (giảm thụt lề)">⇤</button>
         <button type="button" class="te-ctrl-ico" data-te-blk-indent="${blk._uid}" data-delta="1" ${indent >= 3 ? "disabled" : ""} title="Tạo nội dung con (thụt lề)">⇥</button>
@@ -2056,9 +2071,6 @@ export function mountInlineTheoryEditor(
         <!-- THANH CÔNG CỤ ĐỊNH DẠNG 4 NHÓM -->
         ${renderFormatRibbonHtml()}
 
-        <!-- THANH KÝ TỰ SINH HỌC (BẬT KHI CẦN) -->
-        <div id="te-geno-toolbar-host"></div>
-
         <!-- VÙNG BIÊN TẬP HOẶC XEM TRƯỚC -->
         ${previewMode
           ? renderPreviewArticle()
@@ -2098,7 +2110,7 @@ export function mountInlineTheoryEditor(
     `;
 
     updateSaveStatusDom();
-    renderGenoToolbarOnly();
+    syncGenoBtnState();
     bindAllEvents();
     container.querySelectorAll("textarea.te-clean-ta").forEach((ta) => autoSizeTextarea(ta));
     requestAnimationFrame(() => window.scrollTo(0, prevScrollY));
@@ -2125,6 +2137,10 @@ export function mountInlineTheoryEditor(
     container.querySelector("#te-toggle-preview-btn")?.addEventListener("click", () => {
       openPopover = null;
       previewMode = !previewMode;
+      if (previewMode) {
+        showGenoTool = false;
+        closeFloatingBioMathPalette(true);
+      }
       renderAll();
     });
     container.querySelectorAll("[data-te-cancel]").forEach((b) => b.addEventListener("click", handleCancel));
@@ -2143,10 +2159,15 @@ export function mountInlineTheoryEditor(
     });
 
     // ---- RIBBON CONTROLS ----
-    container.querySelector("#te-toggle-geno-btn")?.addEventListener("click", () => {
-      showGenoTool = !showGenoTool;
+    const genoBtn = container.querySelector("#te-toggle-geno-btn");
+    genoBtn?.addEventListener("mousedown", (e) => e.preventDefault());
+    genoBtn?.addEventListener("click", () => {
       openPopover = null;
-      renderAll();
+      if (showGenoTool && isFloatingBioMathOpen()) {
+        closeFloatingBioMathPalette();
+      } else {
+        openBioMathNear(resolveActiveTargetField() || genoBtn);
+      }
     });
 
     container.querySelector("#te-std-geno-btn")?.addEventListener("click", () => {
@@ -2680,6 +2701,26 @@ export function mountInlineTheoryEditor(
         if (nk === "h1" || nk === "h2" || nk === "h3") blk.is_bold = true;
         markDirty(true);
         renderAll();
+      });
+    });
+
+    container.querySelectorAll("[data-te-blk-biomath]").forEach((btn) => {
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const bu = btn.dataset.teBlkBiomath;
+        const blkEl = container.querySelector(`[data-te-blk="${bu}"]`);
+        let field =
+          lastFocusedEl && blkEl && blkEl.contains(lastFocusedEl)
+            ? lastFocusedEl
+            : blkEl?.querySelector(
+                `[data-te-ptext="${bu}"], [data-te-img-caption="${bu}"], textarea, input[type="text"]`
+              );
+        if (field) {
+          lastFocusedEl = field;
+          if (document.activeElement !== field) field.focus();
+        }
+        openBioMathNear(field || btn);
       });
     });
 
@@ -3285,6 +3326,15 @@ export function mountInlineTheoryEditor(
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
+      if (e.altKey && !mod && e.key.toLowerCase() === "g" && !previewMode) {
+        e.preventDefault();
+        if (showGenoTool && isFloatingBioMathOpen()) {
+          closeFloatingBioMathPalette();
+        } else {
+          openBioMathNear(resolveActiveTargetField());
+        }
+        return;
+      }
       if (e.key === "Escape") {
         if (openPopover || copiedFormat) {
           openPopover = null;
@@ -3417,6 +3467,7 @@ export function mountInlineTheoryEditor(
   return () => {
     if (autoSaveTimer) clearTimeout(autoSaveTimer);
     if (typingHistoryTimer) clearTimeout(typingHistoryTimer);
+    closeFloatingBioMathPalette(true);
     abortCtrl.abort();
   };
 }

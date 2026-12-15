@@ -14321,3 +14321,189 @@ body.sh12-devtools-locked #toast-container {
   border-color: #d1fae5;
   background: #f8fffc;
 }
+
+/* ============================================================================
+   BẢNG NỔI THÔNG MINH KIỂU GENE & PHÂN SỐ NGAY TẠI VỊ TRÍ GÕ (v54)
+   ============================================================================ */
+.bmt-floating-portal {
+  position: fixed;
+  z-index: 2300;
+  width: min(580px, calc(100vw - 24px));
+  max-height: min(76vh, 460px);
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border: 1.5px solid #14b8a6;
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(11, 37, 43, 0.24), 0 4px 14px rgba(15, 118, 110, 0.14);
+  overflow: hidden;
+  animation: bmtFloatPopIn 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bmt-floating-portal.is-dragging {
+  user-select: none;
+  box-shadow: 0 24px 60px rgba(11, 37, 43, 0.32);
+  opacity: 0.96;
+}
+
+@keyframes bmtFloatPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bmt-float-dragbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: linear-gradient(90deg, #0b252b 0%, #0f766e 100%);
+  color: #ffffff;
+  cursor: move;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.bmt-float-drag-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.bmt-float-drag-left strong {
+  font-size: 0.83rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.bmt-float-grip {
+  font-size: 0.95rem;
+  opacity: 0.72;
+  line-height: 1;
+}
+
+.bmt-float-tip {
+  font-size: 0.71rem;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.bmt-float-tip code {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.69rem;
+}
+
+.bmt-float-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+
+.bmt-float-close:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.bmt-float-body {
+  overflow-y: auto;
+  padding: 0;
+  background: #ffffff;
+}
+
+.bmt-float-body .bmt-panel {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #ffffff;
+  padding: 10px 12px 12px;
+}
+
+.bmt-float-body .mock-geno-tabs {
+  gap: 5px;
+}
+
+.bmt-float-body .mock-geno-tab {
+  font-size: 0.75rem;
+  padding: 4px 9px;
+}
+
+.bmt-float-body .mock-geno-builder {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+}
+
+/* Thanh chèn nhanh 1 dòng siêu gọn cho Modal / Form */
+.bmt-quick-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid #99f6e4;
+  background: linear-gradient(90deg, #f0fdfa 0%, #f8fafc 100%);
+}
+
+.bmt-open-float-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.bmt-quick-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.bmt-qchip {
+  padding: 2px 8px !important;
+  font-size: 0.79rem !important;
+  min-height: 28px;
+}
+
+.te-ctrl-ico.te-ctrl-biomath {
+  color: #0f766e;
+  background: #f0fdfa;
+  border-color: #99f6e4;
+}
+
+.te-ctrl-ico.te-ctrl-biomath:hover {
+  background: #ccfbf1;
+  border-color: #14b8a6;
+}
+
+@media (max-width: 640px) {
+  .bmt-floating-portal {
+    width: auto !important;
+    max-height: 54vh;
+    border-radius: 14px 14px 12px 12px;
+  }
+  .bmt-float-tip {
+    display: none;
+  }
+  .bmt-float-dragbar {
+    padding: 8px 10px;
+  }
+}

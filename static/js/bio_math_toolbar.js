@@ -147,12 +147,14 @@ export const BIO_MATH_GROUPS = {
   },
 };
 
-export function insertSnippetIntoField(target, snippet, { smartSpace = true } = {}) {
+export function insertSnippetIntoField(target, snippet, { smartSpace = true, selStart = null, selEnd = null } = {}) {
   if (!target || !snippet) return false;
-  const start = target.selectionStart ?? target.value.length;
-  const end = target.selectionEnd ?? target.value.length;
-  const before = target.value.slice(0, start);
-  const after = target.value.slice(end);
+  const start = selStart !== null && selStart !== undefined ? selStart : (target.selectionStart ?? target.value.length);
+  const end = selEnd !== null && selEnd !== undefined ? selEnd : (target.selectionEnd ?? target.value.length);
+  const safeStart = Math.max(0, Math.min(target.value.length, start));
+  const safeEnd = Math.max(safeStart, Math.min(target.value.length, end));
+  const before = target.value.slice(0, safeStart);
+  const after = target.value.slice(safeEnd);
   let ins = snippet;
   if (smartSpace) {
     const sepL = before && !/[\s(\[:\-+=]$/.test(before) && !/^[\s,.;:\)]/.test(snippet) ? " " : "";
@@ -160,7 +162,7 @@ export function insertSnippetIntoField(target, snippet, { smartSpace = true } = 
     ins = `${sepL}${snippet}${sepR}`;
   }
   target.value = before + ins + after;
-  const pos = start + ins.length;
+  const pos = safeStart + ins.length;
   target.focus();
   try {
     target.setSelectionRange(pos, pos);
@@ -457,6 +459,26 @@ export function mountBioMathToolbar(
       el?.addEventListener("change", syncIdx);
     });
     hostEl.querySelector("[data-bmt-ins-idx]")?.addEventListener("click", () => onInsert(buildIdx()));
+    // Enter trong các ô nhập của bộ tạo -> chèn ngay
+    const bindEnterInsert = (inputEl, btnSel) => {
+      inputEl?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          hostEl.querySelector(btnSel)?.click();
+        }
+      });
+    };
+    bindEnterInsert(fnum, "[data-bmt-ins-frac]");
+    bindEnterInsert(fden, "[data-bmt-ins-frac]");
+    bindEnterInsert(sqIn, "[data-bmt-ins-sqrt]");
+    bindEnterInsert(lnum, "[data-bmt-ins-linked]");
+    bindEnterInsert(lden, "[data-bmt-ins-linked]");
+    bindEnterInsert(sup1, "[data-bmt-ins-sex]");
+    bindEnterInsert(sup2, "[data-bmt-ins-sex]");
+    bindEnterInsert(m1, "[data-bmt-ins-multi]");
+    bindEnterInsert(m2, "[data-bmt-ins-multi]");
+    bindEnterInsert(ibase, "[data-bmt-ins-idx]");
+    bindEnterInsert(iidx, "[data-bmt-ins-idx]");
   };
 
   render();
@@ -469,4 +491,307 @@ export function mountBioMathToolbar(
       }
     },
   };
+}
+
+// ================== BẢNG NỔI THÔNG MINH XUẤT HIỆN NGAY TẠI VỊ TRÍ ĐANG NHẬP ==================
+let _floatingPortal = null;
+let _floatingCleanup = null;
+let _floatingOnCloseCb = null;
+
+export function isFloatingBioMathOpen() {
+  return Boolean(_floatingPortal && document.body.contains(_floatingPortal));
+}
+
+export function closeFloatingBioMathPalette(silent = false) {
+  if (_floatingCleanup) {
+    try {
+      _floatingCleanup();
+    } catch {}
+    _floatingCleanup = null;
+  }
+  if (_floatingPortal) {
+    _floatingPortal.remove();
+    _floatingPortal = null;
+  }
+  const cb = _floatingOnCloseCb;
+  _floatingOnCloseCb = null;
+  if (!silent && typeof cb === "function") cb();
+}
+
+function positionFloatingNearAnchor(portal, anchorEl) {
+  if (!portal) return;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const pad = 12;
+
+  // Trên điện thoại màn nhỏ: hiển thị gọn ở đáy màn hình không che ô đang gõ
+  if (vw <= 640) {
+    portal.style.left = `${pad}px`;
+    portal.style.right = `${pad}px`;
+    portal.style.bottom = `${pad}px`;
+    portal.style.top = "auto";
+    portal.style.width = "auto";
+    return;
+  }
+
+  portal.style.right = "auto";
+  portal.style.bottom = "auto";
+  const pRect = portal.getBoundingClientRect();
+  const pw = Math.min(pRect.width || 560, vw - pad * 2);
+  const ph = pRect.height || 260;
+
+  let left = vw - pw - pad;
+  let top = vh - ph - pad;
+
+  if (anchorEl && document.body.contains(anchorEl)) {
+    const r = anchorEl.getBoundingClientRect();
+    const isVisible = r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+    if (isVisible) {
+      // Căn ngang gần vùng ô đang gõ, kẹp gọn trong màn hình
+      left = Math.max(pad, Math.min(vw - pw - pad, r.left));
+      const spaceBelow = vh - r.bottom - pad;
+      const spaceAbove = r.top - pad;
+      if (spaceBelow >= ph + 8) {
+        top = r.bottom + 8;
+      } else if (spaceAbove >= ph + 8) {
+        top = r.top - ph - 8;
+      } else {
+        // Nếu cả trên và dưới đều chật (ô textarea cao): đặt ở góc dưới sát ô nhưng luôn nằm trong viewport
+        top = Math.max(pad, Math.min(vh - ph - pad, r.bottom - ph));
+      }
+    }
+  }
+
+  portal.style.left = `${Math.round(left)}px`;
+  portal.style.top = `${Math.round(top)}px`;
+}
+
+export function openFloatingBioMathPalette({
+  anchorEl = null,
+  getTargetField = () => null,
+  initialTab = "fraction",
+  title = "🧬 Kiểu gene & Phân số toán học",
+  onTabChange = null,
+  onClose = null,
+  showToast = () => {},
+} = {}) {
+  closeFloatingBioMathPalette(true);
+
+  // Ghi nhớ ô nhập mục tiêu & vị trí con trỏ để không mất vị trí khi gõ Tử số / Mẫu số
+  let rememberedField = getTargetField() || (anchorEl && /INPUT|TEXTAREA/.test(anchorEl.tagName) ? anchorEl : null);
+  let rememberedSel = {
+    start: rememberedField?.selectionStart ?? null,
+    end: rememberedField?.selectionEnd ?? null,
+  };
+
+  const syncRememberedFromEl = (el) => {
+    if (!el || !/INPUT|TEXTAREA/.test(el.tagName)) return;
+    if (el.closest("#bmt-floating-portal")) return;
+    rememberedField = el;
+    rememberedSel = {
+      start: el.selectionStart ?? el.value.length,
+      end: el.selectionEnd ?? el.value.length,
+    };
+  };
+
+  const portal = document.createElement("div");
+  portal.id = "bmt-floating-portal";
+  portal.className = "bmt-floating-portal";
+  portal.setAttribute("role", "dialog");
+  portal.setAttribute("aria-label", "Bảng chèn Kiểu gene và Phân số toán học");
+  portal.innerHTML = `
+    <div class="bmt-float-dragbar" data-bmt-dragbar="1" title="Kéo để di chuyển bảng công cụ đến vị trí thuận tiện">
+      <div class="bmt-float-drag-left">
+        <span class="bmt-float-grip">⠿</span>
+        <strong>${escapeHtml(title)}</strong>
+        <span class="bmt-float-tip">Xuất hiện ngay chỗ gõ · Kéo để di chuyển · <code>Esc</code> đóng</span>
+      </div>
+      <button type="button" class="bmt-float-close" data-bmt-float-close="1" title="Đóng bảng (Esc)">✕</button>
+    </div>
+    <div class="bmt-float-body" id="bmt-float-mount"></div>
+  `;
+
+  document.body.appendChild(portal);
+  _floatingPortal = portal;
+  _floatingOnCloseCb = onClose;
+
+  const mountEl = portal.querySelector("#bmt-float-mount");
+  mountBioMathToolbar(mountEl, {
+    initialTab,
+    compact: true,
+    title: "",
+    hint: "",
+    onTabChange: (t) => {
+      onTabChange?.(t);
+      requestAnimationFrame(() => {
+        if (!userDragged) positionFloatingNearAnchor(portal, rememberedField || anchorEl);
+      });
+    },
+    onInsert: (snippet) => {
+      const liveTarget = getTargetField();
+      const target =
+        liveTarget && document.body.contains(liveTarget) && !liveTarget.closest("#bmt-floating-portal")
+          ? liveTarget
+          : rememberedField && document.body.contains(rememberedField)
+          ? rememberedField
+          : null;
+      if (!target) {
+        showToast("Hãy đặt con trỏ vào ô văn bản cần chèn rồi bấm lại!", "info");
+        return;
+      }
+      const useSaved = target === rememberedField && document.activeElement !== target && rememberedSel.start !== null;
+      insertSnippetIntoField(target, snippet, {
+        selStart: useSaved ? rememberedSel.start : null,
+        selEnd: useSaved ? rememberedSel.end : null,
+      });
+      // Cập nhật lại vị trí con trỏ mới sau khi chèn để có thể chèn liên tiếp nhiều ký hiệu
+      syncRememberedFromEl(target);
+    },
+    showToast,
+  });
+
+  // Ẩn tiêu đề trùng bên trong compact panel vì dragbar đã có tiêu đề đẹp
+  const innerTitle = mountEl.querySelector(".bmt-head-title");
+  if (innerTitle) innerTitle.style.display = "none";
+
+  let userDragged = false;
+  requestAnimationFrame(() => positionFloatingNearAnchor(portal, anchorEl || rememberedField));
+
+  // Kéo di chuyển bảng nổi (Drag handle)
+  const dragBar = portal.querySelector("[data-bmt-dragbar]");
+  let dragCtx = null;
+  const onDragMove = (ev) => {
+    if (!dragCtx) return;
+    userDragged = true;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pw = portal.offsetWidth || 520;
+    const ph = portal.offsetHeight || 220;
+    const nextL = Math.max(8, Math.min(vw - pw - 8, dragCtx.origL + (ev.clientX - dragCtx.startX)));
+    const nextT = Math.max(8, Math.min(vh - ph - 8, dragCtx.origT + (ev.clientY - dragCtx.startY)));
+    portal.style.left = `${Math.round(nextL)}px`;
+    portal.style.top = `${Math.round(nextT)}px`;
+    portal.style.right = "auto";
+    portal.style.bottom = "auto";
+  };
+  const onDragEnd = () => {
+    dragCtx = null;
+    portal.classList.remove("is-dragging");
+  };
+  dragBar?.addEventListener("mousedown", (ev) => {
+    if (ev.target.closest("button")) return;
+    ev.preventDefault();
+    const r = portal.getBoundingClientRect();
+    dragCtx = { startX: ev.clientX, startY: ev.clientY, origL: r.left, origT: r.top };
+    portal.classList.add("is-dragging");
+  });
+
+  portal.querySelector("[data-bmt-float-close]")?.addEventListener("click", () => closeFloatingBioMathPalette());
+
+  // Khi người dùng bấm vào ô văn bản khác trên trang -> tự cập nhật mục tiêu chèn và dịch chuyển bảng nổi lại gần nếu chưa tự kéo!
+  const onFocusIn = (ev) => {
+    const el = ev.target;
+    if (!el || el.closest("#bmt-floating-portal")) return;
+    if (/INPUT|TEXTAREA/.test(el.tagName)) {
+      syncRememberedFromEl(el);
+      if (!userDragged) {
+        requestAnimationFrame(() => positionFloatingNearAnchor(portal, el));
+      }
+    }
+  };
+  const onSelectionTrack = (ev) => {
+    const el = ev.target;
+    if (el && /INPUT|TEXTAREA/.test(el.tagName) && !el.closest("#bmt-floating-portal")) {
+      syncRememberedFromEl(el);
+    }
+  };
+  const onKeyDown = (ev) => {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      closeFloatingBioMathPalette();
+    }
+  };
+  const onResize = () => {
+    if (!userDragged) positionFloatingNearAnchor(portal, rememberedField || anchorEl);
+  };
+
+  document.addEventListener("mousemove", onDragMove);
+  document.addEventListener("mouseup", onDragEnd);
+  document.addEventListener("focusin", onFocusIn, true);
+  document.addEventListener("keyup", onSelectionTrack, true);
+  document.addEventListener("mouseup", onSelectionTrack, true);
+  document.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("resize", onResize);
+
+  _floatingCleanup = () => {
+    document.removeEventListener("mousemove", onDragMove);
+    document.removeEventListener("mouseup", onDragEnd);
+    document.removeEventListener("focusin", onFocusIn, true);
+    document.removeEventListener("keyup", onSelectionTrack, true);
+    document.removeEventListener("mouseup", onSelectionTrack, true);
+    document.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("resize", onResize);
+  };
+}
+
+// Thanh chèn nhanh 1 dòng siêu gọn cho Modal / Form (có nút bật bảng nổi ngay tại chỗ)
+export function renderQuickBioMathStripHtml(idPrefix = "bmtq") {
+  const quickTokens = ["\\frac{1}{2}", "\\frac{3}{4}", "AB/ab", "X^AX^a", "I^AI^B", "×", "→", "2^n"];
+  return `
+    <div class="bmt-quick-strip" data-bmt-qstrip="${idPrefix}">
+      <button type="button" class="btn btn-sm btn-primary bmt-open-float-btn" data-bmt-open-float="${idPrefix}" title="Mở bảng Kiểu gene & Phân số nổi ngay cạnh ô đang gõ">
+        🧬 Kiểu gene &amp; Phân số ▾
+      </button>
+      <div class="bmt-quick-chips">
+        ${quickTokens
+          .map(
+            (tok) => `
+            <button type="button" class="mock-geno-chip bmt-qchip" data-bmt-qtok="${escapeHtml(tok)}" title="Chèn nhanh ${escapeHtml(tok)}">
+              ${formatBioHtml(tok)}
+            </button>
+          `
+          )
+          .join("")}
+      </div>
+    </div>
+  `;
+}
+
+export function bindQuickBioMathStrip(
+  rootEl,
+  idPrefix,
+  {
+    getTargetField = () => null,
+    getTab = () => "fraction",
+    onTabChange = null,
+    showToast = () => {},
+  } = {}
+) {
+  const strip = rootEl?.querySelector(`[data-bmt-qstrip="${idPrefix}"]`);
+  if (!strip) return;
+  strip.querySelectorAll("button").forEach((b) => {
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+  });
+  strip.querySelectorAll("[data-bmt-qtok]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const t = getTargetField();
+      if (!t) return showToast("Hãy đặt con trỏ vào ô cần chèn trước.", "info");
+      insertSnippetIntoField(t, btn.dataset.bmtQtok);
+    });
+  });
+  strip.querySelector(`[data-bmt-open-float="${idPrefix}"]`)?.addEventListener("click", (ev) => {
+    const t = getTargetField();
+    if (isFloatingBioMathOpen()) {
+      closeFloatingBioMathPalette();
+      return;
+    }
+    openFloatingBioMathPalette({
+      anchorEl: t || ev.currentTarget,
+      getTargetField,
+      initialTab: getTab(),
+      onTabChange,
+      showToast,
+    });
+  });
 }
