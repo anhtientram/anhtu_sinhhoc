@@ -18,6 +18,12 @@ import {
   getSectionRenderMeta,
   renderDocumentBlocksInteractive,
 } from "./interactive_blocks.js?v=20261212-v52";
+import {
+  bindInteractiveTableEditorEvents,
+  bindParagraphExerciseEditorEvents,
+  renderInteractiveTableEditorHtml,
+  renderParagraphExerciseEditorHtml,
+} from "./interactive_editor_panel.js?v=20261215-v55";
 import { standardizeGenotypeText } from "./mock_exam.js?v=20261215-v54";
 
 const IMG_SIZE_PRESETS = [
@@ -125,9 +131,9 @@ function isTextBlock(b) {
 
 function isLockedTheoryBlock(b) {
   if (!b || typeof b !== "object") return false;
-  if (b.interactive || b.hidden_by_group) return true;
-  // Văn bản kèm bài tập tương tác (exercise / exercise_group) vẫn cho phép sửa câu chữ đề bài,
-  // đồng thời bảo toàn 100% trường exercise / exercise_group trong blk._extra khi lưu!
+  // Các khối hidden_by_group là phần tử phụ ẩn đã gộp vào exercise_group -> giữ ẩn & bảo toàn nguyên vẹn
+  if (b.hidden_by_group) return true;
+  // Toàn bộ bảng thường, bảng tương tác (interactive), hình ảnh và văn bản (kể cả có exercise / exercise_group) đều mở chỉnh sửa trực tiếp!
   const t = String(b.type || "paragraph").toLowerCase();
   if (t === "image" || t === "table" || isTextBlock(b)) return false;
   return true;
@@ -217,11 +223,14 @@ function cloneLessonToDraft(origLesson) {
         };
       }
       if (bType === "table") {
-        const rows = Array.isArray(b.rows) && b.rows.length
+        const hasInter = Boolean(b.interactive && typeof b.interactive === "object");
+        const rawRows = Array.isArray(b.rows) && b.rows.length
           ? b.rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "")) : [String(r ?? "")]))
           : [["Cột 1", "Cột 2"], ["", ""]];
-        const maxCols = Math.max(1, ...rows.map((r) => r.length));
-        const normRows = rows.map((r) => {
+        const maxCols = Math.max(1, ...rawRows.map((r) => r.length));
+        const normRows = rawRows.map((r) => {
+          // Bảng tương tác: giữ nguyên dòng tiêu đề nhóm 1 phần tử (r.length === 1) để hiển thị colspan chuẩn
+          if (hasInter && r.length === 1 && maxCols > 1) return [r[0]];
           const pad = [...r];
           while (pad.length < maxCols) pad.push("");
           return pad;
@@ -234,9 +243,11 @@ function cloneLessonToDraft(origLesson) {
           indent: Math.max(0, Math.min(3, Number(b.indent || 0))),
           rows: normRows,
           merges: Array.isArray(b.merges) ? b.merges.map((m) => ({ ...m })) : [],
+          interactive: hasInter ? JSON.parse(JSON.stringify(b.interactive)) : null,
           _origImages: Array.isArray(b.images) ? [...b.images] : null,
           _previewOpen: false,
           _pasteOpen: false,
+          _itblSearch: "",
         };
       }
       const blkExtra = {};
@@ -249,6 +260,7 @@ function cloneLessonToDraft(origLesson) {
         _uid: nextUid("p"),
         _locked: false,
         _collapsed: false,
+        _exEditorOpen: false,
         _origType: b.type || "text",
         _extra: blkExtra,
         type: "paragraph",
@@ -324,15 +336,22 @@ function serializeDraftLesson(draftLesson) {
       } else if (blk.type === "table") {
         const rows = Array.isArray(blk.rows) ? blk.rows : [];
         if (!rows.length) continue;
-        const maxC = Math.max(1, ...rows.map((r) => r.length));
+        const hasInter = Boolean(blk.interactive && typeof blk.interactive === "object");
+        const maxC = Math.max(1, ...rows.map((r) => (Array.isArray(r) ? r.length : 1)));
         const normRows = rows.map((r) => {
-          const pad = r.map((c) => String(c ?? "").trim());
+          const arr = Array.isArray(r) ? r.map((c) => String(c ?? "").trim()) : [String(r ?? "").trim()];
+          if (hasInter && arr.length === 1 && maxC > 1) return [arr[0]];
+          const pad = [...arr];
           while (pad.length < maxC) pad.push("");
           return pad;
         });
-        const { cleanMerges } = buildTableMergeLookup(normRows, blk.merges || []);
         const outTbl = { type: "table", rows: normRows };
-        if (cleanMerges.length) outTbl.merges = cleanMerges;
+        if (hasInter) {
+          outTbl.interactive = JSON.parse(JSON.stringify(blk.interactive));
+        } else {
+          const { cleanMerges } = buildTableMergeLookup(normRows, blk.merges || []);
+          if (cleanMerges.length) outTbl.merges = cleanMerges;
+        }
         if (blk._origImages && blk._origImages.length) outTbl.images = [...blk._origImages];
         if (Number(blk.indent || 0) > 0) outTbl.indent = Math.min(3, Math.round(Number(blk.indent)));
         blocks.push(outTbl);
@@ -1503,7 +1522,7 @@ export function mountInlineTheoryEditor(
               ${BLOCK_KIND_OPTIONS.map((o) => `<option value="${o.val}" ${kind === o.val ? "selected" : ""}>${o.short}</option>`).join("")}
             </select>
           `
-          : `<span class="te-blk-type-tag">${blk.type === "image" ? "🖼 Hình ảnh" : "📊 Bảng"}</span>`
+          : `<span class="te-blk-type-tag">${blk.type === "image" ? "🖼 Hình ảnh" : blk.interactive ? "🎯 Bảng tương tác" : "📊 Bảng"}</span>`
         }
         <button type="button" class="te-ctrl-ico te-ctrl-biomath" data-te-blk-biomath="${blk._uid}" title="Chèn Kiểu gene & Phân số ngay tại khối này (Alt + G)">🧬</button>
         <button type="button" class="te-ctrl-ico" data-te-blk-collapse="${blk._uid}" title="${blk._collapsed ? "Mở rộng khối" : "Thu gọn khối"}">${blk._collapsed ? "▸" : "▾"}</button>
@@ -1614,6 +1633,9 @@ export function mountInlineTheoryEditor(
   };
 
   const renderTableBlockHtml = (sec, blk, bi, totalBlocks, isSelected) => {
+    if (blk.interactive && typeof blk.interactive === "object") {
+      return renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSelected, renderBlockFloatingBar);
+    }
     const rows = blk.rows || [];
     const cols = rows.length ? Math.max(1, ...rows.map((r) => r.length)) : 1;
     const merges = Array.isArray(blk.merges) ? blk.merges : [];
@@ -1677,6 +1699,7 @@ export function mountInlineTheoryEditor(
               <button type="button" class="btn btn-sm btn-secondary" data-te-tbl-act="add-col" data-te-tbl="${blk._uid}">+ Cột</button>
               <button type="button" class="btn btn-sm btn-secondary" data-te-tbl-act="del-col" data-te-tbl="${blk._uid}" ${cols <= 2 ? "disabled" : ""}>− Cột</button>
               <button type="button" class="btn btn-sm btn-secondary" data-te-tbl-act="toggle-paste" data-te-tbl="${blk._uid}">📋 Dán Excel/Word</button>
+              <button type="button" class="btn btn-sm btn-secondary" data-te-tbl-act="enable-interactive" data-te-tbl="${blk._uid}" title="Chuyển bảng này sang chế độ Bảng điền khuyết có đáp án để học sinh làm trực tiếp">🎯 Bật ô đáp án</button>
               <button type="button" class="btn btn-sm ${blk._previewOpen ? "btn-primary" : "btn-secondary"}" data-te-tbl-act="toggle-preview" data-te-tbl="${blk._uid}">👁 Xem trước</button>
             </div>
           </div>
@@ -1763,6 +1786,8 @@ export function mountInlineTheoryEditor(
 
   const renderBlockHtml = (sec, blk, bi, totalBlocks, numberedIdx = 0) => {
     if (blk._locked) {
+      // Các khối hidden_by_group đã gộp vào exercise_group phía trên -> giữ ẩn sạch sẽ, vẫn bảo toàn 100% khi lưu
+      if (blk._raw?.hidden_by_group) return "";
       return `
         <div class="te-locked-block" data-te-blk="${blk._uid}" data-te-blk-sec="${sec._uid}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -1831,14 +1856,10 @@ export function mountInlineTheoryEditor(
     };
 
     const hasInteractiveExercise = Boolean(blk._extra?.exercise || blk._extra?.exercise_group);
-    const interactiveBadgeHtml = hasInteractiveExercise
-      ? `<div class="te-ex-attached-pill">✍️ Kèm bài tập tương tác (${blk._extra?.exercise_group ? `${(blk._extra.exercise_group.items || []).length} ô điền` : "ô trả lời"}) · Đáp án tự động được bảo toàn nguyên vẹn</div>`
-      : "";
 
     return `
       <div class="te-notion-blk ${kindCls} ${isSelected ? "is-selected" : ""}${indentCls}${hasInteractiveExercise ? " has-ex-meta" : ""}" data-te-blk="${blk._uid}" data-te-blk-sec="${sec._uid}">
         ${renderBlockFloatingBar(sec, blk, bi, totalBlocks)}
-        ${interactiveBadgeHtml}
         <div class="te-blk-body-row">
           ${gutterMarker}
           <div class="te-blk-input-col">
@@ -1847,6 +1868,7 @@ export function mountInlineTheoryEditor(
               <div class="q-editor-preview-lbl">Hiển thị công thức / ký hiệu Sinh học</div>
               <div class="te-formula-prev-body" style="${escapeHtml(inlineCss)}" data-te-pprev="${blk._uid}">${formatBioHtml(blk.text || "")}</div>
             </div>
+            ${hasInteractiveExercise ? renderParagraphExerciseEditorHtml(blk) : ""}
           </div>
         </div>
       </div>
@@ -2183,9 +2205,25 @@ export function mountInlineTheoryEditor(
         sec.heading = fix(sec.heading);
         sec.blocks.forEach((blk) => {
           if (blk._locked) return;
-          if (blk.type === "paragraph") blk.text = fix(blk.text);
-          else if (blk.type === "image") blk.caption = fix(blk.caption);
-          else if (blk.type === "table") blk.rows = blk.rows.map((r) => r.map((c) => fix(c)));
+          if (blk.type === "paragraph") {
+            blk.text = fix(blk.text);
+            if (blk._extra?.exercise?.answer) blk._extra.exercise.answer = fix(blk._extra.exercise.answer);
+            if (Array.isArray(blk._extra?.exercise_group?.items)) {
+              blk._extra.exercise_group.items.forEach((it) => {
+                if (it.label) it.label = fix(it.label);
+                if (it.answer) it.answer = fix(it.answer);
+              });
+            }
+          } else if (blk.type === "image") {
+            blk.caption = fix(blk.caption);
+          } else if (blk.type === "table") {
+            blk.rows = blk.rows.map((r) => r.map((c) => fix(c)));
+            if (blk.interactive?.answers) {
+              Object.values(blk.interactive.answers).forEach((cm) => {
+                if (cm?.answer) cm.answer = fix(cm.answer);
+              });
+            }
+          }
         });
       });
       if (changed > 0) markDirty(true);
@@ -2766,6 +2804,9 @@ export function mountInlineTheoryEditor(
         captureBeforeDiscreteAction();
         const copy = JSON.parse(JSON.stringify(blk));
         copy._uid = nextUid(blk.type === "image" ? "img" : blk.type === "table" ? "tbl" : "p");
+        if (copy.interactive?.id) {
+          copy.interactive.id = `${copy.interactive.id}-${Date.now().toString(36).slice(-4)}`;
+        }
         sec.blocks.splice(bi + 1, 0, copy);
         selectedTarget = { type: "block", secUid: sec._uid, blkUid: copy._uid };
         markDirty(true);
@@ -2777,7 +2818,8 @@ export function mountInlineTheoryEditor(
       btn.addEventListener("click", () => {
         const { sec, blk, bi } = findSectionAndBlock(btn.dataset.teBlkDel);
         if (!sec || bi < 0 || blk?._locked) return;
-        if ((blk._extra?.exercise || blk._extra?.exercise_group) && !window.confirm("Khối này đang gắn ô bài tập tương tác có đáp án tự động. Bạn có chắc chắn muốn xoá không?")) {
+        const hasInteractiveData = Boolean(blk.interactive || blk._extra?.exercise || blk._extra?.exercise_group);
+        if (hasInteractiveData && !window.confirm("Khối này đang chứa bài tập / bảng tương tác có đáp án chấm điểm tự động. Bạn có chắc chắn muốn xoá không?")) {
           return;
         }
         captureBeforeDiscreteAction();
@@ -3222,6 +3264,21 @@ export function mountInlineTheoryEditor(
           renderAll();
           return;
         }
+        if (act === "enable-interactive") {
+          captureBeforeDiscreteAction();
+          blk.interactive = {
+            id: `itbl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            mode: "fill",
+            header_rows: 1,
+            title: "",
+            answers: {},
+          };
+          blk._itblSearch = "";
+          markDirty(true);
+          showToast("🎯 Đã bật chế độ Bảng tương tác có đáp án! Bấm '+ Đặt ô đáp án' ở ô muốn học sinh điền.", "success");
+          renderAll();
+          return;
+        }
         if (act === "apply-paste") {
           const raw = container.querySelector(`[data-te-tbl-paste-ta="${uid}"]`)?.value || "";
           const norm = parsePastedTableText(raw);
@@ -3300,6 +3357,21 @@ export function mountInlineTheoryEditor(
         renderAll();
       });
     });
+
+    // ---- SỰ KIỆN TRÌNH CHỈNH SỬA BẢNG TƯƠNG TÁC & ĐÁP ÁN BÀI TẬP ----
+    const interactiveEditorCtx = {
+      findSectionAndBlock,
+      captureBeforeDiscreteAction,
+      captureTypingChange,
+      markDirty,
+      renderAll,
+      setLastFocusedEl: (el) => {
+        lastFocusedEl = el;
+      },
+      showToast,
+    };
+    bindInteractiveTableEditorEvents(container, interactiveEditorCtx);
+    bindParagraphExerciseEditorEvents(container, interactiveEditorCtx);
   };
 
   // ================== GLOBAL LISTENERS (PHÍM TẮT, CLICK NGOÀI POPOVER, PASTE ẢNH, MOUSEUP) ==================
