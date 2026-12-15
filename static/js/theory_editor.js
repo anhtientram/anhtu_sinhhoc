@@ -14,17 +14,19 @@ import {
 import { escapeHtml, formatBioHtml } from "./format.js";
 import {
   buildTableMergeLookup,
+  computeAutoTableColLayout,
   computeSectionAutoNumbers,
   detectSttColIndex,
   getSectionRenderMeta,
   renderDocumentBlocksInteractive,
-} from "./interactive_blocks.js?v=20261215-v56";
+  resolveCellAlign,
+} from "./interactive_blocks.js?v=20261215-v57";
 import {
   bindInteractiveTableEditorEvents,
   bindParagraphExerciseEditorEvents,
   renderInteractiveTableEditorHtml,
   renderParagraphExerciseEditorHtml,
-} from "./interactive_editor_panel.js?v=20261215-v56";
+} from "./interactive_editor_panel.js?v=20261215-v57";
 import { standardizeGenotypeText } from "./mock_exam.js?v=20261215-v54";
 
 const IMG_SIZE_PRESETS = [
@@ -245,6 +247,18 @@ function cloneLessonToDraft(origLesson) {
           rows: normRows,
           merges: Array.isArray(b.merges) ? b.merges.map((m) => ({ ...m })) : [],
           interactive: hasInter ? JSON.parse(JSON.stringify(b.interactive)) : null,
+          text_align: b.text_align || b.interactive?.text_align || "",
+          col_aligns: Array.isArray(b.col_aligns)
+            ? [...b.col_aligns]
+            : Array.isArray(b.interactive?.col_aligns)
+            ? [...b.interactive.col_aligns]
+            : [],
+          cell_aligns:
+            b.cell_aligns && typeof b.cell_aligns === "object"
+              ? { ...b.cell_aligns }
+              : b.interactive?.cell_aligns && typeof b.interactive.cell_aligns === "object"
+              ? { ...b.interactive.cell_aligns }
+              : {},
           _origImages: Array.isArray(b.images) ? [...b.images] : null,
           _previewOpen: false,
           _pasteOpen: false,
@@ -352,6 +366,19 @@ function serializeDraftLesson(draftLesson) {
         } else {
           const { cleanMerges } = buildTableMergeLookup(normRows, blk.merges || []);
           if (cleanMerges.length) outTbl.merges = cleanMerges;
+        }
+        if (blk.text_align && ["left", "center", "right", "justify"].includes(blk.text_align) && blk.text_align !== "left") {
+          outTbl.text_align = blk.text_align;
+        }
+        if (Array.isArray(blk.col_aligns) && blk.col_aligns.some((a) => ["left", "center", "right", "justify"].includes(a))) {
+          outTbl.col_aligns = blk.col_aligns.slice(0, maxC).map((a) => (["left", "center", "right", "justify"].includes(a) ? a : ""));
+        }
+        if (blk.cell_aligns && typeof blk.cell_aligns === "object") {
+          const cleanCa = {};
+          Object.entries(blk.cell_aligns).forEach(([k, v]) => {
+            if (["left", "center", "right", "justify"].includes(v)) cleanCa[k] = v;
+          });
+          if (Object.keys(cleanCa).length) outTbl.cell_aligns = cleanCa;
         }
         if (blk._origImages && blk._origImages.length) outTbl.images = [...blk._origImages];
         if (Number(blk.indent || 0) > 0) outTbl.indent = Math.min(3, Math.round(Number(blk.indent)));
@@ -1683,8 +1710,35 @@ export function mountInlineTheoryEditor(
       ? `Đang chọn: Dòng ${rect.r1 + 1}${rect.r2 > rect.r1 ? `–${rect.r2 + 1}` : ""}, Cột ${rect.c1 + 1}${rect.c2 > rect.c1 ? `–${rect.c2 + 1}` : ""} (${rect.cellCount} ô)`
       : "Mẹo gộp ô: Kéo chuột qua nhiều ô, giữ Shift + Click, hoặc bấm 'Chọn vùng gộp'.";
 
-    const cleanPreviewTbl = { type: "table", rows, merges: cleanMerges };
     const plainSttIdx = detectSttColIndex(rows[0], rows.slice(1));
+    const plainColLayout = computeAutoTableColLayout(rows, cols, {
+      sttIdx: plainSttIdx,
+      headerRows: 1,
+      forEditor: true,
+    });
+    const cleanPreviewTbl = {
+      type: "table",
+      rows,
+      merges: cleanMerges,
+      ...(blk.text_align ? { text_align: blk.text_align } : {}),
+      ...(Array.isArray(blk.col_aligns) && blk.col_aligns.some(Boolean) ? { col_aligns: blk.col_aligns } : {}),
+      ...(blk.cell_aligns && Object.keys(blk.cell_aligns).length ? { cell_aligns: blk.cell_aligns } : {}),
+    };
+    const activeAlignTarget = rect
+      ? resolveCellAlign(blk, rect.r1, rect.c1, rect.c1 === plainSttIdx ? "center" : "left")
+      : blk.text_align || "left";
+    const tblAlignBtns = [
+      { v: "left", ico: "⬅", lbl: "Trái" },
+      { v: "center", ico: "⬌", lbl: "Giữa" },
+      { v: "right", ico: "➡", lbl: "Phải" },
+      { v: "justify", ico: "☰", lbl: "Đều" },
+    ];
+    const colAlignMetaMap = {
+      left: { ico: "⬅", lbl: "Trái" },
+      center: { ico: "⬌", lbl: "Giữa" },
+      right: { ico: "➡", lbl: "Phải" },
+      justify: { ico: "☰", lbl: "Đều" },
+    };
 
     return `
       <div class="te-notion-blk te-media-blk ${isSelected ? "is-selected" : ""}${indentCls}" data-te-blk="${blk._uid}" data-te-blk-sec="${sec._uid}">
@@ -1724,7 +1778,17 @@ export function mountInlineTheoryEditor(
 
           <div class="qe-tbl-merge-bar">
             <span class="qe-tbl-merge-hint">${escapeHtml(selHint)}</span>
-            <div class="qe-tbl-merge-btns">
+            <div class="qe-tbl-merge-btns" style="flex-wrap:wrap;">
+              <div class="te-tbl-align-bar" role="group" aria-label="Căn lề nội dung bảng">
+                <span class="te-tbl-align-lbl">${rect ? `Căn lề (${rect.cellCount} ô):` : "Căn lề bảng:"}</span>
+                ${tblAlignBtns
+                  .map(
+                    (b) => `
+                    <button type="button" class="te-tbl-al-btn ${activeAlignTarget === b.v ? "is-on" : ""}" data-te-tbl-align="${blk._uid}:${b.v}" title="Căn ${b.lbl.toLowerCase()} cho ${rect ? "các ô đang chọn" : "toàn bảng"}">${b.ico} ${b.lbl}</button>
+                  `
+                  )
+                  .join("")}
+              </div>
               <button type="button" class="btn btn-sm ${pickActive ? "btn-primary" : "btn-secondary"}" data-te-tbl-act="toggle-pick" data-te-tbl="${blk._uid}">
                 ${pickActive ? "✓ Đang chọn vùng..." : "🎯 Chọn vùng gộp"}
               </button>
@@ -1739,6 +1803,7 @@ export function mountInlineTheoryEditor(
 
           <div class="qe-tbl-scroll">
             <table class="qe-tbl-grid${pickActive ? " is-pick-mode" : ""}" data-te-grid="${blk._uid}">
+              <colgroup>${plainColLayout.map((c) => `<col ${c.colAttr} />`).join("")}</colgroup>
               <tbody>
                 ${rows
                   .map((r, ri) => {
@@ -1753,17 +1818,27 @@ export function mountInlineTheoryEditor(
                       const isSel = Boolean(
                         rect && !(ri + rs - 1 < rect.r1 || ri > rect.r2 || ci + cs - 1 < rect.c1 || ci > rect.c2)
                       );
+                      const isSttCell = ci === plainSttIdx && cs === 1;
                       const spanAttrs = `${rs > 1 ? ` rowspan="${rs}"` : ""}${cs > 1 ? ` colspan="${cs}"` : ""}`;
                       const tdCls = [
                         isMerged ? "is-merged-cell" : "",
                         isSel ? "is-merge-sel" : "",
-                        ci === plainSttIdx && cs === 1 ? "is-stt-td" : "",
+                        isSttCell ? "is-stt-td" : "",
                       ].filter(Boolean).join(" ");
                       const val = r[ci] ?? "";
+                      const cellAl = resolveCellAlign(blk, ri, ci, isSttCell ? "center" : "left");
+                      const colAlInfo = colAlignMetaMap[resolveCellAlign(blk, -1, ci, isSttCell ? "center" : "left")] || colAlignMetaMap.left;
                       tds.push(`
                         <td${tdCls ? ` class="${tdCls}"` : ""}${spanAttrs} data-te-td="1" data-te-tbl="${blk._uid}" data-te-r="${ri}" data-te-c="${ci}">
                           <div class="qe-tbl-cell-wrap">
-                            <input type="text" class="qe-tbl-cell-inp ${ri === 0 ? "is-hdr" : ""}${ci === plainSttIdx && cs === 1 ? " is-stt" : ""}" data-te-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(val)}" placeholder="${ri === 0 ? (ci === plainSttIdx ? "STT" : `Tiêu đề ${ci + 1}`) : "..."}" />
+                            ${isSttCell
+                              ? `<input type="text" class="qe-tbl-cell-inp ${ri === 0 ? "is-hdr" : ""} is-stt" data-te-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(val)}" placeholder="${ri === 0 ? "STT" : `${ri}`}" />`
+                              : `<textarea class="qe-tbl-cell-ta ${ri === 0 ? "is-hdr" : ""}" rows="1" style="text-align:${cellAl};" data-te-cell="${blk._uid}:${ri}:${ci}" placeholder="${ri === 0 ? `Tiêu đề ${ci + 1}` : "..."}">${escapeHtml(val)}</textarea>`
+                            }
+                            ${ri === 0 && !isSttCell && cs === 1
+                              ? `<button type="button" class="te-itbl-col-al-btn" data-te-tbl-col-align="${blk._uid}:${ci}" title="Đổi căn lề toàn cột này (hiện tại: ${colAlInfo.lbl})">${colAlInfo.ico} ${colAlInfo.lbl}</button>`
+                              : ""
+                            }
                             ${isMerged ? `<span class="qe-merge-badge" title="Ô gộp ${rs}×${cs}">${rs}×${cs}</span>` : ""}
                           </div>
                         </td>
@@ -2140,7 +2215,7 @@ export function mountInlineTheoryEditor(
     updateSaveStatusDom();
     syncGenoBtnState();
     bindAllEvents();
-    container.querySelectorAll("textarea.te-clean-ta").forEach((ta) => autoSizeTextarea(ta));
+    container.querySelectorAll("textarea.te-clean-ta, textarea.qe-tbl-cell-ta").forEach((ta) => autoSizeTextarea(ta));
     requestAnimationFrame(() => window.scrollTo(0, prevScrollY));
   };
 
@@ -3168,6 +3243,7 @@ export function mountInlineTheoryEditor(
       inp.addEventListener("focus", () => { lastFocusedEl = inp; });
       inp.addEventListener("input", () => {
         captureTypingChange();
+        if (inp.tagName === "TEXTAREA") autoSizeTextarea(inp);
         const parts = inp.dataset.teCell.split(":");
         const cIdx = Number(parts.pop());
         const rIdx = Number(parts.pop());
@@ -3177,6 +3253,57 @@ export function mountInlineTheoryEditor(
           blk.rows[rIdx][cIdx] = inp.value;
           markDirty(true);
         }
+      });
+    });
+
+    // Căn lề nội dung bảng thường (cho các ô đang chọn hoặc toàn bảng)
+    container.querySelectorAll("[data-te-tbl-align]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [uid, alignVal] = btn.dataset.teTblAlign.split(":");
+        const { blk } = findSectionAndBlock(uid);
+        if (!blk || blk.type !== "table") return;
+        captureBeforeDiscreteAction();
+        const rect = getNormalizedRect(uid, blk.rows || []);
+        if (rect) {
+          blk.cell_aligns = blk.cell_aligns && typeof blk.cell_aligns === "object" ? blk.cell_aligns : {};
+          for (let rr = rect.r1; rr <= rect.r2; rr++) {
+            for (let cc = rect.c1; cc <= rect.c2; cc++) {
+              blk.cell_aligns[`${rr}:${cc}`] = alignVal;
+            }
+          }
+        } else {
+          blk.text_align = alignVal === "left" ? "" : alignVal;
+          blk.col_aligns = [];
+          blk.cell_aligns = {};
+        }
+        markDirty(true);
+        renderAll();
+      });
+    });
+
+    // Căn lề riêng từng cột cho bảng thường (xoay vòng Trái -> Giữa -> Phải -> Đều)
+    container.querySelectorAll("[data-te-tbl-col-align]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const [uid, ciS] = btn.dataset.teTblColAlign.split(":");
+        const ci = Number(ciS);
+        const { blk } = findSectionAndBlock(uid);
+        if (!blk || blk.type !== "table") return;
+        captureBeforeDiscreteAction();
+        const order = ["left", "center", "right", "justify"];
+        const cur = resolveCellAlign(blk, -1, ci, "left");
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        if (!Array.isArray(blk.col_aligns)) blk.col_aligns = [];
+        while (blk.col_aligns.length <= ci) blk.col_aligns.push("");
+        blk.col_aligns[ci] = next;
+        // Gỡ cell_aligns cũ của cột này để căn lề cột mới có hiệu lực đồng nhất
+        if (blk.cell_aligns && typeof blk.cell_aligns === "object") {
+          Object.keys(blk.cell_aligns).forEach((k) => {
+            if (Number(k.split(":")[1]) === ci) delete blk.cell_aligns[k];
+          });
+        }
+        markDirty(true);
+        renderAll();
       });
     });
 

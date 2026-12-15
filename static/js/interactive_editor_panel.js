@@ -3,10 +3,20 @@
 
 import { escapeHtml, formatBioHtml } from "./format.js";
 import {
+  computeAutoTableColLayout,
   detectSttColIndex,
   renderDocumentBlocksInteractive,
+  resolveCellAlign,
   resolveEffectiveHeaderRow,
-} from "./interactive_blocks.js?v=20261215-v56";
+} from "./interactive_blocks.js?v=20261215-v57";
+
+const ALIGN_CYCLE = ["left", "center", "right", "justify"];
+const ALIGN_META = {
+  left: { ico: "⬅", label: "Trái", title: "Căn trái" },
+  center: { ico: "⬌", label: "Giữa", title: "Căn giữa" },
+  right: { ico: "➡", label: "Phải", title: "Căn phải" },
+  justify: { ico: "☰", label: "Đều", title: "Căn đều hai bên" },
+};
 
 const MODE_LABELS = {
   tf_rows: { badge: "✅ Bảng Đúng / Sai", hint: "Chỉnh nội dung nhận định và bấm Đúng / Sai cho từng dòng." },
@@ -211,7 +221,42 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
     return `Cột ${ci + 1}`;
   };
 
-  // Xây dựng <colgroup> để khóa cứng tỉ lệ cột khoa học (STT không bao giờ rớt số, Nội dung luôn rộng rãi)
+  // Xây dựng <colgroup> tự động theo độ dài nội dung thực tế của từng cột
+  const alignMeta = {
+    text_align: blk.text_align || inter.text_align || "",
+    col_aligns: blk.col_aligns || inter.col_aligns || null,
+    cell_aligns: blk.cell_aligns || inter.cell_aligns || null,
+  };
+  const cellAlignCss = (ri, ci, def = "left") => {
+    const al = resolveCellAlign(alignMeta, ri, ci, def);
+    return `text-align:${al};`;
+  };
+  const activeTblAlign = alignMeta.text_align || "left";
+
+  const fillColList = [];
+  if (mode === "fill") {
+    Object.keys(inter.answers || {}).forEach((coord) => {
+      const ci = Number(String(coord).split(":")[1]);
+      if (Number.isInteger(ci) && !fillColList.includes(ci)) fillColList.push(ci);
+    });
+  } else if (mode === "check_multi_and_fill") {
+    fillColList.push(textCol);
+  }
+  const autoColLayout = computeAutoTableColLayout(rows, colCount, {
+    sttIdx,
+    checkCols:
+      mode === "check_single"
+        ? [checkCol]
+        : mode === "check_radio"
+        ? radioCols
+        : mode === "check_multi" || mode === "check_multi_and_fill"
+        ? checkCols
+        : [],
+    fillCols: fillColList,
+    headerRows: headerCount,
+    forEditor: true,
+  });
+
   const renderColgroupHtml = () => {
     const colsHtml = [];
     if (mode === "tf_rows") {
@@ -230,11 +275,11 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
         (mode === "check_radio" && radioCols.includes(ci)) ||
         ((mode === "check_multi" || mode === "check_multi_and_fill") && checkCols.includes(ci))
       ) {
-        colsHtml.push(`<col class="te-itbl-col-ans" />`);
+        colsHtml.push(`<col ${autoColLayout[ci]?.colAttr || `class="te-itbl-col-ans"`} />`);
       } else if (mode === "check_multi_and_fill" && ci === textCol) {
         colsHtml.push(`<col class="te-itbl-col-fill" />`);
       } else {
-        colsHtml.push(`<col class="te-itbl-col-main" />`);
+        colsHtml.push(`<col ${autoColLayout[ci]?.colAttr || `class="te-itbl-col-main"`} />`);
       }
     }
     colsHtml.push(`<col class="te-itbl-col-ops" />`);
@@ -247,10 +292,17 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
 
     // Với tf_rows: vẽ 1 dòng tiêu đề cột cố định cho dễ nhìn
     if (mode === "tf_rows") {
+      const tfColAl = resolveCellAlign(alignMeta, -1, 1, "left");
+      const tfAlInfo = ALIGN_META[tfColAl] || ALIGN_META.left;
       out.push(`
         <tr class="te-itbl-hdr-row is-sticky-hdr">
           <th class="is-stt-th">Ý</th>
-          <th>Nội dung nhận định</th>
+          <th>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <span>Nội dung nhận định</span>
+              <button type="button" class="te-itbl-col-al-btn" data-itbl-col-align="${blk._uid}:1" title="Đổi căn lề cột Nhận định (hiện tại: ${tfAlInfo.title})">${tfAlInfo.ico} ${tfAlInfo.label}</button>
+            </div>
+          </th>
           <th class="is-ans-col-hdr" style="text-align:center;">🎯 Đáp án đúng</th>
           <th class="te-itbl-ops-td">Thao tác</th>
         </tr>
@@ -314,10 +366,14 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
             (mode === "check_multi_and_fill" && ci === textCol);
           const thCls = [isSttCol ? "is-stt-th" : "", isAnsCol ? "is-ans-col-hdr" : ""].filter(Boolean).join(" ");
           const ph = isLastHdr && !val && effHeaderRow[ci] ? effHeaderRow[ci] : isSttCol ? "STT" : `Cột ${ci + 1}`;
+          const colAl = resolveCellAlign(alignMeta, -1, ci, "left");
+          const colAlInfo = ALIGN_META[colAl] || ALIGN_META.left;
+          const showColAlign = isLastHdr && !isSttCol && !isAnsCol;
           tds.push(`
             <th${thCls ? ` class="${thCls}"` : ""}>
-              <input type="text" class="te-itbl-cell-inp is-hdr${isSttCol ? " is-stt" : ""}" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(val)}" placeholder="${escapeHtml(ph)}" />
+              <input type="text" class="te-itbl-cell-inp is-hdr${isSttCol ? " is-stt" : ""}" style="${!isSttCol && !isAnsCol ? `text-align:${colAl};` : ""}" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(val)}" placeholder="${escapeHtml(ph)}" />
               ${isAnsCol && isLastHdr ? `<div class="te-itbl-col-badge">🎯 Đáp án</div>` : ""}
+              ${showColAlign ? `<button type="button" class="te-itbl-col-al-btn" data-itbl-col-align="${blk._uid}:${ci}" title="Bấm đổi căn lề cột này (hiện tại: ${colAlInfo.title})">${colAlInfo.ico} ${colAlInfo.label}</button>` : ""}
             </th>
           `);
         }
@@ -336,7 +392,7 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
               <input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:0" value="${escapeHtml(r[0] ?? "")}" placeholder="${ri + 1}." />
             </td>
             <td>
-              <textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:1" placeholder="Nhập nội dung nhận định...">${escapeHtml(r[1] ?? "")}</textarea>
+              <textarea class="te-itbl-cell-ta" rows="1" style="${cellAlignCss(ri, 1)}" data-itbl-cell="${blk._uid}:${ri}:1" placeholder="Nhập nội dung nhận định...">${escapeHtml(r[1] ?? "")}</textarea>
             </td>
             <td class="te-itbl-ans-cell">
               <div class="te-itbl-tf-pick">
@@ -366,7 +422,7 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
           } else if (ci === sttIdx) {
             tds.push(`<td class="is-stt-td"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
           } else {
-            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
+            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="1" style="${cellAlignCss(ri, ci)}" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
           }
         }
         out.push(`<tr class="te-itbl-data-row">${tds.join("")}${rowOpsTd}</tr>`);
@@ -391,7 +447,7 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
           } else if (ci === sttIdx) {
             tds.push(`<td class="is-stt-td"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
           } else {
-            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung câu...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
+            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="1" style="${cellAlignCss(ri, ci)}" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung câu...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
           }
         }
         out.push(`<tr class="te-itbl-data-row">${tds.join("")}${rowOpsTd}</tr>`);
@@ -419,7 +475,7 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
           } else {
             tds.push(`
               <td>
-                <textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea>
+                <textarea class="te-itbl-cell-ta" rows="1" style="${cellAlignCss(ri, ci)}" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea>
                 ${ci === (sttIdx === 0 ? 1 : 0)
                   ? `<input type="text" class="te-itbl-note-inp" data-itbl-cm-note="${blk._uid}:${ri}" value="${escapeHtml(noteText)}" placeholder="Ghi chú đáp án (không bắt buộc)..." />`
                   : ""
@@ -452,7 +508,7 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
               <td class="te-itbl-fill-ans-td">
                 <div class="te-itbl-fill-box">
                   <span class="te-itbl-ans-tag">🎯 Đáp án chữ</span>
-                  <input type="text" class="te-itbl-cell-inp is-ans-val" data-itbl-mtxt="${blk._uid}:${ri}" value="${escapeHtml(rowMeta.text || "")}" placeholder="Nhập đáp án chuẩn..." />
+                  <input type="text" class="te-itbl-cell-inp is-ans-val" style="${cellAlignCss(ri, ci)}" data-itbl-mtxt="${blk._uid}:${ri}" value="${escapeHtml(rowMeta.text || "")}" placeholder="Nhập đáp án chuẩn..." />
                   <input type="text" class="te-itbl-note-inp" data-itbl-mexact="${blk._uid}:${ri}" value="${escapeHtml(exactStr)}" placeholder="Chấm chính xác (ngăn bằng ;)..." />
                 </div>
               </td>
@@ -460,7 +516,7 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
           } else if (ci === sttIdx) {
             tds.push(`<td class="is-stt-td"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
           } else {
-            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
+            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="1" style="${cellAlignCss(ri, ci)}" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
           }
         }
         out.push(`<tr class="te-itbl-data-row">${tds.join("")}${rowOpsTd}</tr>`);
@@ -493,8 +549,8 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
                   </div>
                 </div>
                 ${cellMeta.multiline
-                  ? `<textarea class="te-itbl-cell-ta is-ans-val" rows="1" data-itbl-fill-ans="${blk._uid}:${coord}" placeholder="Nhập đáp án đúng chuẩn...">${escapeHtml(cellMeta.answer || "")}</textarea>`
-                  : `<input type="text" class="te-itbl-cell-inp is-ans-val" data-itbl-fill-ans="${blk._uid}:${coord}" value="${escapeHtml(cellMeta.answer || "")}" placeholder="Nhập đáp án đúng chuẩn..." />`
+                  ? `<textarea class="te-itbl-cell-ta is-ans-val" rows="1" style="${cellAlignCss(ri, ci)}" data-itbl-fill-ans="${blk._uid}:${coord}" placeholder="Nhập đáp án đúng chuẩn...">${escapeHtml(cellMeta.answer || "")}</textarea>`
+                  : `<input type="text" class="te-itbl-cell-inp is-ans-val" style="${cellAlignCss(ri, ci)}" data-itbl-fill-ans="${blk._uid}:${coord}" value="${escapeHtml(cellMeta.answer || "")}" placeholder="Nhập đáp án đúng chuẩn..." />`
                 }
                 <div class="te-itbl-mini-prev" data-itbl-fill-prev="${blk._uid}:${coord}" style="${showBioPrev ? "" : "display:none;"}">${formatBioHtml(cellMeta.answer || "")}</div>
                 <div class="te-itbl-fill-subrow">
@@ -517,10 +573,7 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
           tds.push(`
             <td class="te-itbl-plain-td">
               <div class="te-itbl-plain-wrap">
-                ${ci === 0
-                  ? `<input type="text" class="te-itbl-cell-inp is-col0" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(cellVal)}" placeholder="Nhập nội dung..." />`
-                  : `<textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(cellVal)}</textarea>`
-                }
+                <textarea class="te-itbl-cell-ta${ci === 0 ? " is-col0" : ""}" rows="1" style="${cellAlignCss(ri, ci)}" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(cellVal)}</textarea>
                 <button type="button" class="te-itbl-make-ans-btn" data-itbl-fill-add="${blk._uid}:${coord}" title="Biến ô này thành ô học sinh điền đáp án">＋ Đặt ô đáp án</button>
               </div>
             </td>
@@ -537,6 +590,9 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
     type: "table",
     rows,
     interactive: inter,
+    ...(blk.text_align ? { text_align: blk.text_align } : {}),
+    ...(Array.isArray(blk.col_aligns) && blk.col_aligns.some(Boolean) ? { col_aligns: blk.col_aligns } : {}),
+    ...(blk.cell_aligns && Object.keys(blk.cell_aligns).length ? { cell_aligns: blk.cell_aligns } : {}),
     ...(blk.merges?.length ? { merges: blk.merges } : {}),
   };
 
@@ -566,12 +622,19 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
           </div>
         </div>
 
-        <!-- Thanh cấu hình gọn + Tìm nhanh cho bảng dài -->
+        <!-- Thanh cấu hình gọn + Căn lề nội dung + Tìm nhanh -->
         <div class="te-itbl-meta-bar">
           <label class="te-itbl-meta-field">
             <span>Tên bảng:</span>
             <input type="text" class="form-control form-control-sm" data-itbl-title="${blk._uid}" value="${escapeHtml(inter.title || "")}" placeholder="Tiêu đề hiển thị trong thống kê bài tập (không bắt buộc)..." />
           </label>
+          <div class="te-tbl-align-bar" role="group" aria-label="Căn lề nội dung toàn bảng">
+            <span class="te-tbl-align-lbl">Căn lề nội dung:</span>
+            ${ALIGN_CYCLE.map((al) => {
+              const m = ALIGN_META[al];
+              return `<button type="button" class="te-tbl-al-btn ${activeTblAlign === al ? "is-on" : ""}" data-itbl-tbl-align="${blk._uid}:${al}" title="${m.title} toàn bộ cột nội dung">${m.ico} ${m.label}</button>`;
+            }).join("")}
+          </div>
           ${mode === "check_single"
             ? `
               <label class="te-itbl-meta-field is-short">
@@ -651,6 +714,44 @@ export function bindInteractiveTableEditorEvents(container, ctx) {
   // Focus tracking cho bảng nổi Kiểu gene & Phân số
   container.querySelectorAll("[data-te-itbl] input, [data-te-itbl] textarea, [data-itbl-title]").forEach((el) => {
     el.addEventListener("focus", () => setLastFocusedEl(el));
+  });
+
+  // Căn lề nội dung toàn bảng tương tác
+  container.querySelectorAll("[data-itbl-tbl-align]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const [uid, alignVal] = btn.dataset.itblTblAlign.split(":");
+      const { blk } = findSectionAndBlock(uid);
+      if (!blk) return;
+      captureBeforeDiscreteAction();
+      blk.text_align = alignVal === "left" ? "" : alignVal;
+      blk.col_aligns = [];
+      blk.cell_aligns = {};
+      if (blk.interactive) {
+        delete blk.interactive.text_align;
+        delete blk.interactive.col_aligns;
+        delete blk.interactive.cell_aligns;
+      }
+      markDirty(true);
+      renderAll();
+    });
+  });
+
+  // Căn lề từng cột độc lập (bấm xoay vòng Trái -> Giữa -> Phải -> Đều)
+  container.querySelectorAll("[data-itbl-col-align]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const [uid, ciS] = btn.dataset.itblColAlign.split(":");
+      const ci = Number(ciS);
+      const { blk } = findSectionAndBlock(uid);
+      if (!blk) return;
+      captureBeforeDiscreteAction();
+      const cur = resolveCellAlign(blk, -1, ci, "left");
+      const next = ALIGN_CYCLE[(ALIGN_CYCLE.indexOf(cur) + 1) % ALIGN_CYCLE.length];
+      if (!Array.isArray(blk.col_aligns)) blk.col_aligns = [];
+      while (blk.col_aligns.length <= ci) blk.col_aligns.push("");
+      blk.col_aligns[ci] = next;
+      markDirty(true);
+      renderAll();
+    });
   });
 
   // Nút 1 chạm: Đánh lại STT 1, 2, 3... (hoặc a), b), c)... với tf_rows)

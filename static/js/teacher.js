@@ -16,7 +16,7 @@ import {
   mountInteractiveLectureStudio,
   stopInteractiveStudioTimers,
 } from "./interactive_lecture_studio.js?v=20261206-v40";
-import { mountInlineTheoryEditor, mountKnowledgeUnitEditor } from "./theory_editor.js?v=20261215-v56";
+import { mountInlineTheoryEditor, mountKnowledgeUnitEditor } from "./theory_editor.js?v=20261215-v57";
 import {
   bindQuickBioMathStrip,
   closeFloatingBioMathPalette,

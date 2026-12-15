@@ -345,6 +345,114 @@ export function detectSttColIndex(headerRow, bodyRows) {
   return -1;
 }
 
+const VALID_TABLE_ALIGNS = new Set(["left", "center", "right", "justify"]);
+
+export function resolveCellAlign(tableMeta, rIdx, cIdx, defaultAlign = "left") {
+  const cellA = tableMeta?.cell_aligns?.[`${rIdx}:${cIdx}`];
+  if (VALID_TABLE_ALIGNS.has(cellA)) return cellA;
+  const colA = Array.isArray(tableMeta?.col_aligns) ? tableMeta.col_aligns[cIdx] : "";
+  if (VALID_TABLE_ALIGNS.has(colA)) return colA;
+  const tblA = tableMeta?.text_align;
+  if (VALID_TABLE_ALIGNS.has(tblA)) return tblA;
+  return defaultAlign;
+}
+
+function estimateVisualTextLen(raw) {
+  const s = String(raw || "")
+    .replace(/\\?frac\{([^}]*)\}\{([^}]*)\}/g, (_, a, b) => (a.length >= b.length ? a : b))
+    .replace(/\\?sqrt\{([^}]*)\}/g, "$1")
+    .trim();
+  if (!s) return 0;
+  return Math.max(...s.split(/\r?\n/).map((line) => line.trim().length));
+}
+
+export function computeAutoTableColLayout(rows, colCount, opts = {}) {
+  const {
+    sttIdx = -1,
+    checkCols = [],
+    fillCols = [],
+    headerRows = 1,
+    forEditor = false,
+  } = opts;
+  const checkSet = new Set(checkCols);
+  const fillSet = new Set(fillCols);
+  const nCols = Math.max(1, Number(colCount || 1));
+
+  const colScores = [];
+  for (let ci = 0; ci < nCols; ci++) {
+    if (ci === sttIdx) {
+      colScores.push({ kind: "stt", score: 0 });
+      continue;
+    }
+    if (checkSet.has(ci)) {
+      const hdrLen = Math.max(
+        ...rows.slice(0, Math.max(1, headerRows)).map((r) => estimateVisualTextLen(r?.[ci])),
+        4
+      );
+      colScores.push({ kind: "check", score: 0, hdrLen });
+      continue;
+    }
+    const lens = [];
+    for (let ri = 0; ri < rows.length; ri++) {
+      const r = rows[ri];
+      if (!Array.isArray(r)) continue;
+      if (ri >= headerRows && r.length === 1 && nCols > 1) continue;
+      const l = estimateVisualTextLen(r[ci]);
+      if (l > 0) lens.push(l);
+    }
+    lens.sort((a, b) => a - b);
+    const maxL = lens.length ? lens[lens.length - 1] : 8;
+    const p80 = lens.length ? lens[Math.min(lens.length - 1, Math.floor(lens.length * 0.8))] : 8;
+    const effLen = Math.max(6, Math.round(p80 * 0.65 + maxL * 0.35));
+    const kind = fillSet.has(ci) ? "fill" : effLen <= 16 ? "short" : effLen <= 44 ? "medium" : "long";
+    const weight = Math.max(1.2, Math.min(10, Math.sqrt(effLen)));
+    colScores.push({ kind, score: weight, effLen });
+  }
+
+  const totalWeight = colScores.reduce((acc, c) => acc + (c.score || 0), 0);
+  const fixedColsCount = colScores.filter((c) => c.kind === "stt" || c.kind === "check").length;
+  const flexColsCount = nCols - fixedColsCount;
+
+  return colScores.map((c) => {
+    if (c.kind === "stt") {
+      return {
+        kind: "stt",
+        colAttr: forEditor ? `style="width:66px;"` : `style="width:58px;"`,
+        sizeClass: "col-stt",
+      };
+    }
+    if (c.kind === "check") {
+      const wPx = forEditor
+        ? Math.max(84, Math.min(132, Math.round(c.hdrLen * 7.2 + 34)))
+        : Math.max(76, Math.min(126, Math.round(c.hdrLen * 6.8 + 30)));
+      return {
+        kind: "check",
+        colAttr: `style="width:${wPx}px;"`,
+        sizeClass: "col-check",
+      };
+    }
+    if (flexColsCount <= 1 || totalWeight <= 0) {
+      return {
+        kind: c.kind,
+        colAttr: `style="width:auto;"`,
+        sizeClass: c.kind === "fill" ? "col-fill" : `col-auto-${c.kind}`,
+      };
+    }
+    const pct = Math.max(10, Math.min(72, Math.round((c.score / totalWeight) * 100)));
+    return {
+      kind: c.kind,
+      colAttr: `style="width:${pct}%;"`,
+      sizeClass: c.kind === "fill" ? "col-fill" : `col-auto-${c.kind}`,
+    };
+  });
+}
+
+function renderAutoColgroupHtml(layout, extraCols = []) {
+  const cols = (layout || []).map((c) => `<col ${c.colAttr} />`);
+  (extraCols || []).forEach((st) => cols.push(`<col style="${st}" />`));
+  return `<colgroup>${cols.join("")}</colgroup>`;
+}
+
 // ================== INTERACTIVE TABLE RENDERER ==================
 function renderInteractiveTable(block, fallbackTitle = "") {
   const rows = block.rows || [];
@@ -355,6 +463,15 @@ function renderInteractiveTable(block, fallbackTitle = "") {
   const isChecked = checkedUnits.has(tid);
   const mode = inter.mode;
   const tableTitle = cleanUnitTitle(inter.title || fallbackTitle, `Bảng bài tập (${tid})`);
+  const alignMeta = {
+    text_align: block.text_align || inter.text_align || "",
+    col_aligns: block.col_aligns || inter.col_aligns || null,
+    cell_aligns: block.cell_aligns || inter.cell_aligns || null,
+  };
+  const cellAlignStyle = (rIdx, cIdx, def = "left") => {
+    const al = resolveCellAlign(alignMeta, rIdx, cIdx, def);
+    return al && al !== def ? `text-align:${al};` : "";
+  };
 
   // --- Mode 1: tf_rows (VD: 1.1 Ví dụ 2 — 4 nhận định Đúng/Sai) ---
   if (mode === "tf_rows") {
@@ -370,10 +487,11 @@ function renderInteractiveTable(block, fallbackTitle = "") {
         if (val) answeredCount++;
         const evalRes = evaluateAnswer(val, { mode: "true_false", answer: ans });
         if (evalRes.status === "correct") rightCount++;
+        const alSt = cellAlignStyle(ri, 1, "left");
         return `
           <tr>
             <td class="col-stt"><strong>${formatBioHtml(r[0] || "")}</strong></td>
-            <td class="col-content" style="white-space:pre-line;">${formatBioHtml(r[1] || "")}</td>
+            <td class="col-auto-long" style="white-space:pre-line;${alSt}">${formatBioHtml(r[1] || "")}</td>
             <td class="ex-table-interactive-cell col-tf-ans">
               <div class="ex-cell-pair ${isChecked ? "is-checked" : ""}">
                 <div class="ex-tf-group" data-tf-key="${escapeHtml(key)}">
@@ -400,14 +518,20 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       total_items: Math.max(1, totalCount),
     });
     const summary = isChecked ? `Đúng ${rightCount}/${totalCount} nhận định` : "";
+    const tfHdrAl = cellAlignStyle(-1, 1, "left");
     return `
       <div class="ex-block-card" data-ex-unit="${escapeHtml(tid)}">
         <div class="data-table-wrap" style="margin:0;">
           <table class="data-table ex-interactive-table">
+            <colgroup>
+              <col style="width:58px;" />
+              <col style="width:auto;" />
+              <col style="width:${isChecked ? "280px" : "168px"};" />
+            </colgroup>
             <thead>
               <tr>
                 <th class="col-stt">Ý</th>
-                <th class="col-content">Nhận định</th>
+                <th class="col-auto-long"${tfHdrAl ? ` style="${tfHdrAl}"` : ""}>Nhận định</th>
                 <th class="col-tf-ans">Trả lời của học sinh${isChecked ? " &amp; Đáp án đúng kế bên" : ""}</th>
               </tr>
             </thead>
@@ -425,13 +549,19 @@ function renderInteractiveTable(block, fallbackTitle = "") {
     const sttIdx = detectSttColIndex(header, body);
     const checkCol = inter.check_col ?? 2;
     const checkSet = new Set((inter.check_rows || []).map(Number));
+    const layout = computeAutoTableColLayout(rows, header.length, {
+      sttIdx,
+      checkCols: isChecked ? [] : [checkCol],
+      fillCols: isChecked ? [checkCol] : [],
+      headerRows: 1,
+    });
     let rightCount = 0;
     let markedCount = 0;
     const totalCount = body.length;
 
     const bodyHtml = body
       .map((r, bi) => {
-        const rowIndex = bi + 1; // 1-based row index in block.rows
+        const rowIndex = bi + 1;
         const key = `${tid}::chk::${rowIndex}`;
         const studentChecked = Boolean(answerStore.get(key));
         if (studentChecked) markedCount++;
@@ -468,9 +598,11 @@ function renderInteractiveTable(block, fallbackTitle = "") {
               `;
             }
             if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
+            const alSt = cellAlignStyle(rowIndex, ci, "left");
+            const sCls = layout[ci]?.sizeClass || "col-auto-medium";
             return ci === 0
-              ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
-              : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+              ? `<td class="col-label ${sCls}"${alSt ? ` style="${alSt}"` : ""}><strong>${formatBioHtml(c)}</strong></td>`
+              : `<td class="${sCls}" style="white-space:pre-line;${alSt}">${formatBioHtml(c)}</td>`;
           })
           .join("");
         return `<tr>${rowCells}</tr>`;
@@ -494,10 +626,12 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       <div class="ex-block-card" data-ex-unit="${escapeHtml(tid)}">
         <div class="data-table-wrap" style="margin:0;">
           <table class="data-table ex-interactive-table">
+            ${renderAutoColgroupHtml(layout)}
             <thead><tr>${header
               .map((c, ci) => {
-                const cls = ci === sttIdx ? "col-stt" : ci === checkCol ? `col-check${isChecked ? " is-checked-col" : ""}` : "col-content";
-                return `<th class="${cls}">${formatBioHtml(c)}</th>`;
+                const cls = ci === sttIdx ? "col-stt" : ci === checkCol ? `col-check${isChecked ? " is-checked-col" : ""}` : (layout[ci]?.sizeClass || "col-auto-medium");
+                const alSt = ci !== sttIdx && ci !== checkCol ? cellAlignStyle(0, ci, "left") : "";
+                return `<th class="${cls}"${alSt ? ` style="${alSt}"` : ""}>${formatBioHtml(c)}</th>`;
               })
               .join("")}</tr></thead>
             <tbody>${bodyHtml}</tbody>
@@ -517,6 +651,11 @@ function renderInteractiveTable(block, fallbackTitle = "") {
     const radioCols = inter.radio_cols || [2, 3, 4];
     const radioAnswers = inter.radio_answers || {};
     const colLabels = inter.col_labels || {};
+    const layout = computeAutoTableColLayout(rows, headerRow.length, {
+      sttIdx,
+      checkCols: radioCols,
+      headerRows: headerCount,
+    });
     let rightCount = 0;
     let answeredCount = 0;
     const totalCount = Object.keys(radioAnswers).length;
@@ -561,9 +700,11 @@ function renderInteractiveTable(block, fallbackTitle = "") {
               `;
             }
             if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
+            const alSt = cellAlignStyle(rowIndex, ci, "left");
+            const sCls = layout[ci]?.sizeClass || "col-auto-medium";
             return ci === 0
-              ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
-              : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+              ? `<td class="col-label ${sCls}"${alSt ? ` style="${alSt}"` : ""}><strong>${formatBioHtml(c)}</strong></td>`
+              : `<td class="${sCls}" style="white-space:pre-line;${alSt}">${formatBioHtml(c)}</td>`;
           })
           .join("");
 
@@ -598,12 +739,14 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       <div class="ex-block-card" data-ex-unit="${escapeHtml(tid)}">
         <div class="data-table-wrap" style="margin:0;">
           <table class="data-table ex-interactive-table">
+            ${renderAutoColgroupHtml(layout, isChecked ? ["width:205px;"] : [])}
             <thead>
               <tr>
                 ${headerRow
                   .map((c, ci) => {
-                    const cls = ci === sttIdx ? "col-stt" : radioCols.includes(ci) ? "col-check" : "col-content";
-                    return `<th class="${cls}">${formatBioHtml(c)}</th>`;
+                    const cls = ci === sttIdx ? "col-stt" : radioCols.includes(ci) ? "col-check" : (layout[ci]?.sizeClass || "col-auto-medium");
+                    const alSt = ci !== sttIdx && !radioCols.includes(ci) ? cellAlignStyle(0, ci, "left") : "";
+                    return `<th class="${cls}"${alSt ? ` style="${alSt}"` : ""}>${formatBioHtml(c)}</th>`;
                   })
                   .join("")}
                 ${isChecked ? `<th class="col-side-ans">Đáp án đúng</th>` : ""}
@@ -617,7 +760,7 @@ function renderInteractiveTable(block, fallbackTitle = "") {
     `;
   }
 
-  // --- Mode 3b: check_multi_and_fill (VD: 5.4 Câu 1 — chọn nhiều cột nguyên nhân + nhập Phương pháp nghiên cứu) ---
+  // --- Mode 3b: check_multi_and_fill ---
   if (mode === "check_multi_and_fill") {
     const headerCount = inter.header_rows || 2;
     const headerRow = resolveEffectiveHeaderRow(rows, headerCount);
@@ -627,6 +770,12 @@ function renderInteractiveTable(block, fallbackTitle = "") {
     const textCol = inter.text_col ?? 6;
     const colLabels = inter.col_labels || {};
     const rowAnswers = inter.row_answers || {};
+    const layout = computeAutoTableColLayout(rows, headerRow.length, {
+      sttIdx,
+      checkCols,
+      fillCols: [textCol],
+      headerRows: headerCount,
+    });
     let rightRows = 0;
     let answeredRows = 0;
     const totalRows = Object.keys(rowAnswers).length;
@@ -710,9 +859,11 @@ function renderInteractiveTable(block, fallbackTitle = "") {
               `;
             }
             if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
+            const alSt = cellAlignStyle(rowIndex, ci, "left");
+            const sCls = layout[ci]?.sizeClass || "col-auto-medium";
             return ci === 0
-              ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
-              : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+              ? `<td class="col-label ${sCls}"${alSt ? ` style="${alSt}"` : ""}><strong>${formatBioHtml(c)}</strong></td>`
+              : `<td class="${sCls}" style="white-space:pre-line;${alSt}">${formatBioHtml(c)}</td>`;
           })
           .join("");
         return `<tr>${cellsHtml}</tr>`;
@@ -738,10 +889,12 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       <div class="ex-block-card" data-ex-unit="${escapeHtml(tid)}">
         <div class="data-table-wrap" style="margin:0;">
           <table class="data-table ex-interactive-table">
+            ${renderAutoColgroupHtml(layout)}
             <thead><tr>${headerRow
               .map((c, ci) => {
-                const cls = ci === sttIdx ? "col-stt" : checkCols.includes(ci) ? "col-check" : ci === textCol ? "col-fill" : "col-content";
-                return `<th class="${cls}">${formatBioHtml(c)}</th>`;
+                const cls = ci === sttIdx ? "col-stt" : checkCols.includes(ci) ? "col-check" : ci === textCol ? "col-fill" : (layout[ci]?.sizeClass || "col-auto-medium");
+                const alSt = ci !== sttIdx && !checkCols.includes(ci) ? cellAlignStyle(0, ci, "left") : "";
+                return `<th class="${cls}"${alSt ? ` style="${alSt}"` : ""}>${formatBioHtml(c)}</th>`;
               })
               .join("")}</tr></thead>
             <tbody>${bodyHtml}</tbody>
@@ -752,7 +905,7 @@ function renderInteractiveTable(block, fallbackTitle = "") {
     `;
   }
 
-  // --- Mode 3c: check_multi (chọn nhiều ô × trên cùng một hàng — VD: 6.3 Câu 2, 7.5 Câu 1) ---
+  // --- Mode 3c: check_multi ---
   if (mode === "check_multi") {
     const headerCount = inter.header_rows || 2;
     const headerRow = resolveEffectiveHeaderRow(rows, headerCount);
@@ -761,6 +914,11 @@ function renderInteractiveTable(block, fallbackTitle = "") {
     const checkCols = inter.check_cols || [];
     const colLabels = inter.col_labels || {};
     const rowAnswers = inter.row_answers || {};
+    const layout = computeAutoTableColLayout(rows, headerRow.length, {
+      sttIdx,
+      checkCols,
+      headerRows: headerCount,
+    });
     let rightRows = 0;
     let answeredRows = 0;
     const totalRows = Object.keys(rowAnswers).length;
@@ -811,9 +969,11 @@ function renderInteractiveTable(block, fallbackTitle = "") {
               `;
             }
             if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
+            const alSt = cellAlignStyle(rowIndex, ci, "left");
+            const sCls = layout[ci]?.sizeClass || "col-auto-medium";
             return ci === 0
-              ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
-              : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+              ? `<td class="col-label ${sCls}"${alSt ? ` style="${alSt}"` : ""}><strong>${formatBioHtml(c)}</strong></td>`
+              : `<td class="${sCls}" style="white-space:pre-line;${alSt}">${formatBioHtml(c)}</td>`;
           })
           .join("");
 
@@ -850,12 +1010,14 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       <div class="ex-block-card" data-ex-unit="${escapeHtml(tid)}">
         <div class="data-table-wrap" style="margin:0;">
           <table class="data-table ex-interactive-table">
+            ${renderAutoColgroupHtml(layout, isChecked ? ["width:205px;"] : [])}
             <thead>
               <tr>
                 ${headerRow
                   .map((c, ci) => {
-                    const cls = ci === sttIdx ? "col-stt" : checkCols.includes(ci) ? "col-check" : "col-content";
-                    return `<th class="${cls}">${formatBioHtml(c)}</th>`;
+                    const cls = ci === sttIdx ? "col-stt" : checkCols.includes(ci) ? "col-check" : (layout[ci]?.sizeClass || "col-auto-medium");
+                    const alSt = ci !== sttIdx && !checkCols.includes(ci) ? cellAlignStyle(0, ci, "left") : "";
+                    return `<th class="${cls}"${alSt ? ` style="${alSt}"` : ""}>${formatBioHtml(c)}</th>`;
                   })
                   .join("")}
                 ${isChecked ? `<th class="col-side-ans">Đáp án đúng</th>` : ""}
@@ -875,12 +1037,21 @@ function renderInteractiveTable(block, fallbackTitle = "") {
   const body = rows.slice(headerCount);
   const sttIdx = detectSttColIndex(headerRow, body);
   const answersMap = inter.answers || {};
+  const fillColSet = new Set();
+  Object.keys(answersMap).forEach((coord) => {
+    const ci = Number(String(coord).split(":")[1]);
+    if (Number.isInteger(ci)) fillColSet.add(ci);
+  });
+  const layout = computeAutoTableColLayout(rows, headerRow.length, {
+    sttIdx,
+    fillCols: Array.from(fillColSet),
+    headerRows: headerCount,
+  });
   const trackedItems = [];
 
   const bodyHtml = body
     .map((r, bi) => {
       const rowIndex = bi + headerCount;
-      // Hàng tiêu đề nhóm (chỉ có 1 cột span toàn bảng, VD: "Kiểu gene đồng hợp")
       if (r.length === 1 && headerRow.length > 1) {
         return `<tr class="ex-subhead-row"><td colspan="${headerRow.length}"><strong>${formatBioHtml(r[0])}</strong></td></tr>`;
       }
@@ -911,16 +1082,17 @@ function renderInteractiveTable(block, fallbackTitle = "") {
             const trimmed = String(c || "").trim();
             const hasHintPrefix = trimmed && !/^[\.\…\_\-]+$/.test(trimmed) && !/^\/[\.\s\/]+\/$/.test(trimmed);
             const placeholder = hasHintPrefix ? trimmed : "Nhập đáp án...";
+            const alSt = cellAlignStyle(rowIndex, ci, "left");
             const inputEl = cellMeta.multiline
-              ? `<textarea class="form-control ex-input ex-table-input ${stateCls}" rows="2" data-ex-key="${escapeHtml(
+              ? `<textarea class="form-control ex-input ex-table-input ${stateCls}" rows="2" style="${alSt}" data-ex-key="${escapeHtml(
                   fieldKey
                 )}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(val)}</textarea>`
-              : `<input type="text" class="form-control ex-input ex-table-input ${stateCls}" data-ex-key="${escapeHtml(
+              : `<input type="text" class="form-control ex-input ex-table-input ${stateCls}" style="${alSt}" data-ex-key="${escapeHtml(
                   fieldKey
                 )}" value="${escapeHtml(val)}" placeholder="${escapeHtml(placeholder)}" />`;
 
             return `
-              <td class="ex-table-interactive-cell col-fill">
+              <td class="ex-table-interactive-cell col-fill"${alSt ? ` style="${alSt}"` : ""}>
                 <div class="ex-cell-pair ${isChecked ? "is-checked" : ""}">
                   <div class="ex-student-col">${inputEl}</div>
                   ${isChecked ? renderSideAnswerBox(evalRes, cellMeta.answer) : ""}
@@ -929,9 +1101,11 @@ function renderInteractiveTable(block, fallbackTitle = "") {
             `;
           }
           if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
+          const alSt = cellAlignStyle(rowIndex, ci, "left");
+          const sCls = layout[ci]?.sizeClass || "col-auto-medium";
           return ci === 0
-            ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
-            : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+            ? `<td class="col-label ${sCls}"${alSt ? ` style="${alSt}"` : ""}><strong>${formatBioHtml(c)}</strong></td>`
+            : `<td class="${sCls}" style="white-space:pre-line;${alSt}">${formatBioHtml(c)}</td>`;
         })
         .join("");
       return `<tr>${cellsHtml}</tr>`;
@@ -943,8 +1117,13 @@ function renderInteractiveTable(block, fallbackTitle = "") {
     <div class="ex-block-card" data-ex-unit="${escapeHtml(tid)}">
       <div class="data-table-wrap" style="margin:0;">
         <table class="data-table ex-interactive-table">
+          ${renderAutoColgroupHtml(layout)}
           <thead><tr>${headerRow
-            .map((c, ci) => `<th class="${ci === sttIdx ? "col-stt" : "col-content"}">${formatBioHtml(c)}</th>`)
+            .map((c, ci) => {
+              const cls = ci === sttIdx ? "col-stt" : (layout[ci]?.sizeClass || "col-auto-medium");
+              const alSt = ci !== sttIdx ? cellAlignStyle(0, ci, "left") : "";
+              return `<th class="${cls}"${alSt ? ` style="${alSt}"` : ""}>${formatBioHtml(c)}</th>`;
+            })
             .join("")}</tr></thead>
           <tbody>${bodyHtml}</tbody>
         </table>
@@ -993,35 +1172,49 @@ export function buildTableMergeLookup(rows, merges) {
   return { rowCount, colCount, masterMap, coveredSet, cleanMerges };
 }
 
-function renderPlainTable(rows, editableEmptyCells = false, merges = null) {
+function renderPlainTable(rows, editableEmptyCells = false, merges = null, tableMeta = null) {
   if (!rows || !rows.length) return "";
   const { colCount, masterMap, coveredSet, cleanMerges } = buildTableMergeLookup(rows, merges);
   const sttIdx = detectSttColIndex(rows[0], rows.slice(1));
+  const layout = computeAutoTableColLayout(rows, colCount, { sttIdx, headerRows: 1 });
+  const cellAlignStyle = (rIdx, cIdx, def = "left") => {
+    const al = resolveCellAlign(tableMeta, rIdx, cIdx, def);
+    return al && al !== def ? `text-align:${al};` : "";
+  };
+
   if (!cleanMerges.length) {
     const [header, ...body] = rows;
     return `
       <div class="data-table-wrap" style="margin:12px 0;">
         <table class="data-table">
+          ${renderAutoColgroupHtml(layout)}
           <thead>
             <tr>${header
-              .map((c, ci) => `<th${ci === sttIdx ? ` class="col-stt"` : ""}>${formatBioHtml(c)}</th>`)
+              .map((c, ci) => {
+                const cls = ci === sttIdx ? "col-stt" : (layout[ci]?.sizeClass || "col-auto-medium");
+                const alSt = ci !== sttIdx ? cellAlignStyle(0, ci, "left") : "";
+                return `<th class="${cls}"${alSt ? ` style="${alSt}"` : ""}>${formatBioHtml(c)}</th>`;
+              })
               .join("")}</tr>
           </thead>
           <tbody>
             ${body
               .map(
-                (r) => `
+                (r, bi) => `
                 <tr>
                   ${r
                     .map((c, ci) => {
+                      const rowIdx = bi + 1;
                       const trimmed = (c || "").trim();
+                      const alSt = ci === sttIdx ? "" : cellAlignStyle(rowIdx, ci, "left");
+                      const sCls = layout[ci]?.sizeClass || "col-auto-medium";
                       if (editableEmptyCells && (!trimmed || /^[\.\…\_\-]+$/.test(trimmed))) {
-                        return `<td class="col-fill"><input type="text" class="form-control form-control-sm" style="min-width:110px;" placeholder="Nhập nội dung..." /></td>`;
+                        return `<td class="col-fill"${alSt ? ` style="${alSt}"` : ""}><input type="text" class="form-control form-control-sm" style="min-width:100px;${alSt}" placeholder="Nhập nội dung..." /></td>`;
                       }
                       if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
                       return ci === 0
-                        ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
-                        : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+                        ? `<td class="col-label ${sCls}"${alSt ? ` style="${alSt}"` : ""}><strong>${formatBioHtml(c)}</strong></td>`
+                        : `<td class="${sCls}" style="white-space:pre-line;${alSt}">${formatBioHtml(c)}</td>`;
                     })
                     .join("")}
                 </tr>
@@ -1048,18 +1241,20 @@ function renderPlainTable(rows, editableEmptyCells = false, merges = null) {
       const val = Array.isArray(r) && cIdx < r.length ? r[cIdx] : "";
       const trimmed = String(val || "").trim();
       const sttCls = cIdx === sttIdx && (!m || m.cs === 1) ? "col-stt" : "";
+      const alSt = sttCls ? "" : cellAlignStyle(rIdx, cIdx, "left");
+      const sCls = sttCls || layout[cIdx]?.sizeClass || "col-auto-medium";
       if (isTh) {
-        const clsList = [hasHeaderRowSpan ? "q-tbl-hdr-cell" : "", sttCls].filter(Boolean).join(" ");
+        const clsList = [hasHeaderRowSpan ? "q-tbl-hdr-cell" : "", sCls].filter(Boolean).join(" ");
         const clsAttr = clsList ? ` class="${clsList}"` : "";
-        cells.push(`<th${clsAttr}${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</th>`);
+        cells.push(`<th${clsAttr}${alSt ? ` style="${alSt}"` : ""}${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</th>`);
       } else if (editableEmptyCells && (!trimmed || /^[\.\…\_\-]+$/.test(trimmed))) {
-        cells.push(`<td class="col-fill"${attrs.length ? " " + attrs.join(" ") : ""}><input type="text" class="form-control form-control-sm" style="min-width:110px;" placeholder="Nhập nội dung..." /></td>`);
+        cells.push(`<td class="col-fill"${alSt ? ` style="${alSt}"` : ""}${attrs.length ? " " + attrs.join(" ") : ""}><input type="text" class="form-control form-control-sm" style="min-width:100px;${alSt}" placeholder="Nhập nội dung..." /></td>`);
       } else if (sttCls) {
         cells.push(`<td class="col-stt"${attrs.length ? " " + attrs.join(" ") : ""}><strong>${formatBioHtml(val)}</strong></td>`);
       } else if (cIdx === 0) {
-        cells.push(`<td class="col-label"${attrs.length ? " " + attrs.join(" ") : ""}><strong>${formatBioHtml(val)}</strong></td>`);
+        cells.push(`<td class="col-label ${sCls}"${alSt ? ` style="${alSt}"` : ""}${attrs.length ? " " + attrs.join(" ") : ""}><strong>${formatBioHtml(val)}</strong></td>`);
       } else {
-        cells.push(`<td class="col-content" style="white-space:pre-line;"${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</td>`);
+        cells.push(`<td class="${sCls}" style="white-space:pre-line;${alSt}"${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</td>`);
       }
     }
     return cells.join("");
@@ -1069,6 +1264,7 @@ function renderPlainTable(rows, editableEmptyCells = false, merges = null) {
     return `
       <div class="data-table-wrap" style="margin:12px 0;">
         <table class="data-table has-merged-cells">
+          ${renderAutoColgroupHtml(layout)}
           <tbody>
             ${rows.map((r, rIdx) => `<tr class="${rIdx === 0 ? "q-tbl-hdr-row" : ""}">${renderRowCells(r, rIdx, rIdx === 0)}</tr>`).join("")}
           </tbody>
@@ -1080,6 +1276,7 @@ function renderPlainTable(rows, editableEmptyCells = false, merges = null) {
   return `
     <div class="data-table-wrap" style="margin:12px 0;">
       <table class="data-table has-merged-cells">
+        ${renderAutoColgroupHtml(layout)}
         <thead>
           <tr>${renderRowCells(rows[0], 0, true)}</tr>
         </thead>
@@ -1353,7 +1550,7 @@ export function renderDocumentBlocksInteractive(blocks, editableEmptyCells = fal
           )
           .join("");
         const tblHtml =
-          (b.interactive ? renderInteractiveTable(b, rollingHeading) : renderPlainTable(b.rows, editableEmptyCells, b.merges)) +
+          (b.interactive ? renderInteractiveTable(b, rollingHeading) : renderPlainTable(b.rows, editableEmptyCells, b.merges, b)) +
           extraImgs;
         html = indentCls ? `<div class="${indentCls.trim()}">${tblHtml}</div>` : tblHtml;
       } else {
