@@ -14565,39 +14565,86 @@ body.sh12-devtools-locked #toast-container {
 }
 
 .te-itbl-scroll {
-  max-height: 540px;
+  max-height: 560px;
   overflow: auto;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   background: #ffffff;
+  box-shadow: inset 0 1px 2px rgba(11, 37, 43, 0.03);
 }
 
 .te-itbl-grid {
   width: 100%;
-  border-collapse: collapse;
+  min-width: 640px;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 0.84rem;
 }
 
+.te-itbl-col-stt { width: 68px; }
+.te-itbl-col-ans { width: 96px; }
+.te-itbl-col-chk-single { width: 152px; }
+.te-itbl-col-tf { width: 178px; }
+.te-itbl-col-fill { width: 245px; }
+.te-itbl-col-ops { width: 122px; }
+.te-itbl-col-main { width: auto; }
+
 .te-itbl-grid th,
 .te-itbl-grid td {
-  border: 1px solid #e2e8f0;
-  padding: 6px 7px;
+  border-right: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+  padding: 6px 8px;
   vertical-align: top;
+}
+
+.te-itbl-grid th:last-child,
+.te-itbl-grid td:last-child {
+  border-right: none;
+}
+
+.te-itbl-grid tr:last-child td {
+  border-bottom: none;
 }
 
 .te-itbl-hdr-row th,
 .te-itbl-hdr-row td {
-  background: #f1f5f9;
+  background: #edf6f4;
   color: #0b252b;
   font-weight: 700;
+  vertical-align: middle;
+}
+
+.te-itbl-hdr-row.is-top-hdr th,
+.te-itbl-hdr-row.is-top-hdr td {
+  background: #f4f9f8;
+  font-size: 0.8rem;
+}
+
+.te-itbl-hdr-row.is-sticky-hdr th,
+.te-itbl-hdr-row.is-sticky-hdr td {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 3;
+  box-shadow: inset 0 -1.5px 0 #b8dad2;
 }
 
 .te-itbl-hdr-row th.is-ans-col-hdr {
-  background: #e6f7f4;
+  background: #e1f5f0;
   color: #0f5c55;
+}
+
+.te-itbl-grid th.is-stt-th,
+.te-itbl-grid td.is-stt-td,
+.qe-tbl-grid td.is-stt-td {
+  width: 68px !important;
+  min-width: 68px !important;
+  max-width: 78px;
+  text-align: center !important;
+  vertical-align: middle !important;
+  white-space: nowrap !important;
+  word-break: normal !important;
+  padding-left: 4px !important;
+  padding-right: 4px !important;
 }
 
 .te-itbl-col-badge {
@@ -14606,6 +14653,7 @@ body.sh12-devtools-locked #toast-container {
   font-weight: 700;
   color: #0f766e;
   text-align: center;
+  white-space: nowrap;
 }
 
 .te-itbl-hdr-tag {
@@ -14614,14 +14662,25 @@ body.sh12-devtools-locked #toast-container {
   font-weight: 700;
   color: #64748b;
   padding: 4px 6px;
+  white-space: nowrap;
 }
 
 .te-itbl-data-row:nth-child(even) td {
-  background: #fcfefe;
+  background: #fbfefd;
 }
 
 .te-itbl-data-row:hover td {
-  background: #f4fbfa;
+  background: #f1fbf9;
+}
+
+.te-itbl-data-row .te-itbl-row-ops {
+  opacity: 0.72;
+  transition: opacity 0.14s ease;
+}
+
+.te-itbl-data-row:hover .te-itbl-row-ops,
+.te-itbl-data-row:focus-within .te-itbl-row-ops {
+  opacity: 1;
 }
 
 .te-itbl-subhead-row td {
@@ -14649,21 +14708,23 @@ body.sh12-devtools-locked #toast-container {
 .te-itbl-cell-inp,
 .te-itbl-cell-ta {
   width: 100%;
-  min-width: 56px;
+  min-width: 52px;
   padding: 5px 7px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
   color: #0f172a;
   font-family: inherit;
-  font-size: 0.83rem;
-  line-height: 1.45;
+  font-size: 0.84rem;
+  line-height: 1.48;
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 
 .te-itbl-cell-ta {
-  resize: vertical;
-  min-height: 36px;
+  resize: none;
+  overflow: hidden;
+  min-height: 32px;
+  min-width: 200px;
 }
 
 .te-itbl-cell-inp:hover,
@@ -14684,15 +14745,135 @@ body.sh12-devtools-locked #toast-container {
   font-weight: 700;
   color: #0b252b;
   text-align: center;
-  background: rgba(255, 255, 255, 0.65);
-  border-color: #dbe4ea;
+  background: rgba(255, 255, 255, 0.72);
+  border-color: #d1e3de;
 }
 
-.te-itbl-cell-inp.is-stt {
-  text-align: center;
+.te-itbl-cell-inp.is-stt,
+.qe-tbl-cell-inp.is-stt {
+  text-align: center !important;
   font-weight: 700;
-  width: 56px;
-  min-width: 44px;
+  color: #0f5c55;
+  font-variant-numeric: tabular-nums;
+  width: 58px !important;
+  min-width: 52px !important;
+  padding-left: 4px !important;
+  padding-right: 4px !important;
+}
+
+/* ============================================================================
+   CHUẨN HÓA BẢNG HỆ THỐNG KIẾN THỨC & LÝ THUYẾT PHÍA HỌC SINH (CHỐNG RỚT STT - v56)
+   ============================================================================ */
+.data-table th,
+.data-table td {
+  border-right: 1px solid #e7f1ee;
+}
+
+.data-table th:last-child,
+.data-table td:last-child {
+  border-right: none;
+}
+
+.data-table th {
+  vertical-align: middle;
+  line-height: 1.38;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.data-table tbody tr:nth-child(even) td {
+  background: #fafefd;
+}
+
+.data-table tbody tr:hover td {
+  background: #f0faf7;
+}
+
+.data-table th.col-stt,
+.data-table td.col-stt {
+  width: 60px;
+  min-width: 58px;
+  max-width: 76px;
+  white-space: nowrap !important;
+  word-break: normal !important;
+  text-align: center !important;
+  vertical-align: middle !important;
+  font-variant-numeric: tabular-nums;
+  color: #0f5c55;
+  font-weight: 700;
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+}
+
+.data-table th.col-content,
+.data-table td.col-content {
+  min-width: 230px;
+  text-align: left;
+  line-height: 1.56;
+  word-break: normal !important;
+  overflow-wrap: break-word;
+  color: #1e293b;
+}
+
+.data-table th.col-label,
+.data-table td.col-label {
+  min-width: 130px;
+  word-break: normal !important;
+  overflow-wrap: break-word;
+  color: #0b252b;
+}
+
+.data-table th.col-check,
+.data-table td.col-check {
+  width: 96px;
+  min-width: 82px;
+  text-align: center !important;
+  vertical-align: middle !important;
+  word-break: normal !important;
+}
+
+.data-table th.col-check.is-checked-col,
+.data-table td.col-check.is-checked-col {
+  width: auto;
+  min-width: 220px;
+  text-align: left !important;
+}
+
+.data-table th.col-tf-ans,
+.data-table td.col-tf-ans {
+  min-width: 168px;
+  vertical-align: middle !important;
+}
+
+.data-table th.col-fill,
+.data-table td.col-fill {
+  min-width: 175px;
+}
+
+.data-table th.col-side-ans,
+.data-table td.col-side-ans {
+  min-width: 170px;
+  width: 215px;
+  vertical-align: middle !important;
+}
+
+@media (max-width: 720px) {
+  .data-table th.col-stt,
+  .data-table td.col-stt {
+    width: 48px;
+    min-width: 46px;
+    padding-left: 6px !important;
+    padding-right: 6px !important;
+  }
+  .data-table th.col-content,
+  .data-table td.col-content {
+    min-width: 195px;
+  }
+  .data-table th.col-check,
+  .data-table td.col-check {
+    width: 74px;
+    min-width: 68px;
+  }
 }
 
 .te-itbl-cell-inp.is-col0 {

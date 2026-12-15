@@ -2,7 +2,11 @@
 // Bảo toàn 100% schema JSON của interactive_blocks.js (interactive.id, mode, rows, đáp án, chấm tự động).
 
 import { escapeHtml, formatBioHtml } from "./format.js";
-import { renderDocumentBlocksInteractive } from "./interactive_blocks.js?v=20261212-v52";
+import {
+  detectSttColIndex,
+  renderDocumentBlocksInteractive,
+  resolveEffectiveHeaderRow,
+} from "./interactive_blocks.js?v=20261215-v56";
 
 const MODE_LABELS = {
   tf_rows: { badge: "✅ Bảng Đúng / Sai", hint: "Chỉnh nội dung nhận định và bấm Đúng / Sai cho từng dòng." },
@@ -174,6 +178,8 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
   const textCol = inter.text_col ?? Math.max(0, colCount - 1);
   const checkRowSet = new Set((inter.check_rows || []).map(Number));
   const colLabels = inter.col_labels || {};
+  const effHeaderRow = resolveEffectiveHeaderRow(rows, headerCount);
+  const sttIdx = mode === "tf_rows" ? 0 : detectSttColIndex(effHeaderRow, rows.slice(headerCount));
 
   // Xác định danh sách hàng hiển thị theo bộ lọc tìm kiếm (luôn giữ các hàng tiêu đề)
   const visibleRowIndices = [];
@@ -201,9 +207,38 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
   // Nhãn tiêu đề cho từng cột hiển thị ở thead gợi ý
   const getColDisplayLabel = (ci) => {
     if (colLabels[String(ci)]) return colLabels[String(ci)];
-    if (headerCount > 0 && rows[headerCount - 1]?.[ci]) return rows[headerCount - 1][ci];
-    if (rows[0]?.[ci]) return rows[0][ci];
+    if (effHeaderRow[ci]) return effHeaderRow[ci];
     return `Cột ${ci + 1}`;
+  };
+
+  // Xây dựng <colgroup> để khóa cứng tỉ lệ cột khoa học (STT không bao giờ rớt số, Nội dung luôn rộng rãi)
+  const renderColgroupHtml = () => {
+    const colsHtml = [];
+    if (mode === "tf_rows") {
+      colsHtml.push(`<col class="te-itbl-col-stt" />`);
+      colsHtml.push(`<col class="te-itbl-col-main" />`);
+      colsHtml.push(`<col class="te-itbl-col-tf" />`);
+      colsHtml.push(`<col class="te-itbl-col-ops" />`);
+      return `<colgroup>${colsHtml.join("")}</colgroup>`;
+    }
+    for (let ci = 0; ci < colCount; ci++) {
+      if (ci === sttIdx) {
+        colsHtml.push(`<col class="te-itbl-col-stt" />`);
+      } else if (mode === "check_single" && ci === checkCol) {
+        colsHtml.push(`<col class="te-itbl-col-chk-single" />`);
+      } else if (
+        (mode === "check_radio" && radioCols.includes(ci)) ||
+        ((mode === "check_multi" || mode === "check_multi_and_fill") && checkCols.includes(ci))
+      ) {
+        colsHtml.push(`<col class="te-itbl-col-ans" />`);
+      } else if (mode === "check_multi_and_fill" && ci === textCol) {
+        colsHtml.push(`<col class="te-itbl-col-fill" />`);
+      } else {
+        colsHtml.push(`<col class="te-itbl-col-main" />`);
+      }
+    }
+    colsHtml.push(`<col class="te-itbl-col-ops" />`);
+    return `<colgroup>${colsHtml.join("")}</colgroup>`;
   };
 
   // Render phần thân bảng
@@ -213,11 +248,11 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
     // Với tf_rows: vẽ 1 dòng tiêu đề cột cố định cho dễ nhìn
     if (mode === "tf_rows") {
       out.push(`
-        <tr class="te-itbl-hdr-row">
-          <th style="width:68px;">Ý</th>
+        <tr class="te-itbl-hdr-row is-sticky-hdr">
+          <th class="is-stt-th">Ý</th>
           <th>Nội dung nhận định</th>
-          <th style="width:180px;text-align:center;">🎯 Đáp án đúng</th>
-          <th style="width:108px;text-align:center;">Thao tác</th>
+          <th class="is-ans-col-hdr" style="text-align:center;">🎯 Đáp án đúng</th>
+          <th class="te-itbl-ops-td">Thao tác</th>
         </tr>
       `);
     }
@@ -231,7 +266,7 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
       const canDelete = rows.length > headerCount + 1;
 
       const rowOpsTd = isHdr
-        ? `<td class="te-itbl-ops-td"><span class="te-itbl-hdr-tag">Tiêu đề</span></td>`
+        ? `<td class="te-itbl-ops-td"><span class="te-itbl-hdr-tag">${ri === headerCount - 1 ? "Thao tác" : "Tiêu đề"}</span></td>`
         : `
           <td class="te-itbl-ops-td">
             <div class="te-itbl-row-ops">
@@ -265,24 +300,28 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
         continue;
       }
 
-      // 2. HÀNG TIÊU ĐỀ CỘT (Header rows)
+      // 2. HÀNG TIÊU ĐỀ CỘT (Header rows) — Chỉ ghim dòng tiêu đề cuối để tránh chồng lớp khi cuộn
       if (isHdr) {
+        const isLastHdr = ri === headerCount - 1;
         const tds = [];
         for (let ci = 0; ci < colCount; ci++) {
           const val = r[ci] ?? "";
+          const isSttCol = ci === sttIdx;
           const isAnsCol =
             (mode === "check_single" && ci === checkCol) ||
             (mode === "check_radio" && radioCols.includes(ci)) ||
             ((mode === "check_multi" || mode === "check_multi_and_fill") && checkCols.includes(ci)) ||
             (mode === "check_multi_and_fill" && ci === textCol);
+          const thCls = [isSttCol ? "is-stt-th" : "", isAnsCol ? "is-ans-col-hdr" : ""].filter(Boolean).join(" ");
+          const ph = isLastHdr && !val && effHeaderRow[ci] ? effHeaderRow[ci] : isSttCol ? "STT" : `Cột ${ci + 1}`;
           tds.push(`
-            <th class="${isAnsCol ? "is-ans-col-hdr" : ""}">
-              <input type="text" class="te-itbl-cell-inp is-hdr" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(val)}" placeholder="Cột ${ci + 1}" />
-              ${isAnsCol && ri === headerCount - 1 ? `<div class="te-itbl-col-badge">🎯 Cột đáp án</div>` : ""}
+            <th${thCls ? ` class="${thCls}"` : ""}>
+              <input type="text" class="te-itbl-cell-inp is-hdr${isSttCol ? " is-stt" : ""}" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(val)}" placeholder="${escapeHtml(ph)}" />
+              ${isAnsCol && isLastHdr ? `<div class="te-itbl-col-badge">🎯 Đáp án</div>` : ""}
             </th>
           `);
         }
-        out.push(`<tr class="te-itbl-hdr-row">${tds.join("")}${rowOpsTd}</tr>`);
+        out.push(`<tr class="te-itbl-hdr-row${isLastHdr ? " is-sticky-hdr" : " is-top-hdr"}">${tds.join("")}${rowOpsTd}</tr>`);
         continue;
       }
 
@@ -293,11 +332,11 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
         const isFalse = ans.toLowerCase() === "sai";
         out.push(`
           <tr class="te-itbl-data-row">
-            <td>
+            <td class="is-stt-td">
               <input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:0" value="${escapeHtml(r[0] ?? "")}" placeholder="${ri + 1}." />
             </td>
             <td>
-              <textarea class="te-itbl-cell-ta" rows="2" data-itbl-cell="${blk._uid}:${ri}:1" placeholder="Nhập nội dung nhận định...">${escapeHtml(r[1] ?? "")}</textarea>
+              <textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:1" placeholder="Nhập nội dung nhận định...">${escapeHtml(r[1] ?? "")}</textarea>
             </td>
             <td class="te-itbl-ans-cell">
               <div class="te-itbl-tf-pick">
@@ -324,10 +363,10 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
                 </button>
               </td>
             `);
-          } else if (ci === 0) {
-            tds.push(`<td style="width:68px;"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
+          } else if (ci === sttIdx) {
+            tds.push(`<td class="is-stt-td"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
           } else {
-            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="2" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
+            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
           }
         }
         out.push(`<tr class="te-itbl-data-row">${tds.join("")}${rowOpsTd}</tr>`);
@@ -349,10 +388,10 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
                 </button>
               </td>
             `);
-          } else if (ci === 0) {
-            tds.push(`<td style="width:64px;"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
+          } else if (ci === sttIdx) {
+            tds.push(`<td class="is-stt-td"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
           } else {
-            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="2" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung câu...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
+            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung câu...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
           }
         }
         out.push(`<tr class="te-itbl-data-row">${tds.join("")}${rowOpsTd}</tr>`);
@@ -375,13 +414,13 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
                 </button>
               </td>
             `);
-          } else if (ci === 0) {
-            tds.push(`<td style="width:64px;"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
+          } else if (ci === sttIdx) {
+            tds.push(`<td class="is-stt-td"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
           } else {
             tds.push(`
               <td>
-                <textarea class="te-itbl-cell-ta" rows="2" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea>
-                ${ci === 1
+                <textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea>
+                ${ci === (sttIdx === 0 ? 1 : 0)
                   ? `<input type="text" class="te-itbl-note-inp" data-itbl-cm-note="${blk._uid}:${ri}" value="${escapeHtml(noteText)}" placeholder="Ghi chú đáp án (không bắt buộc)..." />`
                   : ""
                 }
@@ -418,10 +457,10 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
                 </div>
               </td>
             `);
-          } else if (ci === 0) {
-            tds.push(`<td style="width:60px;"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
+          } else if (ci === sttIdx) {
+            tds.push(`<td class="is-stt-td"><input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(r[ci] ?? "")}" /></td>`);
           } else {
-            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="2" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
+            tds.push(`<td><textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(r[ci] ?? "")}</textarea></td>`);
           }
         }
         out.push(`<tr class="te-itbl-data-row">${tds.join("")}${rowOpsTd}</tr>`);
@@ -454,7 +493,7 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
                   </div>
                 </div>
                 ${cellMeta.multiline
-                  ? `<textarea class="te-itbl-cell-ta is-ans-val" rows="2" data-itbl-fill-ans="${blk._uid}:${coord}" placeholder="Nhập đáp án đúng chuẩn...">${escapeHtml(cellMeta.answer || "")}</textarea>`
+                  ? `<textarea class="te-itbl-cell-ta is-ans-val" rows="1" data-itbl-fill-ans="${blk._uid}:${coord}" placeholder="Nhập đáp án đúng chuẩn...">${escapeHtml(cellMeta.answer || "")}</textarea>`
                   : `<input type="text" class="te-itbl-cell-inp is-ans-val" data-itbl-fill-ans="${blk._uid}:${coord}" value="${escapeHtml(cellMeta.answer || "")}" placeholder="Nhập đáp án đúng chuẩn..." />`
                 }
                 <div class="te-itbl-mini-prev" data-itbl-fill-prev="${blk._uid}:${coord}" style="${showBioPrev ? "" : "display:none;"}">${formatBioHtml(cellMeta.answer || "")}</div>
@@ -468,13 +507,19 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
               </div>
             </td>
           `);
+        } else if (ci === sttIdx) {
+          tds.push(`
+            <td class="is-stt-td">
+              <input type="text" class="te-itbl-cell-inp is-stt" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(cellVal)}" placeholder="${ri - headerCount + 1}" />
+            </td>
+          `);
         } else {
           tds.push(`
             <td class="te-itbl-plain-td">
               <div class="te-itbl-plain-wrap">
                 ${ci === 0
                   ? `<input type="text" class="te-itbl-cell-inp is-col0" data-itbl-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(cellVal)}" placeholder="Nhập nội dung..." />`
-                  : `<textarea class="te-itbl-cell-ta" rows="2" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(cellVal)}</textarea>`
+                  : `<textarea class="te-itbl-cell-ta" rows="1" data-itbl-cell="${blk._uid}:${ri}:${ci}" placeholder="Nhập nội dung...">${escapeHtml(cellVal)}</textarea>`
                 }
                 <button type="button" class="te-itbl-make-ans-btn" data-itbl-fill-add="${blk._uid}:${coord}" title="Biến ô này thành ô học sinh điền đáp án">＋ Đặt ô đáp án</button>
               </div>
@@ -509,6 +554,10 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
             <button type="button" class="btn btn-sm btn-primary" data-itbl-add-row="${blk._uid}">＋ Thêm dòng câu hỏi</button>
             ${(mode === "check_radio" || mode === "check_multi" || mode === "fill")
               ? `<button type="button" class="btn btn-sm btn-secondary" data-itbl-add-sub="${blk._uid}">＋ Tiêu đề nhóm</button>`
+              : ""
+            }
+            ${sttIdx === 0
+              ? `<button type="button" class="btn btn-sm btn-secondary" data-itbl-renumber="${blk._uid}" title="Tự động đánh lại số thứ tự 1, 2, 3... liên tiếp cho các dòng câu hỏi">🔢 Đánh lại STT</button>`
               : ""
             }
             <button type="button" class="btn btn-sm ${blk._previewOpen ? "btn-primary" : "btn-secondary"}" data-itbl-toggle-preview="${blk._uid}">
@@ -549,6 +598,7 @@ export function renderInteractiveTableEditorHtml(sec, blk, bi, totalBlocks, isSe
 
         <div class="te-itbl-scroll">
           <table class="te-itbl-grid" data-te-itbl="${blk._uid}">
+            ${renderColgroupHtml()}
             <tbody>
               ${renderTableRowsHtml()}
               ${visibleRowIndices.length <= headerCount && searchQuery
@@ -587,9 +637,43 @@ export function bindInteractiveTableEditorEvents(container, ctx) {
     showToast,
   } = ctx;
 
+  // Tự giãn chiều cao textarea trong bảng tương tác vừa khít nội dung chữ
+  const autoSizeTa = (ta) => {
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.max(32, ta.scrollHeight)}px`;
+  };
+  container.querySelectorAll("[data-te-itbl] textarea.te-itbl-cell-ta").forEach((ta) => {
+    autoSizeTa(ta);
+    ta.addEventListener("input", () => autoSizeTa(ta));
+  });
+
   // Focus tracking cho bảng nổi Kiểu gene & Phân số
   container.querySelectorAll("[data-te-itbl] input, [data-te-itbl] textarea, [data-itbl-title]").forEach((el) => {
     el.addEventListener("focus", () => setLastFocusedEl(el));
+  });
+
+  // Nút 1 chạm: Đánh lại STT 1, 2, 3... (hoặc a), b), c)... với tf_rows)
+  container.querySelectorAll("[data-itbl-renumber]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const { blk } = findSectionAndBlock(btn.dataset.itblRenumber);
+      if (!blk?.interactive || !Array.isArray(blk.rows)) return;
+      const inter = blk.interactive;
+      const mode = getModeKey(inter);
+      const headerCount = getHeaderRowCount(inter, mode);
+      const colCount = getInteractiveTableColCount(blk);
+      captureBeforeDiscreteAction();
+      let seq = 0;
+      for (let ri = headerCount; ri < blk.rows.length; ri++) {
+        const r = blk.rows[ri];
+        if (!Array.isArray(r) || isRowSubheader(r, ri, headerCount, mode, inter, colCount)) continue;
+        seq += 1;
+        r[0] = mode === "tf_rows" ? `${String.fromCharCode(97 + ((seq - 1) % 26))})` : String(seq);
+      }
+      markDirty(true);
+      showToast(`🔢 Đã tự động đánh lại STT cho ${seq} dòng câu hỏi!`, "success");
+      renderAll();
+    });
   });
 
   // Sửa tiêu đề bảng / nhãn check_single / ô tìm kiếm

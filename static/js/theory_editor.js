@@ -15,15 +15,16 @@ import { escapeHtml, formatBioHtml } from "./format.js";
 import {
   buildTableMergeLookup,
   computeSectionAutoNumbers,
+  detectSttColIndex,
   getSectionRenderMeta,
   renderDocumentBlocksInteractive,
-} from "./interactive_blocks.js?v=20261212-v52";
+} from "./interactive_blocks.js?v=20261215-v56";
 import {
   bindInteractiveTableEditorEvents,
   bindParagraphExerciseEditorEvents,
   renderInteractiveTableEditorHtml,
   renderParagraphExerciseEditorHtml,
-} from "./interactive_editor_panel.js?v=20261215-v55";
+} from "./interactive_editor_panel.js?v=20261215-v56";
 import { standardizeGenotypeText } from "./mock_exam.js?v=20261215-v54";
 
 const IMG_SIZE_PRESETS = [
@@ -1683,6 +1684,7 @@ export function mountInlineTheoryEditor(
       : "Mẹo gộp ô: Kéo chuột qua nhiều ô, giữ Shift + Click, hoặc bấm 'Chọn vùng gộp'.";
 
     const cleanPreviewTbl = { type: "table", rows, merges: cleanMerges };
+    const plainSttIdx = detectSttColIndex(rows[0], rows.slice(1));
 
     return `
       <div class="te-notion-blk te-media-blk ${isSelected ? "is-selected" : ""}${indentCls}" data-te-blk="${blk._uid}" data-te-blk-sec="${sec._uid}">
@@ -1752,12 +1754,16 @@ export function mountInlineTheoryEditor(
                         rect && !(ri + rs - 1 < rect.r1 || ri > rect.r2 || ci + cs - 1 < rect.c1 || ci > rect.c2)
                       );
                       const spanAttrs = `${rs > 1 ? ` rowspan="${rs}"` : ""}${cs > 1 ? ` colspan="${cs}"` : ""}`;
-                      const tdCls = [isMerged ? "is-merged-cell" : "", isSel ? "is-merge-sel" : ""].filter(Boolean).join(" ");
+                      const tdCls = [
+                        isMerged ? "is-merged-cell" : "",
+                        isSel ? "is-merge-sel" : "",
+                        ci === plainSttIdx && cs === 1 ? "is-stt-td" : "",
+                      ].filter(Boolean).join(" ");
                       const val = r[ci] ?? "";
                       tds.push(`
                         <td${tdCls ? ` class="${tdCls}"` : ""}${spanAttrs} data-te-td="1" data-te-tbl="${blk._uid}" data-te-r="${ri}" data-te-c="${ci}">
                           <div class="qe-tbl-cell-wrap">
-                            <input type="text" class="qe-tbl-cell-inp ${ri === 0 ? "is-hdr" : ""}" data-te-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(val)}" placeholder="${ri === 0 ? `Tiêu đề ${ci + 1}` : "..."}" />
+                            <input type="text" class="qe-tbl-cell-inp ${ri === 0 ? "is-hdr" : ""}${ci === plainSttIdx && cs === 1 ? " is-stt" : ""}" data-te-cell="${blk._uid}:${ri}:${ci}" value="${escapeHtml(val)}" placeholder="${ri === 0 ? (ci === plainSttIdx ? "STT" : `Tiêu đề ${ci + 1}`) : "..."}" />
                             ${isMerged ? `<span class="qe-merge-badge" title="Ô gộp ${rs}×${cs}">${rs}×${cs}</span>` : ""}
                           </div>
                         </td>

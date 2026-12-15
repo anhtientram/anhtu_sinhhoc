@@ -310,6 +310,41 @@ function computeGroupSummary(unitId, itemsMeta, unitTitle = "") {
   return `Đã mở đáp án đối chiếu · Đã điền ${m.answered}/${m.rawTotal} mục`;
 }
 
+// ================== TABLE COLUMN & HEADER HELPERS ==================
+export function resolveEffectiveHeaderRow(rows, headerCount = 1) {
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const hc = Math.max(1, Math.min(rows.length, Number(headerCount || 1)));
+  const maxC = Math.max(1, ...rows.slice(0, hc).map((r) => (Array.isArray(r) ? r.length : 1)));
+  const out = [];
+  for (let ci = 0; ci < maxC; ci++) {
+    let val = "";
+    for (let r = hc - 1; r >= 0; r--) {
+      const candidate = String(rows[r]?.[ci] ?? "").trim();
+      if (candidate) {
+        val = candidate;
+        break;
+      }
+    }
+    out.push(val);
+  }
+  return out;
+}
+
+export function detectSttColIndex(headerRow, bodyRows) {
+  const hdr0 = String(headerRow?.[0] ?? "").trim().toLowerCase();
+  if (/^(stt|tt|số\s*tt|số|ý|câu|mục|#)$/.test(hdr0)) return 0;
+  const sample = (bodyRows || [])
+    .filter((r) => Array.isArray(r) && r.length > 1)
+    .slice(0, 15)
+    .map((r) => String(r[0] ?? "").trim())
+    .filter(Boolean);
+  if (sample.length >= 2) {
+    const shortToken = sample.filter((v) => /^(\d{1,3}[.)]?|[a-zA-Z][.)]|[IVX]{1,4}[.)]?)$/.test(v));
+    if (shortToken.length / sample.length >= 0.6) return 0;
+  }
+  return -1;
+}
+
 // ================== INTERACTIVE TABLE RENDERER ==================
 function renderInteractiveTable(block, fallbackTitle = "") {
   const rows = block.rows || [];
@@ -337,9 +372,9 @@ function renderInteractiveTable(block, fallbackTitle = "") {
         if (evalRes.status === "correct") rightCount++;
         return `
           <tr>
-            <td style="width:46px;"><strong>${formatBioHtml(r[0] || "")}</strong></td>
-            <td style="white-space:pre-line;">${formatBioHtml(r[1] || "")}</td>
-            <td class="ex-table-interactive-cell">
+            <td class="col-stt"><strong>${formatBioHtml(r[0] || "")}</strong></td>
+            <td class="col-content" style="white-space:pre-line;">${formatBioHtml(r[1] || "")}</td>
+            <td class="ex-table-interactive-cell col-tf-ans">
               <div class="ex-cell-pair ${isChecked ? "is-checked" : ""}">
                 <div class="ex-tf-group" data-tf-key="${escapeHtml(key)}">
                   <button type="button" class="ex-tf-btn ${val === "Đúng" ? "selected-true" : ""}" data-tf-val="Đúng">Đúng</button>
@@ -371,9 +406,9 @@ function renderInteractiveTable(block, fallbackTitle = "") {
           <table class="data-table ex-interactive-table">
             <thead>
               <tr>
-                <th>Ý</th>
-                <th>Nhận định</th>
-                <th>Trả lời của học sinh${isChecked ? " &amp; Đáp án đúng kế bên" : ""}</th>
+                <th class="col-stt">Ý</th>
+                <th class="col-content">Nhận định</th>
+                <th class="col-tf-ans">Trả lời của học sinh${isChecked ? " &amp; Đáp án đúng kế bên" : ""}</th>
               </tr>
             </thead>
             <tbody>${bodyHtml}</tbody>
@@ -387,6 +422,7 @@ function renderInteractiveTable(block, fallbackTitle = "") {
   // --- Mode 2: check_single (VD: 1.4 Câu 2 — đánh dấu chéo vào ví dụ là đột biến) ---
   if (mode === "check_single") {
     const [header, ...body] = rows;
+    const sttIdx = detectSttColIndex(header, body);
     const checkCol = inter.check_col ?? 2;
     const checkSet = new Set((inter.check_rows || []).map(Number));
     let rightCount = 0;
@@ -411,7 +447,7 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                 ? inter.checked_label || "× Đột biến"
                 : inter.unchecked_label || "Không đánh dấu";
               return `
-                <td class="ex-table-interactive-cell">
+                <td class="ex-table-interactive-cell col-check${isChecked ? " is-checked-col" : ""}">
                   <div class="ex-cell-pair ${isChecked ? "is-checked" : ""}">
                     <button type="button" class="ex-check-box ${studentChecked ? "is-marked" : ""} ${
                 isChecked ? (isCorrect ? "ex-input-correct" : "ex-input-wrong") : ""
@@ -431,9 +467,10 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                 </td>
               `;
             }
+            if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
             return ci === 0
-              ? `<td><strong>${formatBioHtml(c)}</strong></td>`
-              : `<td style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+              ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
+              : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
           })
           .join("");
         return `<tr>${rowCells}</tr>`;
@@ -457,7 +494,12 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       <div class="ex-block-card" data-ex-unit="${escapeHtml(tid)}">
         <div class="data-table-wrap" style="margin:0;">
           <table class="data-table ex-interactive-table">
-            <thead><tr>${header.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}</tr></thead>
+            <thead><tr>${header
+              .map((c, ci) => {
+                const cls = ci === sttIdx ? "col-stt" : ci === checkCol ? `col-check${isChecked ? " is-checked-col" : ""}` : "col-content";
+                return `<th class="${cls}">${formatBioHtml(c)}</th>`;
+              })
+              .join("")}</tr></thead>
             <tbody>${bodyHtml}</tbody>
           </table>
         </div>
@@ -466,11 +508,12 @@ function renderInteractiveTable(block, fallbackTitle = "") {
     `;
   }
 
-  // --- Mode 3: check_radio (VD: 4.4 Câu 2 — đánh dấu chéo chọn 1 trong 3 cột Đột biến / Thường biến / Mức phản ứng) ---
+  // --- Mode 3: check_radio (VD: 4.4 Câu 2 — đánh dấu chéo chọn 1 trong N cột) ---
   if (mode === "check_radio") {
     const headerCount = inter.header_rows || 2;
-    const headerRow = rows[headerCount - 1] || rows[0];
+    const headerRow = resolveEffectiveHeaderRow(rows, headerCount);
     const body = rows.slice(headerCount);
+    const sttIdx = detectSttColIndex(headerRow, body);
     const radioCols = inter.radio_cols || [2, 3, 4];
     const radioAnswers = inter.radio_answers || {};
     const colLabels = inter.col_labels || {};
@@ -508,7 +551,7 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                 else if (ci === correctCol) extraCls = "ex-radio-reveal";
               }
               return `
-                <td style="text-align:center;">
+                <td class="col-check">
                   <button type="button" class="ex-check-box ${selected ? "is-marked" : ""} ${extraCls}" data-rad-key="${escapeHtml(
                 key
               )}" data-rad-col="${ci}" aria-pressed="${selected ? "true" : "false"}">
@@ -517,19 +560,20 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                 </td>
               `;
             }
+            if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
             return ci === 0
-              ? `<td><strong>${formatBioHtml(c)}</strong></td>`
-              : `<td style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+              ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
+              : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
           })
           .join("");
 
         const sideCell = isChecked
-          ? `<td class="ex-table-interactive-cell ex-radio-answer-col">
+          ? `<td class="ex-table-interactive-cell ex-radio-answer-col col-side-ans">
                <div class="ex-answer-side ${chosenCol === -1 ? "ex-ans-empty" : isCorrect ? "ex-ans-correct" : "ex-ans-wrong"}">
                  <div class="ex-answer-badge"><span>${chosenCol === -1 ? "•" : isCorrect ? "✓" : "✕"}</span> ${
               chosenCol === -1 ? "Chưa chọn" : isCorrect ? "Chính xác" : "Chưa đúng"
             }</div>
-                 <div class="ex-answer-text"><strong>Đáp án:</strong> ${escapeHtml(colLabels[String(correctCol)] || "")}</div>
+                 <div class="ex-answer-text"><strong>Đáp án:</strong> ${escapeHtml(colLabels[String(correctCol)] || headerRow[correctCol] || "")}</div>
                </div>
              </td>`
           : "";
@@ -556,8 +600,13 @@ function renderInteractiveTable(block, fallbackTitle = "") {
           <table class="data-table ex-interactive-table">
             <thead>
               <tr>
-                ${headerRow.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}
-                ${isChecked ? `<th>Đáp án đúng</th>` : ""}
+                ${headerRow
+                  .map((c, ci) => {
+                    const cls = ci === sttIdx ? "col-stt" : radioCols.includes(ci) ? "col-check" : "col-content";
+                    return `<th class="${cls}">${formatBioHtml(c)}</th>`;
+                  })
+                  .join("")}
+                ${isChecked ? `<th class="col-side-ans">Đáp án đúng</th>` : ""}
               </tr>
             </thead>
             <tbody>${bodyHtml}</tbody>
@@ -571,8 +620,9 @@ function renderInteractiveTable(block, fallbackTitle = "") {
   // --- Mode 3b: check_multi_and_fill (VD: 5.4 Câu 1 — chọn nhiều cột nguyên nhân + nhập Phương pháp nghiên cứu) ---
   if (mode === "check_multi_and_fill") {
     const headerCount = inter.header_rows || 2;
-    const headerRow = rows[headerCount - 1] || rows[0];
+    const headerRow = resolveEffectiveHeaderRow(rows, headerCount);
     const body = rows.slice(headerCount);
+    const sttIdx = detectSttColIndex(headerRow, body);
     const checkCols = inter.check_cols || [2, 3, 4, 5];
     const textCol = inter.text_col ?? 6;
     const colLabels = inter.col_labels || {};
@@ -620,7 +670,7 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                 else if (!selected && shouldMark) extraCls = "ex-radio-reveal";
               }
               return `
-                <td style="text-align:center;">
+                <td class="col-check">
                   <button type="button" class="ex-check-box ${selected ? "is-marked" : ""} ${extraCls}" data-chk-key="${escapeHtml(
                 cKey
               )}" aria-pressed="${selected ? "true" : "false"}">
@@ -639,7 +689,7 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                   ? "ex-input-empty"
                   : "ex-input-compare"
                 : "";
-              const causeNames = (rowMeta.checks || []).map((col) => colLabels[String(col)] || "").filter(Boolean).join(" + ");
+              const causeNames = (rowMeta.checks || []).map((col) => colLabels[String(col)] || headerRow[col] || "").filter(Boolean).join(" + ");
               const fullOfficial = `Nguyên nhân: ${causeNames}\nPhương pháp: ${rowMeta.text || ""}`;
               const combinedEval = isChecked
                 ? rowAllRight
@@ -647,7 +697,7 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                   : { status: checksAllMatch ? textEval.status : "wrong", label: checksAllMatch ? textEval.label : "Đối chiếu đáp án" }
                 : null;
               return `
-                <td class="ex-table-interactive-cell">
+                <td class="ex-table-interactive-cell col-fill">
                   <div class="ex-cell-pair ${isChecked ? "is-checked" : ""}">
                     <div class="ex-student-col">
                       <input type="text" class="form-control ex-input ex-table-input ${tCls}" data-ex-key="${escapeHtml(
@@ -659,9 +709,10 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                 </td>
               `;
             }
+            if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
             return ci === 0
-              ? `<td><strong>${formatBioHtml(c)}</strong></td>`
-              : `<td style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+              ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
+              : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
           })
           .join("");
         return `<tr>${cellsHtml}</tr>`;
@@ -687,7 +738,12 @@ function renderInteractiveTable(block, fallbackTitle = "") {
       <div class="ex-block-card" data-ex-unit="${escapeHtml(tid)}">
         <div class="data-table-wrap" style="margin:0;">
           <table class="data-table ex-interactive-table">
-            <thead><tr>${headerRow.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}</tr></thead>
+            <thead><tr>${headerRow
+              .map((c, ci) => {
+                const cls = ci === sttIdx ? "col-stt" : checkCols.includes(ci) ? "col-check" : ci === textCol ? "col-fill" : "col-content";
+                return `<th class="${cls}">${formatBioHtml(c)}</th>`;
+              })
+              .join("")}</tr></thead>
             <tbody>${bodyHtml}</tbody>
           </table>
         </div>
@@ -699,8 +755,9 @@ function renderInteractiveTable(block, fallbackTitle = "") {
   // --- Mode 3c: check_multi (chọn nhiều ô × trên cùng một hàng — VD: 6.3 Câu 2, 7.5 Câu 1) ---
   if (mode === "check_multi") {
     const headerCount = inter.header_rows || 2;
-    const headerRow = rows[headerCount - 1] || rows[0];
+    const headerRow = resolveEffectiveHeaderRow(rows, headerCount);
     const body = rows.slice(headerCount);
+    const sttIdx = detectSttColIndex(headerRow, body);
     const checkCols = inter.check_cols || [];
     const colLabels = inter.col_labels || {};
     const rowAnswers = inter.row_answers || {};
@@ -714,7 +771,8 @@ function renderInteractiveTable(block, fallbackTitle = "") {
         const expected = rowAnswers[String(rowIndex)];
         if (!expected) {
           const spanCols = headerRow.length + (isChecked ? 1 : 0);
-          return `<tr class="ex-subhead-row"><td colspan="${spanCols}"><strong>${formatBioHtml(r[0] || "")}</strong></td></tr>`;
+          const merged = r.filter((x) => (x || "").trim()).join(" ");
+          return `<tr class="ex-subhead-row"><td colspan="${spanCols}"><strong>${formatBioHtml(merged)}</strong></td></tr>`;
         }
         const expectedCols = Array.isArray(expected) ? expected : expected.cols || [];
         const noteText = Array.isArray(expected) ? "" : expected.note || "";
@@ -743,7 +801,7 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                 else if (!selected && shouldMark) extraCls = "ex-radio-reveal";
               }
               return `
-                <td style="text-align:center;">
+                <td class="col-check">
                   <button type="button" class="ex-check-box ${selected ? "is-marked" : ""} ${extraCls}" data-chk-key="${escapeHtml(
                 cKey
               )}" aria-pressed="${selected ? "true" : "false"}">
@@ -752,16 +810,17 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                 </td>
               `;
             }
+            if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
             return ci === 0
-              ? `<td><strong>${formatBioHtml(c)}</strong></td>`
-              : `<td style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+              ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
+              : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
           })
           .join("");
 
-        const officialLabels = expectedCols.map((col) => colLabels[String(col)] || "").filter(Boolean).join(", ");
+        const officialLabels = expectedCols.map((col) => colLabels[String(col)] || headerRow[col] || "").filter(Boolean).join(", ");
         const fullAns = noteText ? `${officialLabels} (${noteText})` : officialLabels;
         const sideCell = isChecked
-          ? `<td class="ex-table-interactive-cell ex-radio-answer-col">
+          ? `<td class="ex-table-interactive-cell ex-radio-answer-col col-side-ans">
                <div class="ex-answer-side ${!anyPicked ? "ex-ans-empty" : allMatch ? "ex-ans-correct" : "ex-ans-wrong"}">
                  <div class="ex-answer-badge"><span>${!anyPicked ? "•" : allMatch ? "✓" : "✕"}</span> ${
               !anyPicked ? "Chưa chọn" : allMatch ? "Chính xác" : "Chưa đúng"
@@ -793,8 +852,13 @@ function renderInteractiveTable(block, fallbackTitle = "") {
           <table class="data-table ex-interactive-table">
             <thead>
               <tr>
-                ${headerRow.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}
-                ${isChecked ? `<th>Đáp án đúng</th>` : ""}
+                ${headerRow
+                  .map((c, ci) => {
+                    const cls = ci === sttIdx ? "col-stt" : checkCols.includes(ci) ? "col-check" : "col-content";
+                    return `<th class="${cls}">${formatBioHtml(c)}</th>`;
+                  })
+                  .join("")}
+                ${isChecked ? `<th class="col-side-ans">Đáp án đúng</th>` : ""}
               </tr>
             </thead>
             <tbody>${bodyHtml}</tbody>
@@ -807,8 +871,9 @@ function renderInteractiveTable(block, fallbackTitle = "") {
 
   // --- Mode 4: fill (Bảng điền khuyết / khái niệm / sơ đồ lai / tính toán) ---
   const headerCount = inter.header_rows || 1;
-  const headerRow = rows[headerCount - 1] || rows[0];
+  const headerRow = resolveEffectiveHeaderRow(rows, headerCount);
   const body = rows.slice(headerCount);
+  const sttIdx = detectSttColIndex(headerRow, body);
   const answersMap = inter.answers || {};
   const trackedItems = [];
 
@@ -855,7 +920,7 @@ function renderInteractiveTable(block, fallbackTitle = "") {
                 )}" value="${escapeHtml(val)}" placeholder="${escapeHtml(placeholder)}" />`;
 
             return `
-              <td class="ex-table-interactive-cell">
+              <td class="ex-table-interactive-cell col-fill">
                 <div class="ex-cell-pair ${isChecked ? "is-checked" : ""}">
                   <div class="ex-student-col">${inputEl}</div>
                   ${isChecked ? renderSideAnswerBox(evalRes, cellMeta.answer) : ""}
@@ -863,9 +928,10 @@ function renderInteractiveTable(block, fallbackTitle = "") {
               </td>
             `;
           }
+          if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
           return ci === 0
-            ? `<td><strong>${formatBioHtml(c)}</strong></td>`
-            : `<td style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+            ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
+            : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
         })
         .join("");
       return `<tr>${cellsHtml}</tr>`;
@@ -877,7 +943,9 @@ function renderInteractiveTable(block, fallbackTitle = "") {
     <div class="ex-block-card" data-ex-unit="${escapeHtml(tid)}">
       <div class="data-table-wrap" style="margin:0;">
         <table class="data-table ex-interactive-table">
-          <thead><tr>${headerRow.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}</tr></thead>
+          <thead><tr>${headerRow
+            .map((c, ci) => `<th class="${ci === sttIdx ? "col-stt" : "col-content"}">${formatBioHtml(c)}</th>`)
+            .join("")}</tr></thead>
           <tbody>${bodyHtml}</tbody>
         </table>
       </div>
@@ -928,13 +996,16 @@ export function buildTableMergeLookup(rows, merges) {
 function renderPlainTable(rows, editableEmptyCells = false, merges = null) {
   if (!rows || !rows.length) return "";
   const { colCount, masterMap, coveredSet, cleanMerges } = buildTableMergeLookup(rows, merges);
+  const sttIdx = detectSttColIndex(rows[0], rows.slice(1));
   if (!cleanMerges.length) {
     const [header, ...body] = rows;
     return `
       <div class="data-table-wrap" style="margin:12px 0;">
         <table class="data-table">
           <thead>
-            <tr>${header.map((c) => `<th>${formatBioHtml(c)}</th>`).join("")}</tr>
+            <tr>${header
+              .map((c, ci) => `<th${ci === sttIdx ? ` class="col-stt"` : ""}>${formatBioHtml(c)}</th>`)
+              .join("")}</tr>
           </thead>
           <tbody>
             ${body
@@ -945,11 +1016,12 @@ function renderPlainTable(rows, editableEmptyCells = false, merges = null) {
                     .map((c, ci) => {
                       const trimmed = (c || "").trim();
                       if (editableEmptyCells && (!trimmed || /^[\.\…\_\-]+$/.test(trimmed))) {
-                        return `<td><input type="text" class="form-control form-control-sm" style="min-width:110px;" placeholder="Nhập nội dung..." /></td>`;
+                        return `<td class="col-fill"><input type="text" class="form-control form-control-sm" style="min-width:110px;" placeholder="Nhập nội dung..." /></td>`;
                       }
+                      if (ci === sttIdx) return `<td class="col-stt"><strong>${formatBioHtml(c)}</strong></td>`;
                       return ci === 0
-                        ? `<td><strong>${formatBioHtml(c)}</strong></td>`
-                        : `<td style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
+                        ? `<td class="col-label"><strong>${formatBioHtml(c)}</strong></td>`
+                        : `<td class="col-content" style="white-space:pre-line;">${formatBioHtml(c)}</td>`;
                     })
                     .join("")}
                 </tr>
@@ -975,15 +1047,19 @@ function renderPlainTable(rows, editableEmptyCells = false, merges = null) {
       const isTh = forceTh || rIdx === 0;
       const val = Array.isArray(r) && cIdx < r.length ? r[cIdx] : "";
       const trimmed = String(val || "").trim();
+      const sttCls = cIdx === sttIdx && (!m || m.cs === 1) ? "col-stt" : "";
       if (isTh) {
-        const clsAttr = hasHeaderRowSpan ? ` class="q-tbl-hdr-cell"` : "";
+        const clsList = [hasHeaderRowSpan ? "q-tbl-hdr-cell" : "", sttCls].filter(Boolean).join(" ");
+        const clsAttr = clsList ? ` class="${clsList}"` : "";
         cells.push(`<th${clsAttr}${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</th>`);
       } else if (editableEmptyCells && (!trimmed || /^[\.\…\_\-]+$/.test(trimmed))) {
-        cells.push(`<td${attrs.length ? " " + attrs.join(" ") : ""}><input type="text" class="form-control form-control-sm" style="min-width:110px;" placeholder="Nhập nội dung..." /></td>`);
+        cells.push(`<td class="col-fill"${attrs.length ? " " + attrs.join(" ") : ""}><input type="text" class="form-control form-control-sm" style="min-width:110px;" placeholder="Nhập nội dung..." /></td>`);
+      } else if (sttCls) {
+        cells.push(`<td class="col-stt"${attrs.length ? " " + attrs.join(" ") : ""}><strong>${formatBioHtml(val)}</strong></td>`);
       } else if (cIdx === 0) {
-        cells.push(`<td${attrs.length ? " " + attrs.join(" ") : ""}><strong>${formatBioHtml(val)}</strong></td>`);
+        cells.push(`<td class="col-label"${attrs.length ? " " + attrs.join(" ") : ""}><strong>${formatBioHtml(val)}</strong></td>`);
       } else {
-        cells.push(`<td style="white-space:pre-line;"${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</td>`);
+        cells.push(`<td class="col-content" style="white-space:pre-line;"${attrs.length ? " " + attrs.join(" ") : ""}>${formatBioHtml(val)}</td>`);
       }
     }
     return cells.join("");
