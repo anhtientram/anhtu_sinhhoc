@@ -6,6 +6,7 @@
 // - Giữ nguyên 100% thanh công cụ ký tự Sinh học, trình sửa Bảng gộp/tách ô, chỉnh Hình ảnh và bảo toàn 100% dữ liệu & bài tập tương tác cũ
 
 import { api, clientCache, withBase } from "./api.js";
+import { insertSnippetIntoField, mountBioMathToolbar } from "./bio_math_toolbar.js?v=20261215-v53";
 import { escapeHtml, formatBioHtml } from "./format.js";
 import {
   buildTableMergeLookup,
@@ -13,46 +14,7 @@ import {
   getSectionRenderMeta,
   renderDocumentBlocksInteractive,
 } from "./interactive_blocks.js?v=20261212-v52";
-import { standardizeGenotypeText } from "./mock_exam.js?v=20261211-v48";
-
-const GENOTYPE_GROUPS = {
-  linked: {
-    label: "Liên kết & Hoán vị gene",
-    chips: [
-      "AB/ab", "Ab/aB", "AB/AB", "ab/ab", "BV/bv", "Bv/bV",
-      "ABD/abd", "De/dE", "AB/ab × ab/ab", "Ab/aB × ab/ab", "f = 20%",
-    ],
-  },
-  sex: {
-    label: "Liên kết giới tính (X, Y)",
-    chips: [
-      "X^AX^A", "X^AX^a", "X^aX^a", "X^AY", "X^aY", "X^AY^a",
-      "X^aY^a", "X^{DE}X^{de}", "X^{De}X^{dE}", "X^{DE}Y", "X^{de}Y", "X^AX^a × X^AY",
-    ],
-  },
-  multi: {
-    label: "Gene đa allele (ABO...)",
-    chips: [
-      "I^AI^A", "I^AI^O", "I^BI^B", "I^BI^O", "I^AI^B", "I^OI^O",
-      "A_1 > A_2 > A_3 > A_4", "A_1A_2", "A_2A_3", "C^RC^W", "C^h",
-    ],
-  },
-  symbols: {
-    label: "Phép lai & Ký hiệu",
-    chips: [
-      "P:", "F_1:", "F_2:", "G_P:", "×", "→", "↔",
-      "A-B-", "A-bb", "aaB-", "aabb", "2n", "2n + 1", "2n - 1",
-      "3n", "4n", "5' → 3'", "3' → 5'",
-    ],
-  },
-  biochem: {
-    label: "Hóa sinh & Công thức",
-    chips: [
-      "-PO4", "C5H10O4", "C5H10O5", "C6H12O6", "H2O", "CO2", "O2", "NH3", "ATP",
-      "15N", "14N", "32P", "35S", "°C", "μm", "Å", "±", "≤", "≥", "≠", "α", "β", "γ", "Δ",
-    ],
-  },
-};
+import { standardizeGenotypeText } from "./mock_exam.js?v=20261215-v53";
 
 const IMG_SIZE_PRESETS = [
   { label: "Nhỏ (260px)", w: 260 },
@@ -159,7 +121,9 @@ function isTextBlock(b) {
 
 function isLockedTheoryBlock(b) {
   if (!b || typeof b !== "object") return false;
-  if (b.interactive || b.exercise || b.exercise_group || b.hidden_by_group) return true;
+  if (b.interactive || b.hidden_by_group) return true;
+  // Văn bản kèm bài tập tương tác (exercise / exercise_group) vẫn cho phép sửa câu chữ đề bài,
+  // đồng thời bảo toàn 100% trường exercise / exercise_group trong blk._extra khi lưu!
   const t = String(b.type || "paragraph").toLowerCase();
   if (t === "image" || t === "table" || isTextBlock(b)) return false;
   return true;
@@ -453,7 +417,7 @@ function parsePastedTableText(raw) {
 }
 
 function hasFormulaSyntax(str) {
-  return /[\/^_×→↔≤≥≠±°μÅαβγΔ]|(H2O|CO2|PO4|NH3|NH4|C5H|C6H|F[1-4]|I[ABO]|X[ABDEHMRW])/i.test(str || "");
+  return /\\?(?:frac|sqrt)\s*\{|\\(?:times|div|pm|approx|le|ge|ne|cdot)|[\/^_×→↔≤≥≠±°μÅαβγΔ]|(H2O|CO2|PO4|NH3|NH4|C5H|C6H|F[1-4]|I[ABO]|X[ABDEHMRW])/i.test(str || "");
 }
 
 function fmtClockHHMM() {
@@ -498,12 +462,73 @@ function buildEditorSectionHeadingCss(sec) {
   return parts.join(";");
 }
 
+const DEFAULT_KS_WRAPPER_HEADING = "Nội dung phiếu hệ thống kiến thức";
+
+function convertKnowledgeUnitToLessonLike(unit, fallbackNumber = "") {
+  const u = JSON.parse(JSON.stringify(unit || {}));
+  const extra = {};
+  Object.keys(u).forEach((k) => {
+    if (!["lesson_id", "lesson_number", "lesson_title", "blocks", "sections"].includes(k)) {
+      extra[k] = u[k];
+    }
+  });
+  const sections =
+    Array.isArray(u.sections) && u.sections.length
+      ? u.sections
+      : [
+          {
+            heading: DEFAULT_KS_WRAPPER_HEADING,
+            blocks: Array.isArray(u.blocks) && u.blocks.length ? u.blocks : [{ type: "text", text: "", is_bold: false }],
+          },
+        ];
+  return {
+    id: u.lesson_id || `ks-${Date.now().toString(36).slice(-4)}`,
+    number: String(u.lesson_number || fallbackNumber || "Phiếu"),
+    title: String(u.lesson_title || ""),
+    sections,
+    ...extra,
+  };
+}
+
+function serializeDraftToKnowledgeUnit(draftLesson) {
+  const serialized = serializeDraftLesson(draftLesson);
+  const secs = serialized.sections || [];
+  const flatBlocks = secs.flatMap((s) => s.blocks || []);
+  const keepSections =
+    secs.length > 1 ||
+    secs.some(
+      (s) =>
+        (s.sec_style && Object.keys(s.sec_style).length > 0) ||
+        (String(s.heading || "").trim() && String(s.heading || "").trim() !== DEFAULT_KS_WRAPPER_HEADING)
+    );
+  const extra = {};
+  Object.keys(serialized).forEach((k) => {
+    if (!["id", "number", "title", "sections"].includes(k)) {
+      extra[k] = serialized[k];
+    }
+  });
+  const outUnit = {
+    ...extra,
+    lesson_id: serialized.id,
+    lesson_number: serialized.number,
+    lesson_title: serialized.title,
+    blocks: flatBlocks,
+  };
+  if (keepSections) {
+    outUnit.sections = secs;
+  }
+  return outUnit;
+}
+
 export function mountInlineTheoryEditor(
   container,
   {
     topic,
-    lessonId,
+    mode = "theory", // "theory" | "knowledge"
+    lessonId = "",
     isNewLesson = false,
+    unitIdx = 0,
+    isNewUnit = false,
     embedMode = false,
     initialSectionIdx = null,
     onSaved = () => {},
@@ -515,30 +540,53 @@ export function mountInlineTheoryEditor(
 ) {
   if (!container || !topic) return;
 
+  const isKnowledgeMode = mode === "knowledge";
   let currentTopic = JSON.parse(JSON.stringify(topic));
   const lessons = Array.isArray(currentTopic.lessons) ? currentTopic.lessons : [];
-  let lessonIdx = isNewLesson
-    ? -1
-    : lessons.findIndex((l) => l.id === lessonId);
-  if (!isNewLesson && lessonIdx < 0 && lessons.length) lessonIdx = 0;
+  currentTopic.knowledge_system = currentTopic.knowledge_system || { units: [] };
+  const ksUnits = Array.isArray(currentTopic.knowledge_system.units) ? currentTopic.knowledge_system.units : [];
 
-  const origLesson = isNewLesson || !lessons[lessonIdx]
-    ? {
-        id: `${currentTopic.id}-bai-${lessons.length + 1}-${Date.now().toString(36).slice(-3)}`,
-        number: `Bài ${lessons.length + 1}`,
-        title: "",
-        sections: [
+  let lessonIdx = -1;
+  let activeUnitIdx = -1;
+  let creatingNew = isKnowledgeMode ? Boolean(isNewUnit) : Boolean(isNewLesson);
+  let origLesson = null;
+
+  if (isKnowledgeMode) {
+    activeUnitIdx = creatingNew ? -1 : Math.min(Math.max(0, Number(unitIdx || 0)), Math.max(0, ksUnits.length - 1));
+    if (!creatingNew && !ksUnits[activeUnitIdx]) creatingNew = true;
+    origLesson = creatingNew
+      ? convertKnowledgeUnitToLessonLike(
           {
-            heading: "Yêu cầu cần đạt",
-            blocks: [{ type: "paragraph", text: "", is_bold: false }],
-          },
-          {
-            heading: "1. Nội dung trọng tâm",
+            lesson_id: `${currentTopic.id}-ks-${ksUnits.length + 1}-${Date.now().toString(36).slice(-3)}`,
+            lesson_number: `Phiếu ${ksUnits.length + 1}`,
+            lesson_title: "",
             blocks: [{ type: "text", text: "", is_bold: false }],
           },
-        ],
-      }
-    : lessons[lessonIdx];
+          `Phiếu ${ksUnits.length + 1}`
+        )
+      : convertKnowledgeUnitToLessonLike(ksUnits[activeUnitIdx], `Phiếu ${activeUnitIdx + 1}`);
+  } else {
+    lessonIdx = creatingNew ? -1 : lessons.findIndex((l) => l.id === lessonId);
+    if (!creatingNew && lessonIdx < 0 && lessons.length) lessonIdx = 0;
+    origLesson =
+      creatingNew || !lessons[lessonIdx]
+        ? {
+            id: `${currentTopic.id}-bai-${lessons.length + 1}-${Date.now().toString(36).slice(-3)}`,
+            number: `Bài ${lessons.length + 1}`,
+            title: "",
+            sections: [
+              {
+                heading: "Yêu cầu cần đạt",
+                blocks: [{ type: "paragraph", text: "", is_bold: false }],
+              },
+              {
+                heading: "1. Nội dung trọng tâm",
+                blocks: [{ type: "text", text: "", is_bold: false }],
+              },
+            ],
+          }
+        : lessons[lessonIdx];
+  }
 
   let draft = cloneLessonToDraft(origLesson);
   let dirty = false;
@@ -546,12 +594,12 @@ export function mountInlineTheoryEditor(
   let saveState = "idle"; // 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
   let lastSavedTimeStr = "";
   let lastSaveError = "";
-  let autoSaveEnabled = !isNewLesson;
+  let autoSaveEnabled = !creatingNew;
   let autoSaveTimer = null;
 
   let previewMode = false;
   let showGenoTool = false;
-  let genoTab = "linked";
+  let genoTab = "fraction";
   let uploadingBlockUid = "";
   let uploadProgressText = "";
 
@@ -744,7 +792,7 @@ export function mountInlineTheoryEditor(
 
   const insertAtFocusedField = (snippet) => {
     if (!snippet) return;
-    let target =
+    const target =
       lastFocusedEl && container.contains(lastFocusedEl)
         ? lastFocusedEl
         : container.querySelector(".te-sections-list textarea, .te-sections-list input[type='text']");
@@ -752,20 +800,7 @@ export function mountInlineTheoryEditor(
       showToast("Hãy đặt con trỏ vào một ô nội dung (tiêu đề, đoạn văn, chú thích ảnh hoặc ô bảng) trước khi chèn.", "info");
       return;
     }
-    const start = target.selectionStart ?? target.value.length;
-    const end = target.selectionEnd ?? target.value.length;
-    const before = target.value.slice(0, start);
-    const after = target.value.slice(end);
-    const sepL = before && !/[\s(\[:\-]$/.test(before) && !/^[\s,.;:\)]/.test(snippet) ? " " : "";
-    const sepR = after && !/^[\s,.;:\)]/.test(after) ? " " : "";
-    const ins = `${sepL}${snippet}${sepR}`;
-    target.value = before + ins + after;
-    const pos = start + ins.length;
-    target.focus();
-    try {
-      target.setSelectionRange(pos, pos);
-    } catch {}
-    target.dispatchEvent(new Event("input", { bubbles: true }));
+    insertSnippetIntoField(target, snippet);
   };
 
   const autoSizeTextarea = (ta) => {
@@ -1037,14 +1072,33 @@ export function mountInlineTheoryEditor(
 
     try {
       const updatedTopic = JSON.parse(JSON.stringify(currentTopic));
-      updatedTopic.lessons = Array.isArray(updatedTopic.lessons) ? updatedTopic.lessons : [];
-      const serializedLesson = serializeDraftLesson(draft);
-      if (lessonIdx >= 0 && lessonIdx < updatedTopic.lessons.length) {
-        updatedTopic.lessons[lessonIdx] = serializedLesson;
+      let savedTargetId = draft.id;
+
+      if (isKnowledgeMode) {
+        updatedTopic.knowledge_system = updatedTopic.knowledge_system || {};
+        updatedTopic.knowledge_system.units = Array.isArray(updatedTopic.knowledge_system.units)
+          ? updatedTopic.knowledge_system.units
+          : [];
+        const serializedUnit = serializeDraftToKnowledgeUnit(draft);
+        savedTargetId = serializedUnit.lesson_id;
+        if (activeUnitIdx >= 0 && activeUnitIdx < updatedTopic.knowledge_system.units.length) {
+          updatedTopic.knowledge_system.units[activeUnitIdx] = serializedUnit;
+        } else {
+          updatedTopic.knowledge_system.units.push(serializedUnit);
+          activeUnitIdx = updatedTopic.knowledge_system.units.length - 1;
+          creatingNew = false;
+        }
       } else {
-        updatedTopic.lessons.push(serializedLesson);
-        lessonIdx = updatedTopic.lessons.length - 1;
-        isNewLesson = false;
+        updatedTopic.lessons = Array.isArray(updatedTopic.lessons) ? updatedTopic.lessons : [];
+        const serializedLesson = serializeDraftLesson(draft);
+        savedTargetId = serializedLesson.id;
+        if (lessonIdx >= 0 && lessonIdx < updatedTopic.lessons.length) {
+          updatedTopic.lessons[lessonIdx] = serializedLesson;
+        } else {
+          updatedTopic.lessons.push(serializedLesson);
+          lessonIdx = updatedTopic.lessons.length - 1;
+          creatingNew = false;
+        }
       }
 
       const res = await api.updateTopic(currentTopic.id, updatedTopic);
@@ -1062,10 +1116,13 @@ export function mountInlineTheoryEditor(
       updateSaveStatusDom();
 
       if (isAuto) {
-        onAutoSaved?.(savedTopic, res?.updated_at);
+        onAutoSaved?.(savedTopic, res?.updated_at, isKnowledgeMode ? activeUnitIdx : savedTargetId);
       } else {
-        showToast("Đã lưu nội dung Lý thuyết thành công!", "success");
-        onSaved(savedTopic, res?.updated_at, serializedLesson.id);
+        showToast(
+          isKnowledgeMode ? "Đã lưu nội dung Hệ thống kiến thức thành công!" : "Đã lưu nội dung Lý thuyết thành công!",
+          "success"
+        );
+        onSaved(savedTopic, res?.updated_at, isKnowledgeMode ? activeUnitIdx : savedTargetId);
       }
     } catch (err) {
       saving = false;
@@ -1287,8 +1344,8 @@ export function mountInlineTheoryEditor(
             <button type="button" class="te-rib-btn ${copiedFormat ? "is-painter-on" : ""}" id="te-rib-format-painter" ${isSec || isTxtBlk ? "" : "disabled"} title="${copiedFormat ? "Đang bật Sao chép định dạng — bấm vào đoạn/đề mục đích để dán (Esc để huỷ)" : "Sao chép định dạng từ đoạn/đề mục đang chọn"}">
               🖌 ${copiedFormat ? "Chọn đoạn đích..." : "Chép định dạng"}
             </button>
-            <button type="button" class="te-rib-btn ${showGenoTool ? "is-on" : ""}" id="te-toggle-geno-btn" title="Mở/ẩn thanh chèn ký tự đặc biệt & kiểu gene Sinh học 12">
-              🧬 Ký tự Sinh học
+            <button type="button" class="te-rib-btn ${showGenoTool ? "is-on" : ""}" id="te-toggle-geno-btn" title="Mở/ẩn công cụ viết Kiểu gene, Phân số toán học & Ký tự Sinh học">
+              🧬 Kiểu gene &amp; Phân số
             </button>
             <button type="button" class="te-rib-btn" id="te-std-geno-btn" title="Tự động chuẩn hoá AB/ab, X^AX^a, I^AI^O, DNA/RNA toàn bài này">
               ✨ Chuẩn SGK
@@ -1361,7 +1418,7 @@ export function mountInlineTheoryEditor(
     `;
   };
 
-  // ================== THANH KÝ TỰ SINH HỌC (GIỮ NGUYÊN 100%) ==================
+  // ================== CÔNG CỤ KIỂU GENE & PHÂN SỐ TOÁN HỌC (DÙNG CHUNG) ==================
   const renderGenoToolbarOnly = () => {
     const host = container.querySelector("#te-geno-toolbar-host");
     if (!host) return;
@@ -1369,181 +1426,19 @@ export function mountInlineTheoryEditor(
       host.innerHTML = "";
       return;
     }
-
-    host.innerHTML = `
-      <div class="card mock-geno-toolbar te-geno-panel" id="te-geno-toolbar">
-        <div class="mock-geno-head">
-          <div>
-            <strong style="font-size:0.86rem;color:var(--primary);">🧬 Công cụ chèn Ký tự đặc biệt &amp; Kiểu gene Sinh học 12</strong>
-            <span style="font-size:0.76rem;color:var(--text-muted);margin-left:8px;">
-              Đặt con trỏ vào bất kỳ ô chữ, tiêu đề, chú thích ảnh hoặc ô bảng nào rồi bấm chèn.
-            </span>
-          </div>
-          <div class="mock-geno-tabs">
-            ${Object.entries(GENOTYPE_GROUPS)
-              .map(
-                ([k, g]) => `
-                  <button type="button" class="btn btn-sm ${genoTab === k ? "btn-primary" : "btn-secondary"}" data-te-geno-tab="${k}">
-                    ${g.label}
-                  </button>
-                `
-              )
-              .join("")}
-            <button type="button" class="btn btn-sm btn-ghost" id="te-close-geno-btn" title="Ẩn thanh ký tự">✕</button>
-          </div>
-        </div>
-
-        ${genoTab === "linked"
-          ? `
-              <div class="mock-geno-builder">
-                <span style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);">Phân số liên kết / hoán vị:</span>
-                <input type="text" class="form-control mock-geno-mini-inp" id="te-geno-num" value="AB" placeholder="Tử (AB)" />
-                <span style="font-weight:800;">/</span>
-                <input type="text" class="form-control mock-geno-mini-inp" id="te-geno-den" value="ab" placeholder="Mẫu (ab)" />
-                <span class="mock-geno-live-preview" id="te-geno-linked-preview">${formatBioHtml("AB/ab")}</span>
-                <button type="button" class="btn btn-sm btn-primary" id="te-btn-insert-linked">Chèn</button>
-              </div>
-            `
-          : genoTab === "sex"
-          ? `
-              <div class="mock-geno-builder">
-                <span style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);">Kiểu gene giới tính:</span>
-                <select class="form-control mock-geno-mini-sel" id="te-geno-chr1"><option value="X">X</option><option value="Y">Y</option></select>
-                <input type="text" class="form-control mock-geno-mini-inp" id="te-geno-sup1" value="A" placeholder="Mũ" />
-                <select class="form-control mock-geno-mini-sel" id="te-geno-chr2"><option value="X">X</option><option value="Y">Y</option><option value="">(Đơn)</option></select>
-                <input type="text" class="form-control mock-geno-mini-inp" id="te-geno-sup2" value="a" placeholder="Mũ" />
-                <span class="mock-geno-live-preview" id="te-geno-sex-preview">${formatBioHtml("X^AX^a")}</span>
-                <button type="button" class="btn btn-sm btn-primary" id="te-btn-insert-sex">Chèn</button>
-              </div>
-            `
-          : genoTab === "multi"
-          ? `
-              <div class="mock-geno-builder">
-                <span style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);">Kiểu gene đa allele:</span>
-                <select class="form-control mock-geno-mini-sel" id="te-geno-ma-base"><option value="I">Nhóm máu I</option><option value="A">Allele A</option><option value="C">Màu lông C</option></select>
-                <input type="text" class="form-control mock-geno-mini-inp" id="te-geno-ma-1" value="A" placeholder="Allele 1" />
-                <input type="text" class="form-control mock-geno-mini-inp" id="te-geno-ma-2" value="B" placeholder="Allele 2" />
-                <span class="mock-geno-live-preview" id="te-geno-multi-preview">${formatBioHtml("I^AI^B")}</span>
-                <button type="button" class="btn btn-sm btn-primary" id="te-btn-insert-multi">Chèn</button>
-              </div>
-            `
-          : genoTab === "biochem"
-          ? `
-              <div class="mock-geno-builder">
-                <span style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);">Chỉ số trên / dưới:</span>
-                <input type="text" class="form-control mock-geno-mini-inp" id="te-bio-base" value="C" placeholder="Cơ số" />
-                <select class="form-control mock-geno-mini-sel" id="te-bio-pos">
-                  <option value="_">Chỉ số dưới (_{...})</option>
-                  <option value="^">Chỉ số trên (^{...})</option>
-                </select>
-                <input type="text" class="form-control mock-geno-mini-inp" id="te-bio-idx" value="5" placeholder="Chỉ số" />
-                <span class="mock-geno-live-preview" id="te-bio-idx-preview">${formatBioHtml("C_{5}")}</span>
-                <button type="button" class="btn btn-sm btn-primary" id="te-btn-insert-bio-idx">Chèn</button>
-              </div>
-            `
-          : ""
-        }
-
-        <div class="mock-geno-chips">
-          ${(GENOTYPE_GROUPS[genoTab]?.chips || [])
-            .map(
-              (tok) => `
-                <button type="button" class="mock-geno-chip" data-te-insert-geno="${escapeHtml(tok)}" title="Chèn ${escapeHtml(tok)}">
-                  ${formatBioHtml(tok)}
-                </button>
-              `
-            )
-            .join("")}
-        </div>
-      </div>
-    `;
-
-    host.querySelector("#te-close-geno-btn")?.addEventListener("click", () => {
-      showGenoTool = false;
-      renderAll();
+    mountBioMathToolbar(host, {
+      initialTab: genoTab,
+      title: "🧬 Công cụ viết Kiểu gene, Phân số toán học & Ký tự Sinh học 12",
+      onInsert: (snippet) => insertAtFocusedField(snippet),
+      onTabChange: (t) => {
+        genoTab = t;
+      },
+      onClose: () => {
+        showGenoTool = false;
+        renderAll();
+      },
+      showToast,
     });
-    host.querySelectorAll("[data-te-geno-tab]").forEach((btn) => {
-      btn.addEventListener("mousedown", (e) => e.preventDefault());
-      btn.addEventListener("click", () => {
-        genoTab = btn.dataset.teGenoTab;
-        renderGenoToolbarOnly();
-      });
-    });
-    host.querySelectorAll("[data-te-insert-geno]").forEach((btn) => {
-      btn.addEventListener("mousedown", (e) => e.preventDefault());
-      btn.addEventListener("click", () => insertAtFocusedField(btn.dataset.teInsertGeno));
-    });
-
-    const syncLinked = () => {
-      const n = (host.querySelector("#te-geno-num")?.value || "").trim();
-      const d = (host.querySelector("#te-geno-den")?.value || "").trim();
-      const pv = host.querySelector("#te-geno-linked-preview");
-      if (pv) pv.innerHTML = formatBioHtml(n && d ? `${n}/${d}` : n || d || "AB/ab");
-    };
-    host.querySelector("#te-geno-num")?.addEventListener("input", syncLinked);
-    host.querySelector("#te-geno-den")?.addEventListener("input", syncLinked);
-    host.querySelector("#te-btn-insert-linked")?.addEventListener("mousedown", (e) => e.preventDefault());
-    host.querySelector("#te-btn-insert-linked")?.addEventListener("click", () => {
-      const n = (host.querySelector("#te-geno-num")?.value || "").trim();
-      const d = (host.querySelector("#te-geno-den")?.value || "").trim();
-      if (!n || !d) return showToast("Nhập đủ tử số và mẫu số (VD: AB và ab).", "error");
-      insertAtFocusedField(`${n}/${d}`);
-    });
-
-    const buildSex = () => {
-      const c1 = host.querySelector("#te-geno-chr1")?.value || "X";
-      const s1 = (host.querySelector("#te-geno-sup1")?.value || "").trim();
-      const c2 = host.querySelector("#te-geno-chr2")?.value || "";
-      const s2 = (host.querySelector("#te-geno-sup2")?.value || "").trim();
-      const fmt = (s) => (!s ? "" : s.length > 1 ? `^{${s}}` : `^${s}`);
-      return `${c1}${fmt(s1)}${c2 ? c2 + fmt(s2) : ""}`;
-    };
-    const syncSex = () => {
-      const pv = host.querySelector("#te-geno-sex-preview");
-      if (pv) pv.innerHTML = formatBioHtml(buildSex());
-    };
-    ["#te-geno-chr1", "#te-geno-sup1", "#te-geno-chr2", "#te-geno-sup2"].forEach((sel) => {
-      host.querySelector(sel)?.addEventListener("input", syncSex);
-      host.querySelector(sel)?.addEventListener("change", syncSex);
-    });
-    host.querySelector("#te-btn-insert-sex")?.addEventListener("mousedown", (e) => e.preventDefault());
-    host.querySelector("#te-btn-insert-sex")?.addEventListener("click", () => insertAtFocusedField(buildSex()));
-
-    const buildMulti = () => {
-      const base = host.querySelector("#te-geno-ma-base")?.value || "I";
-      const a1 = (host.querySelector("#te-geno-ma-1")?.value || "").trim();
-      const a2 = (host.querySelector("#te-geno-ma-2")?.value || "").trim();
-      const sep = base === "A" ? "_" : "^";
-      return (a1 ? `${base}${sep}${a1}` : "") + (a2 ? `${base}${sep}${a2}` : "") || "I^AI^B";
-    };
-    const syncMulti = () => {
-      const pv = host.querySelector("#te-geno-multi-preview");
-      if (pv) pv.innerHTML = formatBioHtml(buildMulti());
-    };
-    ["#te-geno-ma-base", "#te-geno-ma-1", "#te-geno-ma-2"].forEach((sel) => {
-      host.querySelector(sel)?.addEventListener("input", syncMulti);
-      host.querySelector(sel)?.addEventListener("change", syncMulti);
-    });
-    host.querySelector("#te-btn-insert-multi")?.addEventListener("mousedown", (e) => e.preventDefault());
-    host.querySelector("#te-btn-insert-multi")?.addEventListener("click", () => insertAtFocusedField(buildMulti()));
-
-    const buildBioIdx = () => {
-      const base = (host.querySelector("#te-bio-base")?.value || "").trim() || "C";
-      const pos = host.querySelector("#te-bio-pos")?.value || "_";
-      const idx = (host.querySelector("#te-bio-idx")?.value || "").trim();
-      if (!idx) return base;
-      return `${base}${pos}{${idx}}`;
-    };
-    const syncBioIdx = () => {
-      const pv = host.querySelector("#te-bio-idx-preview");
-      if (pv) pv.innerHTML = formatBioHtml(buildBioIdx());
-    };
-    ["#te-bio-base", "#te-bio-pos", "#te-bio-idx"].forEach((sel) => {
-      host.querySelector(sel)?.addEventListener("input", syncBioIdx);
-      host.querySelector(sel)?.addEventListener("change", syncBioIdx);
-    });
-    host.querySelector("#te-btn-insert-bio-idx")?.addEventListener("mousedown", (e) => e.preventDefault());
-    host.querySelector("#te-btn-insert-bio-idx")?.addEventListener("click", () => insertAtFocusedField(buildBioIdx()));
   };
 
   // ================== MENU "+ THÊM NỘI DUNG" (10 LOẠI KHỐI) ==================
@@ -1920,9 +1815,15 @@ export function mountInlineTheoryEditor(
       paragraph: "Nhập nội dung đoạn văn... (chọn khối để dùng thanh định dạng phía trên)",
     };
 
+    const hasInteractiveExercise = Boolean(blk._extra?.exercise || blk._extra?.exercise_group);
+    const interactiveBadgeHtml = hasInteractiveExercise
+      ? `<div class="te-ex-attached-pill">✍️ Kèm bài tập tương tác (${blk._extra?.exercise_group ? `${(blk._extra.exercise_group.items || []).length} ô điền` : "ô trả lời"}) · Đáp án tự động được bảo toàn nguyên vẹn</div>`
+      : "";
+
     return `
-      <div class="te-notion-blk ${kindCls} ${isSelected ? "is-selected" : ""}${indentCls}" data-te-blk="${blk._uid}" data-te-blk-sec="${sec._uid}">
+      <div class="te-notion-blk ${kindCls} ${isSelected ? "is-selected" : ""}${indentCls}${hasInteractiveExercise ? " has-ex-meta" : ""}" data-te-blk="${blk._uid}" data-te-blk-sec="${sec._uid}">
         ${renderBlockFloatingBar(sec, blk, bi, totalBlocks)}
+        ${interactiveBadgeHtml}
         <div class="te-blk-body-row">
           ${gutterMarker}
           <div class="te-blk-input-col">
@@ -2064,25 +1965,35 @@ export function mountInlineTheoryEditor(
     const secsHtml = secs
       .map((sec, idx) => {
         const isYccd = /yêu cầu cần đạt/i.test(sec.heading || "");
+        const hideWrapperHeading =
+          isKnowledgeMode &&
+          secs.length === 1 &&
+          String(sec.heading || "").trim() === DEFAULT_KS_WRAPPER_HEADING &&
+          (!sec.sec_style || !Object.keys(sec.sec_style).length);
         const meta = getSectionRenderMeta(sec, autoNums[idx] || "");
         return `
           <section class="theory-section ${isYccd ? "yccd-box" : ""} ${meta.sectionClass}"${meta.sectionInlineStyle ? ` style="${meta.sectionInlineStyle}"` : ""}>
-            <div class="theory-sec-head">
-              <h3${meta.headingClass ? ` class="${meta.headingClass}"` : ""}${meta.headingInlineStyle ? ` style="${meta.headingInlineStyle}"` : ""}>${meta.displayHeadingHtml}</h3>
-            </div>
-            ${renderDocumentBlocksInteractive(sec.blocks || [], false)}
+            ${hideWrapperHeading
+              ? ""
+              : `
+                <div class="theory-sec-head">
+                  <h3${meta.headingClass ? ` class="${meta.headingClass}"` : ""}${meta.headingInlineStyle ? ` style="${meta.headingInlineStyle}"` : ""}>${meta.displayHeadingHtml}</h3>
+                </div>
+              `
+            }
+            ${renderDocumentBlocksInteractive(sec.blocks || [], isKnowledgeMode)}
           </section>
         `;
       })
       .join("");
 
     return `
-      <article class="card prose-article te-preview-paper">
+      <article class="card prose-article ${isKnowledgeMode ? "prose-article-wide" : ""} te-preview-paper">
         <div class="lesson-article-head">
           <div class="lesson-article-title-col">
             <div class="lesson-article-badges">
               <span class="pill pill-primary">${escapeHtml(cleanLesson.number)}</span>
-              <span class="pill pill-amber">👁 Chế độ Xem trước — Đúng như giao diện Học sinh</span>
+              <span class="pill pill-amber">👁 Chế độ Xem trước — Đúng như giao diện Học sinh (${isKnowledgeMode ? "Hệ thống kiến thức" : "Lý thuyết"})</span>
             </div>
             <h2 class="lesson-article-title">${formatBioHtml(cleanLesson.title)}</h2>
           </div>
@@ -2097,6 +2008,11 @@ export function mountInlineTheoryEditor(
     const prevScrollY = window.scrollY;
     const allCollapsed = draft.sections.length > 0 && draft.sections.every((s) => s._collapsed);
     const autoNums = computeSectionAutoNumbers(draft.sections);
+    const kickerTitle = isKnowledgeMode ? "TRÌNH SOẠN THẢO HỆ THỐNG KIẾN THỨC" : "TRÌNH SOẠN THẢO LÝ THUYẾT";
+    const newTitleTxt = isKnowledgeMode ? "✨ Tạo phiếu Hệ thống kiến thức mới" : "✨ Tạo bài Lý thuyết mới";
+    const numLabelTxt = isKnowledgeMode ? "Số hiệu phiếu" : "Số hiệu bài";
+    const titleLabelTxt = isKnowledgeMode ? "Tên phiếu kiến thức" : "Tên bài học";
+    const titlePlaceholder = isKnowledgeMode ? "Nhập tên phiếu Hệ thống kiến thức..." : "Nhập tên bài học Lý thuyết...";
 
     container.innerHTML = `
       <div class="te-shell te-pro-shell${copiedFormat ? " is-painter-cursor" : ""}${embedMode ? " is-embedded" : ""}">
@@ -2105,10 +2021,10 @@ export function mountInlineTheoryEditor(
           <div class="te-doc-header-left">
             <div class="te-doc-kicker">
               <span class="bio-kicker-dot"></span>
-              <span>TRÌNH SOẠN THẢO LÝ THUYẾT · ${escapeHtml(currentTopic.title || "")}</span>
+              <span>${kickerTitle} · ${escapeHtml(currentTopic.title || "")}</span>
             </div>
             <div class="te-doc-title-line">
-              <h2>${isNewLesson ? "✨ Tạo bài Lý thuyết mới" : `✏️ ${escapeHtml(draft.number)} — ${escapeHtml(draft.title)}`}</h2>
+              <h2>${creatingNew ? newTitleTxt : `✏️ ${escapeHtml(draft.number)} — ${escapeHtml(draft.title)}`}</h2>
               <span id="te-save-status-badge" class="te-save-badge"></span>
             </div>
           </div>
@@ -2150,12 +2066,12 @@ export function mountInlineTheoryEditor(
             <div class="te-paper-canvas">
               <div class="te-lesson-meta-clean">
                 <div class="te-meta-num-col">
-                  <label>Số hiệu bài</label>
+                  <label>${numLabelTxt}</label>
                   <input type="text" class="form-control form-control-sm" id="te-lesson-number" value="${escapeHtml(draft.number)}" placeholder="VD: 1.1" />
                 </div>
                 <div class="te-meta-title-col">
-                  <label>Tên bài học</label>
-                  <input type="text" class="form-control te-lesson-title-inp" id="te-lesson-title" value="${escapeHtml(draft.title)}" placeholder="Nhập tên bài học Lý thuyết..." />
+                  <label>${titleLabelTxt}</label>
+                  <input type="text" class="form-control te-lesson-title-inp" id="te-lesson-title" value="${escapeHtml(draft.title)}" placeholder="${titlePlaceholder}" />
                 </div>
               </div>
 
@@ -2820,6 +2736,9 @@ export function mountInlineTheoryEditor(
       btn.addEventListener("click", () => {
         const { sec, blk, bi } = findSectionAndBlock(btn.dataset.teBlkDel);
         if (!sec || bi < 0 || blk?._locked) return;
+        if ((blk._extra?.exercise || blk._extra?.exercise_group) && !window.confirm("Khối này đang gắn ô bài tập tương tác có đáp án tự động. Bạn có chắc chắn muốn xoá không?")) {
+          return;
+        }
         captureBeforeDiscreteAction();
         sec.blocks.splice(bi, 1);
         if (selectedTarget?.blkUid === blk._uid) selectedTarget = { type: "section", secUid: sec._uid };
@@ -3500,4 +3419,8 @@ export function mountInlineTheoryEditor(
     if (typingHistoryTimer) clearTimeout(typingHistoryTimer);
     abortCtrl.abort();
   };
+}
+
+export function mountKnowledgeUnitEditor(container, opts = {}) {
+  return mountInlineTheoryEditor(container, { ...opts, mode: "knowledge" });
 }

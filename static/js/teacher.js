@@ -16,7 +16,8 @@ import {
   mountInteractiveLectureStudio,
   stopInteractiveStudioTimers,
 } from "./interactive_lecture_studio.js?v=20261206-v40";
-import { mountInlineTheoryEditor } from "./theory_editor.js?v=20261212-v52";
+import { mountInlineTheoryEditor, mountKnowledgeUnitEditor } from "./theory_editor.js?v=20261215-v53";
+import { insertSnippetIntoField, mountBioMathToolbar } from "./bio_math_toolbar.js?v=20261215-v53";
 
 const AVATAR_PALETTE = ["#0f766e", "#0369a1", "#4f46e5", "#b45309", "#be123c", "#15803d"];
 
@@ -411,6 +412,8 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
   let addQuestionMode = "file"; // 'file' (Word/PDF hàng loạt) | 'manual' (thêm từng câu thủ công)
   let newQuestionType = "mcq";
   let editLessonId = (activeTopic?.lessons || [])[0]?.id || "__new__";
+  let editKsUnitIdx = (activeTopic?.knowledge_system?.units || []).length ? "0" : "__new__";
+  let addQBioMathTab = "fraction";
   let unmountAdminTheoryEditor = null;
   const cleanupAdminTheoryEditor = () => {
     if (typeof unmountAdminTheoryEditor === "function") {
@@ -1476,6 +1479,7 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
           <button type="button" class="admin-subpill ${contentSubMode === "add_topic" ? "active" : ""}" data-csub="add_topic">Thêm Chủ đề mới (Word/PDF)</button>
           <button type="button" class="admin-subpill ${contentSubMode === "add_question" ? "active" : ""}" data-csub="add_question">Thêm câu hỏi mới</button>
           <button type="button" class="admin-subpill ${contentSubMode === "edit_lesson" ? "active" : ""}" data-csub="edit_lesson">Sửa / Thêm bài Lý thuyết</button>
+          <button type="button" class="admin-subpill ${contentSubMode === "edit_knowledge" ? "active" : ""}" data-csub="edit_knowledge">Sửa / Thêm Hệ thống kiến thức</button>
           <button type="button" class="admin-subpill ${contentSubMode === "interactive_ppt" ? "active" : ""}" data-csub="interactive_ppt">🎙 Bài giảng tương tác (PowerPoint)</button>
           <button type="button" class="admin-subpill ${contentSubMode === "youtube" ? "active" : ""}" data-csub="youtube">Video YouTube</button>
           <button type="button" class="admin-subpill ${contentSubMode === "import" ? "active" : ""}" data-csub="import">Cập nhật Chủ đề hiện tại</button>
@@ -1742,7 +1746,8 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                   }
                 `
               : `
-                <!-- CHẾ ĐỘ 2: THÊM TỪNG CÂU THỦ CÔNG (GIỮ NGUYÊN 100%) -->
+                <!-- CHẾ ĐỘ 2: THÊM TỪNG CÂU THỦ CÔNG (GIỮ NGUYÊN 100% + CÔNG CỤ KIỂU GENE & PHÂN SỐ) -->
+                <div id="admin-addq-bmt-host" style="margin-bottom:12px;"></div>
                 <form id="admin-add-question-form">
                   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;">
                     <div class="form-group">
@@ -1771,7 +1776,11 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
 
                   <div class="form-group">
                     <label>Nội dung câu hỏi *</label>
-                    <textarea class="form-control" name="question" rows="3" required placeholder="Nhập nội dung câu hỏi Sinh học 12..."></textarea>
+                    <textarea class="form-control" name="question" id="admin-addq-question-ta" rows="3" required placeholder="Nhập nội dung câu hỏi Sinh học 12 (hỗ trợ kiểu gene & phân số \\frac{a}{b})..."></textarea>
+                    <div class="q-editor-preview" id="admin-addq-preview-wrap" style="display:none;margin-top:6px;">
+                      <div class="q-editor-preview-lbl">Xem trước công thức &amp; kiểu gene:</div>
+                      <div id="admin-addq-preview"></div>
+                    </div>
                   </div>
 
                   ${newQuestionType === "mcq"
@@ -1859,6 +1868,37 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
                 <div id="admin-theory-pro-mount"></div>
               </div>
             `
+          : contentSubMode === "edit_knowledge"
+            ? (() => {
+              const ksUnits = Array.isArray(t.knowledge_system?.units) ? t.knowledge_system.units : [];
+              return `
+                <div style="display:flex;flex-direction:column;gap:14px;">
+                  <div class="card" style="padding:14px 18px;">
+                    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;">
+                      <div>
+                        <h3 class="card-title" style="margin:0 0 3px;">Biên soạn &amp; Sửa Hệ thống kiến thức — ${escapeHtml(t.title)}</h3>
+                        <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                          Sử dụng cùng trình soạn thảo Word + Notion (phân cấp 4 cấp, bảng màu, kéo thả, tự lưu, viết kiểu gene &amp; phân số toán học) và tự động bảo toàn đáp án các phiếu bài tập tương tác.
+                        </p>
+                      </div>
+                      <div class="form-group" style="margin:0;min-width:280px;flex:0 1 420px;">
+                        <label style="font-size:0.78rem;">Chọn phiếu Hệ thống kiến thức đang biên soạn</label>
+                        <select class="form-control form-control-sm" id="admin-edit-ks-select">
+                          <option value="__new__" ${editKsUnitIdx === "__new__" ? "selected" : ""}>＋ Thêm phiếu Hệ thống kiến thức mới</option>
+                          ${ksUnits
+                  .map(
+                    (u, idx) => `<option value="${idx}" ${String(editKsUnitIdx) === String(idx) ? "selected" : ""}>${escapeHtml(u.lesson_number || `Phiếu ${idx + 1}`)}: ${escapeHtml(u.lesson_title || "Phiếu kiến thức")}</option>`
+                  )
+                  .join("")}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="admin-ks-pro-mount"></div>
+                </div>
+              `;
+            })()
           : contentSubMode === "add_topic"
             ? (() => {
               const dp = newTopicDraft.preview;
@@ -5512,6 +5552,41 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
         }
       });
 
+      const addQFormEl = container.querySelector("#admin-add-question-form");
+      const addQBmtHost = container.querySelector("#admin-addq-bmt-host");
+      if (addQFormEl && addQBmtHost) {
+        let lastAddQField = addQFormEl.querySelector("#admin-addq-question-ta");
+        addQFormEl.querySelectorAll("textarea, input[type='text']").forEach((el) => {
+          el.addEventListener("focus", () => {
+            lastAddQField = el;
+          });
+        });
+        const qTa = addQFormEl.querySelector("#admin-addq-question-ta");
+        const qPrevWrap = addQFormEl.querySelector("#admin-addq-preview-wrap");
+        const qPrev = addQFormEl.querySelector("#admin-addq-preview");
+        qTa?.addEventListener("input", () => {
+          const val = qTa.value || "";
+          if (qPrev && qPrevWrap) {
+            const hasSpecial = /\\?(?:frac|sqrt)\s*\{|[\/^_×→↔]/.test(val);
+            qPrevWrap.style.display = hasSpecial ? "" : "none";
+            qPrev.innerHTML = formatBioHtml(val);
+          }
+        });
+        mountBioMathToolbar(addQBmtHost, {
+          initialTab: addQBioMathTab,
+          compact: true,
+          title: "🧬 Chèn Kiểu gene & Phân số toán học",
+          onTabChange: (t) => {
+            addQBioMathTab = t;
+          },
+          onInsert: (snippet) => {
+            const target = lastAddQField && addQFormEl.contains(lastAddQField) ? lastAddQField : qTa;
+            if (target) insertSnippetIntoField(target, snippet);
+          },
+          showToast,
+        });
+      }
+
       container.querySelector("#admin-edit-lesson-select")?.addEventListener("change", (e) => {
         cleanupAdminTheoryEditor();
         editLessonId = e.target.value;
@@ -5541,6 +5616,43 @@ export function mountTeacherDashboard(container, activeTopic, onTopicUpdated, sh
             clientCache.setTeacherData({ examPool: null });
             if (savedLessonId && isNew) {
               editLessonId = savedLessonId;
+              render();
+            }
+          },
+        });
+      }
+
+      container.querySelector("#admin-edit-ks-select")?.addEventListener("change", (e) => {
+        cleanupAdminTheoryEditor();
+        editKsUnitIdx = e.target.value;
+        render();
+      });
+
+      const adminKsMount = container.querySelector("#admin-ks-pro-mount");
+      if (adminKsMount && contentSubMode === "edit_knowledge") {
+        cleanupAdminTheoryEditor();
+        const ksUnits = Array.isArray(activeTopic.knowledge_system?.units) ? activeTopic.knowledge_system.units : [];
+        const parsedIdx = Number(editKsUnitIdx);
+        const isNewKs = editKsUnitIdx === "__new__" || Number.isNaN(parsedIdx) || !ksUnits[parsedIdx];
+        unmountAdminTheoryEditor = mountKnowledgeUnitEditor(adminKsMount, {
+          topic: activeTopic,
+          unitIdx: isNewKs ? 0 : parsedIdx,
+          isNewUnit: isNewKs,
+          embedMode: true,
+          showToast,
+          onAutoSaved: (savedTopic) => {
+            activeTopic = savedTopic;
+            onTopicUpdated(savedTopic);
+            examPool = null;
+            clientCache.setTeacherData({ examPool: null });
+          },
+          onSaved: (savedTopic, _updatedAt, savedIdx) => {
+            activeTopic = savedTopic;
+            onTopicUpdated(savedTopic);
+            examPool = null;
+            clientCache.setTeacherData({ examPool: null });
+            if (typeof savedIdx === "number" && savedIdx >= 0 && isNewKs) {
+              editKsUnitIdx = String(savedIdx);
               render();
             }
           },

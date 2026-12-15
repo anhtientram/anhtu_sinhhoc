@@ -31,14 +31,14 @@ import {
   renderDocumentBlocksInteractive,
   renderInteractiveToolbar,
 } from "./interactive_blocks.js?v=20261212-v52";
-import { mountInlineTheoryEditor } from "./theory_editor.js?v=20261212-v52";
+import { mountInlineTheoryEditor, mountKnowledgeUnitEditor } from "./theory_editor.js?v=20261215-v53";
 import { mountHonorBoardSection, openStudentAchievementModal } from "./honor_board.js?v=20261129-v29";
-import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261211-v48";
+import { mountMockExamSection, stopMockExamTimers } from "./mock_exam.js?v=20261215-v53";
 import { mountProgressDashboard } from "./progress_dashboard.js?v=20261129-v24";
-import { mountQuizSection } from "./quiz.js?v=20261211-v48";
+import { mountQuizSection } from "./quiz.js?v=20261215-v53";
 import { mountControlledReviewSection, stopControlledReviewTimer } from "./review_exam.js?v=20261211-v50";
 import { parseRoute, resetUrlToHome, syncBrowserUrl } from "./router.js?v=20261206-v39";
-import { mountTeacherDashboard } from "./teacher.js?v=20261212-v52";
+import { mountTeacherDashboard } from "./teacher.js?v=20261215-v53";
 import { stopExamRoomsTimers } from "./exam_rooms_panel.js?v=20261208-v45";
 import {
   mountInteractiveLectureView,
@@ -109,6 +109,8 @@ const state = {
   activeLessonId: "",
   knowledgeMode: "source", // 'source' | 'mindmap'
   knowledgeUnitIdx: 0,
+  knowledgeEditing: false,
+  knowledgeEditDirty: false,
   teacherSubtab: "members",
   teacherContentSubMode: "add_topic",
   teacherExamMixerMode: "word",
@@ -2312,28 +2314,51 @@ function renderTheoryTab(container) {
 
 // ================== TAB 2: HỆ THỐNG KIẾN THỨC ==================
 function renderKnowledgeTab(container) {
-  const topic = state.activeTopic;
+  let topic = state.activeTopic;
   if (topic?.study_locked_during_exam) {
     renderStudyLockedCard(container, topic, "Hệ thống kiến thức");
     return;
   }
-  const ks = topic?.knowledge_system;
-  if (!ks || (!(ks.units || []).length && !(ks.mindmap?.branches || []).length)) {
-    container.innerHTML = `<div class="empty-state"><div class="empty-state-title">Chưa có dữ liệu Hệ thống kiến thức</div></div>`;
-    return;
+  const canEditKnowledge = state.user?.role === "admin" && !state.teacherPreviewAsStudent;
+  if (!canEditKnowledge) {
+    state.knowledgeEditing = false;
+    state.knowledgeEditDirty = false;
   }
 
-  const units = ks.units || [];
-  let ksMode = units.length
-    ? state.knowledgeMode === "mindmap"
-      ? "mindmap"
-      : "source"
-    : "mindmap";
-  let activeUnitIdx = Math.min(Math.max(0, Number(state.knowledgeUnitIdx || 0)), Math.max(0, units.length - 1));
-  state.knowledgeMode = ksMode;
-  state.knowledgeUnitIdx = activeUnitIdx;
+  let unmountKsEditor = null;
+  const cleanupKsEditor = () => {
+    if (typeof unmountKsEditor === "function") {
+      try {
+        unmountKsEditor();
+      } catch {}
+      unmountKsEditor = null;
+    }
+  };
+
+  const confirmLeaveKsEdit = () => {
+    if (!state.knowledgeEditing || !state.knowledgeEditDirty) return true;
+    return window.confirm("Bạn có thay đổi chưa lưu ở Hệ thống kiến thức. Bạn chắc chắn muốn rời đi và bỏ thay đổi chưa lưu?");
+  };
 
   const draw = () => {
+    cleanupKsEditor();
+    topic = state.activeTopic;
+    const ks = topic?.knowledge_system || {};
+    const units = Array.isArray(ks.units) ? ks.units : [];
+    if (!units.length && !(ks.mindmap?.branches || []).length && !canEditKnowledge) {
+      container.innerHTML = `<div class="empty-state"><div class="empty-state-title">Chưa có dữ liệu Hệ thống kiến thức</div></div>`;
+      return;
+    }
+
+    let ksMode = units.length || state.knowledgeEditing
+      ? state.knowledgeMode === "mindmap"
+        ? "mindmap"
+        : "source"
+      : "mindmap";
+    let activeUnitIdx = Math.min(Math.max(0, Number(state.knowledgeUnitIdx || 0)), Math.max(0, units.length - 1));
+    state.knowledgeMode = ksMode;
+    state.knowledgeUnitIdx = activeUnitIdx;
+
     container.innerHTML = `
       <div class="page-header bio-page-header has-banner">
         ${renderTopicBannerLayer(topic)}
@@ -2349,7 +2374,7 @@ function renderKnowledgeTab(container) {
           </div>
         </div>
         <div class="segmented bio-mode-segmented">
-          ${units.length ? `<button class="seg-btn ${ksMode === "source" ? "active" : ""}" id="ks-mode-source">Phiếu hệ thống kiến thức</button>` : ""}
+          ${units.length || canEditKnowledge ? `<button class="seg-btn ${ksMode === "source" ? "active" : ""}" id="ks-mode-source">Phiếu hệ thống kiến thức</button>` : ""}
           <button class="seg-btn ${ksMode === "mindmap" ? "active" : ""}" id="ks-mode-mindmap">Sơ đồ &amp; Thẻ ghi nhớ</button>
         </div>
       </div>
@@ -2358,25 +2383,151 @@ function renderKnowledgeTab(container) {
     `;
 
     container.querySelector("#ks-mode-source")?.addEventListener("click", () => {
-      ksMode = "source";
-      state.knowledgeMode = ksMode;
+      if (!confirmLeaveKsEdit()) return;
+      state.knowledgeMode = "source";
+      state.knowledgeEditing = false;
+      state.knowledgeEditDirty = false;
       syncCurrentUrl(false);
       draw();
     });
     container.querySelector("#ks-mode-mindmap")?.addEventListener("click", () => {
-      ksMode = "mindmap";
-      state.knowledgeMode = ksMode;
+      if (!confirmLeaveKsEdit()) return;
+      state.knowledgeMode = "mindmap";
+      state.knowledgeEditing = false;
+      state.knowledgeEditDirty = false;
       syncCurrentUrl(false);
       draw();
     });
 
     const bodyEl = container.querySelector("#ks-body");
 
-    if (ksMode === "source" && units.length) {
+    if (ksMode === "source" && state.knowledgeEditing && canEditKnowledge) {
+      bodyEl.innerHTML = `
+        <div class="sticky-sentinel" data-sticky-sub-sentinel aria-hidden="true"></div>
+        <div class="lesson-tabs-bar sticky-subnav">
+          <div class="sticky-lessons-list">
+            ${units
+              .map(
+                (u, i) => `
+              <button class="lesson-pill-tab ${i === activeUnitIdx ? "active" : ""}" data-ks-unit="${i}" title="${escapeHtml(u.lesson_number)}: ${escapeHtml(u.lesson_title)}">
+                <span class="lesson-pill-short">${escapeHtml(u.lesson_number)}</span>
+                <span class="lesson-pill-full">${escapeHtml(u.lesson_number)}: ${escapeHtml(u.lesson_title)}</span>
+              </button>
+            `
+              )
+              .join("")}
+          </div>
+          ${renderQuickTabsMiniHtml("knowledge")}
+        </div>
+        <div id="ks-inline-editor-mount"></div>
+      `;
+
+      bodyEl.querySelectorAll("[data-ks-unit]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextIdx = Number(btn.dataset.ksUnit);
+          if (nextIdx === activeUnitIdx) return;
+          if (!confirmLeaveKsEdit()) return;
+          state.knowledgeUnitIdx = nextIdx;
+          state.knowledgeEditDirty = false;
+          syncCurrentUrl(false);
+          draw();
+        });
+      });
+
+      unmountKsEditor = mountKnowledgeUnitEditor(bodyEl.querySelector("#ks-inline-editor-mount"), {
+        topic,
+        unitIdx: activeUnitIdx,
+        isNewUnit: units.length === 0,
+        showToast,
+        onDirtyChange: (d) => {
+          state.knowledgeEditDirty = Boolean(d);
+        },
+        onAutoSaved: (updatedTopic, updatedAt) => {
+          state.activeTopic = updatedTopic;
+          if (updatedTopic?.id) {
+            state.topicCache[updatedTopic.id] = updatedTopic;
+            const metaItem = (state.topicsList || []).find((t) => t.id === updatedTopic.id);
+            if (metaItem && updatedAt) metaItem.updated_at = updatedAt;
+          }
+        },
+        onSaved: (updatedTopic, updatedAt, savedIdx) => {
+          state.activeTopic = updatedTopic;
+          if (updatedTopic?.id) {
+            state.topicCache[updatedTopic.id] = updatedTopic;
+            const metaItem = (state.topicsList || []).find((t) => t.id === updatedTopic.id);
+            if (metaItem && updatedAt) metaItem.updated_at = updatedAt;
+          }
+          if (typeof savedIdx === "number" && savedIdx >= 0) {
+            state.knowledgeUnitIdx = savedIdx;
+          }
+          state.knowledgeEditing = false;
+          state.knowledgeEditDirty = false;
+          draw();
+        },
+        onCancel: () => {
+          state.knowledgeEditing = false;
+          state.knowledgeEditDirty = false;
+          draw();
+        },
+      });
+      setupStickyNavigation();
+      return;
+    }
+
+    if (ksMode === "source" && (units.length || canEditKnowledge)) {
+      if (!units.length) {
+        bodyEl.innerHTML = `
+          <div class="card" style="text-align:center;padding:32px;">
+            <p style="margin:0 0 12px;color:var(--text-secondary);">Chủ đề này chưa có phiếu Hệ thống kiến thức nào.</p>
+            <button type="button" class="btn btn-primary" id="btn-edit-ks-unit">＋ Tạo phiếu Hệ thống kiến thức</button>
+          </div>
+        `;
+        bodyEl.querySelector("#btn-edit-ks-unit")?.addEventListener("click", () => {
+          state.knowledgeEditing = true;
+          state.knowledgeEditDirty = false;
+          draw();
+        });
+        return;
+      }
+
       const unit = units[activeUnitIdx] || units[0];
-      const unitInteractiveIds = collectInteractiveUnitIds(unit.blocks || []);
+      const hasStyledSections = Array.isArray(unit.sections) && unit.sections.length > 0;
+      const allUnitBlocks = hasStyledSections
+        ? unit.sections.flatMap((s) => s.blocks || [])
+        : unit.blocks || [];
+      const unitInteractiveIds = collectInteractiveUnitIds(allUnitBlocks);
       const isTeacherKsPreview = state.user?.role === "teacher";
-      const renderedBlocksHtml = renderDocumentBlocks(unit.blocks, !isTeacherKsPreview);
+
+      let renderedBlocksHtml = "";
+      if (hasStyledSections) {
+        const autoNums = computeSectionAutoNumbers(unit.sections);
+        renderedBlocksHtml = unit.sections
+          .map((sec, sIdx) => {
+            const isYccd = /yêu cầu cần đạt/i.test(sec.heading || "");
+            const meta = getSectionRenderMeta(sec, autoNums[sIdx] || "");
+            const hideDefaultWrap =
+              unit.sections.length === 1 &&
+              String(sec.heading || "").trim() === "Nội dung phiếu hệ thống kiến thức" &&
+              (!sec.sec_style || !Object.keys(sec.sec_style).length);
+            return `
+              <section class="theory-section ${isYccd ? "yccd-box" : ""} ${meta.sectionClass}"${meta.sectionInlineStyle ? ` style="${meta.sectionInlineStyle}"` : ""}>
+                ${hideDefaultWrap
+                  ? ""
+                  : `
+                    <div class="theory-sec-head">
+                      <h3${meta.headingClass ? ` class="${meta.headingClass}"` : ""}${meta.headingInlineStyle ? ` style="${meta.headingInlineStyle}"` : ""}>${meta.displayHeadingHtml}</h3>
+                    </div>
+                  `
+                }
+                ${renderDocumentBlocks(sec.blocks || [], !isTeacherKsPreview)}
+              </section>
+            `;
+          })
+          .join("");
+      } else {
+        renderedBlocksHtml = renderDocumentBlocks(unit.blocks, !isTeacherKsPreview);
+      }
+
       const ksSum = getLessonExerciseSummary(unitInteractiveIds);
 
       const renderKsStatsHtml = (sum) => `
@@ -2417,18 +2568,35 @@ function renderKnowledgeTab(container) {
         </div>
 
         <article class="card prose-article prose-article-wide ${isTeacherKsPreview ? "is-teacher-preview" : ""}">
-          <div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border);">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span class="pill pill-primary">${escapeHtml(unit.lesson_number)}</span>
-              ${isTeacherKsPreview ? `<span class="pill pill-amber">👁 Chế độ Xem trước Phiếu kiến thức (Giáo viên)</span>` : ""}
+          <div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+            <div style="flex:1 1 280px;min-width:0;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="pill pill-primary">${escapeHtml(unit.lesson_number)}</span>
+                ${isTeacherKsPreview ? `<span class="pill pill-amber">👁 Chế độ Xem trước Phiếu kiến thức (Giáo viên)</span>` : ""}
+              </div>
+              <h2 style="margin:6px 0 4px;font-size:1.2rem;">${formatBioHtml(unit.lesson_title)}</h2>
+              <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">${isTeacherKsPreview ? "Giáo viên xem trước cấu trúc phiếu học tập để phục vụ giảng dạy trên lớp (không làm bài với vai trò học sinh)." : "Học sinh hoàn thành tất cả các ô trả lời để mở khóa <strong>Kiểm tra đáp án</strong> và xem kết quả đúng ngay kế bên."}</p>
             </div>
-            <h2 style="margin:6px 0 4px;font-size:1.2rem;">${formatBioHtml(unit.lesson_title)}</h2>
-            <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">${isTeacherKsPreview ? "Giáo viên xem trước cấu trúc phiếu học tập để phục vụ giảng dạy trên lớp (không làm bài với vai trò học sinh)." : "Học sinh hoàn thành tất cả các ô trả lời để mở khóa <strong>Kiểm tra đáp án</strong> và xem kết quả đúng ngay kế bên."}</p>
+            ${canEditKnowledge
+              ? `<button type="button" class="btn btn-sm btn-secondary te-enter-btn" id="btn-edit-ks-unit" title="Chỉnh sửa trực tiếp phiếu Hệ thống kiến thức bằng trình soạn thảo Word + Notion">
+                   ✏️ Sửa HTKT
+                 </button>`
+              : ""
+            }
           </div>
           ${!isTeacherKsPreview ? `<div class="ks-stats-card" id="ks-stats-card">${renderKsStatsHtml(ksSum)}</div>${renderInteractiveToolbar(unitInteractiveIds, `phiếu ${unit.lesson_number}`)}` : ""}
           ${renderedBlocksHtml}
         </article>
       `;
+
+      if (canEditKnowledge) {
+        bodyEl.querySelector("#btn-edit-ks-unit")?.addEventListener("click", () => {
+          state.knowledgeEditing = true;
+          state.knowledgeEditDirty = false;
+          draw();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+      }
 
       if (!isTeacherKsPreview) {
         bindInteractiveExerciseEvents(bodyEl, unitInteractiveIds, draw, {

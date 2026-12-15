@@ -9,6 +9,7 @@
 //  - Phân quyền chặt chẽ: Quản trị viên (toàn quyền) | Giáo viên (chỉ thêm, không xoá) | Học sinh (chỉ làm bài)
 
 import { api, formatDateTimeVN, formatDuration, nowVnIso, VN_TIMEZONE } from "./api.js";
+import { insertSnippetIntoField, mountBioMathToolbar } from "./bio_math_toolbar.js?v=20261215-v53";
 import { escapeHtml, formatBioHtml } from "./format.js";
 import { bindAntdPaginationEvents, createPaginationStore, renderAntdPagination } from "./table_pagination.js?v=20261129-v24";
 
@@ -330,7 +331,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
     draftWarnings: [],
     editorFilter: "all", // 'all' | 'mcq' | 'true_false' | 'short_answer'
     showGenotypeTool: true,
-    genoTab: "linked", // 'linked' | 'sex' | 'multi' | 'symbols'
+    genoTab: "fraction", // 'fraction' | 'genotype' | 'linked' | 'sex' | 'multi' | 'biochem'
     polishingAll: false,
     savingDraft: false,
 
@@ -1199,79 +1200,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       }
       </div>
 
-      ${st.showGenotypeTool
-        ? `
-            <div class="card mock-geno-toolbar" id="mock-geno-toolbar">
-              <div class="mock-geno-head">
-                <div>
-                  <strong style="font-size:0.88rem;color:var(--primary);">🧬 Công cụ hỗ trợ nhập Kiểu gene chuẩn SGK</strong>
-                  <span style="font-size:0.77rem;color:var(--text-muted);margin-left:8px;">
-                    Đặt con trỏ vào bất kỳ ô câu hỏi / đáp án / lời giải nào bên dưới rồi bấm chèn ngay!
-                  </span>
-                </div>
-                <div class="mock-geno-tabs">
-                  ${Object.entries(GENOTYPE_GROUPS)
-          .map(
-            ([k, g]) => `
-                      <button type="button" class="btn btn-sm ${st.genoTab === k ? "btn-primary" : "btn-secondary"}" data-geno-tab="${k}">${g.label}</button>
-                    `
-          )
-          .join("")}
-                </div>
-              </div>
-
-              ${st.genoTab === "linked"
-          ? `
-                    <div class="mock-geno-builder">
-                      <span style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);">Tạo phân số liên kết / hoán vị:</span>
-                      <input type="text" class="form-control mock-geno-mini-inp" id="geno-num" value="AB" placeholder="Tử (AB)" />
-                      <span style="font-weight:800;">/</span>
-                      <input type="text" class="form-control mock-geno-mini-inp" id="geno-den" value="ab" placeholder="Mẫu (ab)" />
-                      <span class="mock-geno-live-preview" id="geno-linked-preview">${formatBioHtml("AB/ab")}</span>
-                      <button type="button" class="btn btn-sm btn-primary" id="btn-insert-linked">Chèn vào ô đang nhập</button>
-                    </div>
-                  `
-          : st.genoTab === "sex"
-            ? `
-                      <div class="mock-geno-builder">
-                        <span style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);">Tạo kiểu gene liên kết giới tính:</span>
-                        <select class="form-control mock-geno-mini-sel" id="geno-chr1"><option value="X">X</option><option value="Y">Y</option></select>
-                        <input type="text" class="form-control mock-geno-mini-inp" id="geno-sup1" value="A" placeholder="Mũ (A, DE)" />
-                        <select class="form-control mock-geno-mini-sel" id="geno-chr2"><option value="X">X</option><option value="Y">Y</option><option value="">(Đơn)</option></select>
-                        <input type="text" class="form-control mock-geno-mini-inp" id="geno-sup2" value="a" placeholder="Mũ (a, de)" />
-                        <span class="mock-geno-live-preview" id="geno-sex-preview">${formatBioHtml("X^AX^a")}</span>
-                        <button type="button" class="btn btn-sm btn-primary" id="btn-insert-sex">Chèn vào ô đang nhập</button>
-                      </div>
-                    `
-            : st.genoTab === "multi"
-              ? `
-                        <div class="mock-geno-builder">
-                          <span style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);">Tạo kiểu gene đa allele:</span>
-                          <select class="form-control mock-geno-mini-sel" id="geno-ma-base"><option value="I">Nhóm máu I</option><option value="A">Allele A</option><option value="C">Màu lông C</option></select>
-                          <input type="text" class="form-control mock-geno-mini-inp" id="geno-ma-1" value="A" placeholder="Allele 1" />
-                          <input type="text" class="form-control mock-geno-mini-inp" id="geno-ma-2" value="B" placeholder="Allele 2" />
-                          <span class="mock-geno-live-preview" id="geno-multi-preview">${formatBioHtml("I^AI^B")}</span>
-                          <button type="button" class="btn btn-sm btn-primary" id="btn-insert-multi">Chèn vào ô đang nhập</button>
-                        </div>
-                      `
-              : ""
-        }
-
-              <div class="mock-geno-chips">
-                ${(GENOTYPE_GROUPS[st.genoTab]?.chips || [])
-          .map(
-            (tok) => `
-                    <button type="button" class="mock-geno-chip" data-insert-geno="${escapeHtml(tok)}" title="Chèn ${escapeHtml(tok)}">
-                      ${formatBioHtml(tok)}
-                    </button>
-                  `
-          )
-          .join("")}
-              </div>
-            </div>
-          `
-        : ""
-      }
+      ${st.showGenotypeTool ? `<div id="mock-geno-toolbar-host"></div>` : ""}
 
       ${showMcq
         ? `
@@ -1315,7 +1244,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
                     ${[0, 1, 2, 3]
                 .map((oi) => {
                   const optVal = (q.options || [])[oi] || "";
-                  const hasBio = /[\/^_×]/.test(optVal);
+                  const hasBio = /\\?(?:frac|sqrt)\s*\{|[\/^_×]/.test(optVal);
                   return `
                         <div class="mock-ed-opt-row ${q.correct_index === oi ? "is-correct" : ""}" style="flex-direction:column;align-items:stretch;">
                           <div style="display:flex;align-items:center;gap:8px;">
@@ -1538,20 +1467,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
         showToast("Hãy đặt con trỏ vào một ô câu hỏi hoặc đáp án trước khi chèn.", "info");
         return;
       }
-      const start = target.selectionStart ?? target.value.length;
-      const end = target.selectionEnd ?? target.value.length;
-      const before = target.value.slice(0, start);
-      const after = target.value.slice(end);
-      const sepL = before && !/[\s(\[:]$/.test(before) && !/^[\s,.;:\)]/.test(snippet) ? " " : "";
-      const sepR = after && !/^[\s,.;:\)]/.test(after) ? " " : "";
-      const ins = `${sepL}${snippet}${sepR}`;
-      target.value = before + ins + after;
-      const pos = start + ins.length;
-      target.focus();
-      try {
-        target.setSelectionRange(pos, pos);
-      } catch { }
-      target.dispatchEvent(new Event("input", { bubbles: true }));
+      insertSnippetIntoField(target, snippet);
     };
 
     document.getElementById("btn-ed-toggle-geno")?.addEventListener("click", () => {
@@ -1559,75 +1475,23 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
       render();
     });
 
-    document.querySelectorAll("[data-geno-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        st.genoTab = btn.dataset.genoTab;
-        render();
+    const mockGenoHost = document.getElementById("mock-geno-toolbar-host");
+    if (mockGenoHost && st.showGenotypeTool) {
+      mountBioMathToolbar(mockGenoHost, {
+        initialTab: st.genoTab,
+        title: "🧬 Công cụ hỗ trợ nhập Kiểu gene & Phân số toán học",
+        hint: "Đặt con trỏ vào bất kỳ ô câu hỏi / đáp án / lời giải nào bên dưới rồi bấm chèn ngay!",
+        onTabChange: (t) => {
+          st.genoTab = t;
+        },
+        onInsert: (snippet) => insertAtFocusedField(snippet),
+        onClose: () => {
+          st.showGenotypeTool = false;
+          render();
+        },
+        showToast,
       });
-    });
-
-    document.querySelectorAll("[data-insert-geno]").forEach((btn) => {
-      btn.addEventListener("mousedown", (e) => e.preventDefault());
-      btn.addEventListener("click", () => insertAtFocusedField(btn.dataset.insertGeno));
-    });
-
-    // Builder 1: Liên kết / Hoán vị (AB/ab)
-    const syncLinkedPreview = () => {
-      const num = (document.getElementById("geno-num")?.value || "").trim();
-      const den = (document.getElementById("geno-den")?.value || "").trim();
-      const pv = document.getElementById("geno-linked-preview");
-      if (pv) pv.innerHTML = formatBioHtml(num && den ? `${num}/${den}` : num || den || "AB/ab");
-    };
-    document.getElementById("geno-num")?.addEventListener("input", syncLinkedPreview);
-    document.getElementById("geno-den")?.addEventListener("input", syncLinkedPreview);
-    document.getElementById("btn-insert-linked")?.addEventListener("mousedown", (e) => e.preventDefault());
-    document.getElementById("btn-insert-linked")?.addEventListener("click", () => {
-      const num = (document.getElementById("geno-num")?.value || "").trim();
-      const den = (document.getElementById("geno-den")?.value || "").trim();
-      if (!num || !den) return showToast("Nhập đủ tử số và mẫu số (VD: AB và ab).", "error");
-      insertAtFocusedField(`${num}/${den}`);
-    });
-
-    // Builder 2: Liên kết giới tính (X^AX^a, X^{DE}X^{de})
-    const buildSexCode = () => {
-      const c1 = document.getElementById("geno-chr1")?.value || "X";
-      const s1 = (document.getElementById("geno-sup1")?.value || "").trim();
-      const c2 = document.getElementById("geno-chr2")?.value || "";
-      const s2 = (document.getElementById("geno-sup2")?.value || "").trim();
-      const fmtSup = (s) => (!s ? "" : s.length > 1 ? `^{${s}}` : `^${s}`);
-      return `${c1}${fmtSup(s1)}${c2 ? c2 + fmtSup(s2) : ""}`;
-    };
-    const syncSexPreview = () => {
-      const pv = document.getElementById("geno-sex-preview");
-      if (pv) pv.innerHTML = formatBioHtml(buildSexCode());
-    };
-    ["geno-chr1", "geno-sup1", "geno-chr2", "geno-sup2"].forEach((id) => {
-      document.getElementById(id)?.addEventListener("input", syncSexPreview);
-      document.getElementById(id)?.addEventListener("change", syncSexPreview);
-    });
-    document.getElementById("btn-insert-sex")?.addEventListener("mousedown", (e) => e.preventDefault());
-    document.getElementById("btn-insert-sex")?.addEventListener("click", () => insertAtFocusedField(buildSexCode()));
-
-    // Builder 3: Gene đa allele (I^AI^B, A_1A_2, C^RC^W)
-    const buildMultiCode = () => {
-      const base = document.getElementById("geno-ma-base")?.value || "I";
-      const a1 = (document.getElementById("geno-ma-1")?.value || "").trim();
-      const a2 = (document.getElementById("geno-ma-2")?.value || "").trim();
-      const sep = base === "A" ? "_" : "^";
-      const p1 = a1 ? `${base}${sep}${a1}` : "";
-      const p2 = a2 ? `${base}${sep}${a2}` : "";
-      return p1 + p2 || "I^AI^B";
-    };
-    const syncMultiPreview = () => {
-      const pv = document.getElementById("geno-multi-preview");
-      if (pv) pv.innerHTML = formatBioHtml(buildMultiCode());
-    };
-    ["geno-ma-base", "geno-ma-1", "geno-ma-2"].forEach((id) => {
-      document.getElementById(id)?.addEventListener("input", syncMultiPreview);
-      document.getElementById(id)?.addEventListener("change", syncMultiPreview);
-    });
-    document.getElementById("btn-insert-multi")?.addEventListener("mousedown", (e) => e.preventDefault());
-    document.getElementById("btn-insert-multi")?.addEventListener("click", () => insertAtFocusedField(buildMultiCode()));
+    }
 
     // Chuẩn hoá kiểu gene toàn đề 1 chạm
     document.getElementById("btn-ed-std-geno")?.addEventListener("click", () => {
@@ -1807,7 +1671,7 @@ export function mountMockExamSection(container, { currentUser, effectiveStudentV
         d.content.mcq[Number(idxS)].options[Number(oiS)] = el.value;
         const pv = container.querySelector(`[data-opt-prev="${idxS}:${oiS}"]`);
         if (pv) {
-          const hasBio = /[\/^_×]/.test(el.value);
+          const hasBio = /\\?(?:frac|sqrt)\s*\{|[\/^_×]/.test(el.value);
           pv.style.display = hasBio ? "" : "none";
           pv.innerHTML = formatBioHtml(el.value);
         }

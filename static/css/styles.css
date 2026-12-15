@@ -14199,3 +14199,125 @@ body.sh12-devtools-locked #toast-container {
   .te-notion-blk.te-indent-2 { margin-left: 28px; }
   .te-notion-blk.te-indent-3 { margin-left: 42px; }
 }
+
+/* ============================================================================
+   PHÂN SỐ TOÁN HỌC (\frac{tử}{mẫu}), CĂN BẬC HAI & THANH CÔNG CỤ KIỂU GENE (v53)
+   ============================================================================ */
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  line-height: 1.08;
+  margin: 0 3px;
+  font-size: 0.9em;
+  text-align: center;
+}
+
+.math-frac-num {
+  display: block;
+  padding: 0 4px 2px;
+  border-bottom: 1.4px solid currentColor;
+  white-space: nowrap;
+}
+
+.math-frac-den {
+  display: block;
+  padding: 2px 4px 0;
+  white-space: nowrap;
+}
+
+.math-sqrt {
+  display: inline-flex;
+  align-items: stretch;
+  vertical-align: baseline;
+  margin: 0 2px;
+}
+
+.math-sqrt-rad {
+  font-weight: 700;
+  line-height: 1;
+  margin-right: 1px;
+}
+
+.math-sqrt-body {
+  border-top: 1.35px solid currentColor;
+  padding: 0 3px 0 2px;
+  line-height: 1.15;
+}
+
+.bmt-panel {
+  position: static;
+  margin-bottom: 0;
+  border: 1.5px solid #99f6e4;
+  background: linear-gradient(180deg, #f0fdfa 0%, #ffffff 100%);
+}
+
+.bmt-panel.is-compact {
+  padding: 10px 12px;
+  border-radius: 11px;
+}
+
+.bmt-panel.is-compact .mock-geno-head {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.bmt-panel.is-compact .mock-geno-builder {
+  padding: 7px 9px;
+  gap: 6px;
+}
+
+.bmt-panel.is-compact .mock-geno-chips {
+  gap: 5px;
+}
+
+.bmt-panel.is-compact .mock-geno-chip {
+  padding: 3px 8px;
+  font-size: 0.8rem;
+}
+
+.bmt-builder-lbl {
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.bmt-wide-inp {
+  width: 96px !important;
+  min-width: 78px;
+}
+
+.bmt-frac-preview {
+  min-width: 44px;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bmt-vsep {
+  width: 1px;
+  height: 22px;
+  background: #cbd5e1;
+  margin: 0 4px;
+}
+
+.te-ex-attached-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #065f46;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  margin: 0 0 5px 2px;
+}
+
+.te-notion-blk.has-ex-meta {
+  border-color: #d1fae5;
+  background: #f8fffc;
+}

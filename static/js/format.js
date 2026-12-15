@@ -22,8 +22,90 @@ function isLinkedGenotypePair(top, bot) {
   return hasLower || sameLetters;
 }
 
+function readBalancedBraces(str, startIdx) {
+  if (str[startIdx] !== "{") return null;
+  let depth = 0;
+  for (let i = startIdx; i < str.length; i++) {
+    if (str[i] === "{") depth += 1;
+    else if (str[i] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return { content: str.slice(startIdx + 1, i), nextIdx: i + 1 };
+      }
+    }
+  }
+  return null;
+}
+
+function replaceBalancedUnaryCommand(str, cmdRegex, renderFn) {
+  let out = "";
+  let i = 0;
+  while (i < str.length) {
+    cmdRegex.lastIndex = i;
+    const m = cmdRegex.exec(str);
+    if (!m) {
+      out += str.slice(i);
+      break;
+    }
+    const argStart = m.index + m[0].length;
+    const arg = readBalancedBraces(str, argStart);
+    if (!arg) {
+      out += str.slice(i, argStart);
+      i = argStart;
+      continue;
+    }
+    out += str.slice(i, m.index) + renderFn(arg.content);
+    i = arg.nextIdx;
+  }
+  return out;
+}
+
+function replaceBalancedFractions(str) {
+  const fracRe = /\\?frac\s*(?=\{)/g;
+  let out = "";
+  let i = 0;
+  while (i < str.length) {
+    fracRe.lastIndex = i;
+    const m = fracRe.exec(str);
+    if (!m) {
+      out += str.slice(i);
+      break;
+    }
+    // Tránh khớp nhầm giữa một từ (VD: "refraction")
+    if (m.index > 0 && /[A-Za-z0-9]/.test(str[m.index - 1]) && str[m.index] !== "\\") {
+      out += str.slice(i, m.index + m[0].length);
+      i = m.index + m[0].length;
+      continue;
+    }
+    const numStart = m.index + m[0].length;
+    const num = readBalancedBraces(str, numStart);
+    if (!num) {
+      out += str.slice(i, numStart);
+      i = numStart;
+      continue;
+    }
+    let denStart = num.nextIdx;
+    while (denStart < str.length && str[denStart] === " ") denStart += 1;
+    const den = readBalancedBraces(str, denStart);
+    if (!den) {
+      out += str.slice(i, num.nextIdx);
+      i = num.nextIdx;
+      continue;
+    }
+    const numHtml = replaceBalancedFractions(num.content);
+    const denHtml = replaceBalancedFractions(den.content);
+    out +=
+      str.slice(i, m.index) +
+      `<span class="math-frac"><span class="math-frac-num">${numHtml}</span><span class="math-frac-den">${denHtml}</span></span>`;
+    i = den.nextIdx;
+  }
+  return out;
+}
+
 /**
- * Chuyển đổi văn bản Sinh học / Hóa sinh thành HTML chuẩn SGK GDPT 2018:
+ * Chuyển đổi văn bản Sinh học / Hóa sinh / Toán học thành HTML chuẩn SGK GDPT 2018:
+ * - Phân số toán học: \frac{tử}{mẫu} hoặc frac{tử}{mẫu} (hỗ trợ lồng nhau & công thức bên trong)
+ * - Căn bậc hai & ký hiệu toán: \sqrt{...}, \times, \div, \pm, \approx, \le, \ge, \ne
  * - Kiểu gene liên kết dạng phân số 2 gạch ngang: AB/ab, BV/bv, ABD/abd, De/dE
  * - Kiểu gene liên kết NST giới tính: X^{DE}X^{de}, X^A X^a, X^A Y, XAXa, XAY, DdXHY
  * - Nhóm máu ABO: I^A, I^B, I^O, I^A I^B
@@ -32,6 +114,19 @@ function isLinkedGenotypePair(top, bot) {
 export function formatBioHtml(raw) {
   let s = escapeHtml(raw);
   if (!s) return "";
+
+  // 0. Lệnh ký hiệu toán học LaTeX cơ bản
+  s = s.replace(/\\times\b/g, "×");
+  s = s.replace(/\\cdot\b/g, "·");
+  s = s.replace(/\\div\b/g, "÷");
+  s = s.replace(/\\pm\b/g, "±");
+  s = s.replace(/\\approx\b/g, "≈");
+  s = s.replace(/\\le(?:q)?\b/g, "≤");
+  s = s.replace(/\\ge(?:q)?\b/g, "≥");
+  s = s.replace(/\\ne(?:q)?\b/g, "≠");
+  s = s.replace(/\\infty\b/g, "∞");
+  s = s.replace(/\\rightarrow\b|\\to\b/g, "→");
+  s = s.replace(/\\leftrightarrow\b/g, "↔");
 
   // 1. Ký hiệu toán học cơ bản & chỉ số trên/dưới có ngoặc nhọn (từ Word <w:vertAlign> hoặc OMML)
   s = s.replace(/&lt;-&gt;|&lt;=&gt;/g, "↔");
@@ -171,6 +266,19 @@ export function formatBioHtml(raw) {
     if (!isLinkedGenotypePair(top, bot)) return full;
     return `<span class="geno-linked"><span class="geno-top">${top}</span><span class="geno-bot">${bot}</span></span>`;
   });
+
+  // 6b. Phân số toán học (\frac{tử}{mẫu}) và Căn bậc hai (\sqrt{biểu thức})
+  // Chạy sau các bước trên để công thức/chỉ số/kiểu gene bên trong tử & mẫu đều đã được chuẩn hoá đẹp!
+  if (s.includes("frac")) {
+    s = replaceBalancedFractions(s);
+  }
+  if (s.includes("\\sqrt")) {
+    s = replaceBalancedUnaryCommand(
+      s,
+      /\\sqrt\s*(?=\{)/g,
+      (inner) => `<span class="math-sqrt"><span class="math-sqrt-rad">√</span><span class="math-sqrt-body">${inner}</span></span>`
+    );
+  }
 
   // 7. Ký hiệu mạch 5' và 3' thống nhất đẹp
   s = s.replace(/([35])’/g, "$1'");

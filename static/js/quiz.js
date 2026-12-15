@@ -5,6 +5,7 @@
 // - 3.3 Trắc nghiệm trả lời ngắn: 0,25 điểm / câu đúng (giá trị số tối đa 4 ký tự: số, dấu âm -, dấu phẩy ,)
 
 import { api, clientCache, formatDateTimeVN, formatDuration, withBase } from "./api.js";
+import { insertSnippetIntoField, mountBioMathToolbar } from "./bio_math_toolbar.js?v=20261215-v53";
 import { resolveTopicImageUrl } from "./brand.js?v=20261129-v24";
 import { escapeHtml, formatBioHtml } from "./format.js";
 import { renderBadgePillHtml, showBadgeCelebrationPopup } from "./honor_board.js?v=20261129-v29";
@@ -976,6 +977,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
       `;
     };
 
+    let qeBioMathTab = "fraction";
     const drawModal = () => {
       modalRoot.innerHTML = `
         <div class="modal-backdrop open" id="qe-backdrop" style="z-index:2100;">
@@ -993,10 +995,7 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
             </div>
 
             <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
-              <div class="q-editor-symbol-bar">
-                <span style="font-size:0.76rem;font-weight:700;color:var(--text-muted);">Chèn nhanh ký hiệu:</span>
-                ${BIO_SYMBOLS.map((sym) => `<button type="button" class="q-sym-chip" data-qe-sym="${escapeHtml(sym)}">${escapeHtml(sym)}</button>`).join("")}
-              </div>
+              <div id="qe-bmt-host"></div>
 
               <div class="form-group" style="margin:0;">
                 <label for="qe-prompt">Lệnh hỏi / Nội dung câu hỏi</label>
@@ -1051,22 +1050,22 @@ export function mountQuizSection(container, topic, user, showToast, opts = {}) {
         });
       }
 
-      modalRoot.querySelectorAll("[data-qe-sym]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const sym = btn.dataset.qeSym || "";
-          const target = lastFocusedEl && modalRoot.contains(lastFocusedEl) ? lastFocusedEl : modalRoot.querySelector("#qe-prompt");
-          if (!target) return;
-          const start = target.selectionStart ?? target.value.length;
-          const end = target.selectionEnd ?? target.value.length;
-          target.value = target.value.slice(0, start) + sym + target.value.slice(end);
-          target.focus();
-          const pos = start + sym.length;
-          try {
-            target.setSelectionRange(pos, pos);
-          } catch {}
-          target.dispatchEvent(new Event("input", { bubbles: true }));
+      const qeBmtHost = modalRoot.querySelector("#qe-bmt-host");
+      if (qeBmtHost) {
+        mountBioMathToolbar(qeBmtHost, {
+          initialTab: qeBioMathTab,
+          compact: true,
+          title: "🧬 Công cụ chèn Kiểu gene & Phân số toán học",
+          onTabChange: (t) => {
+            qeBioMathTab = t;
+          },
+          onInsert: (sym) => {
+            const target = lastFocusedEl && modalRoot.contains(lastFocusedEl) ? lastFocusedEl : modalRoot.querySelector("#qe-prompt");
+            if (target) insertSnippetIntoField(target, sym);
+          },
+          showToast,
         });
-      });
+      }
 
       modalRoot.querySelector("#qe-close-btn")?.addEventListener("click", () => !saving && closeModal());
       modalRoot.querySelector("#qe-cancel-btn")?.addEventListener("click", () => !saving && closeModal());
